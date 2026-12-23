@@ -1,6 +1,6 @@
 use super::super::shapes::*;
 use super::*;
-use crate::brep::{RawCurve2d, Solid, TrimCarrier};
+use crate::brep::{Edge, Face, RawCurve2d, Solid, TrimCarrier};
 use crate::geom::Frame;
 use crate::nurbs::{NurbsCurve, NurbsSurface};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -309,7 +309,7 @@ fn the_openness_limit_is_free_of_scale_and_placement() {
         for (share, open) in [(0.9, false), (1.1, true)] {
             let share = share * OPEN_SHELL;
             let fault = Fault {
-                windows: &[(3., window(share, AREA), 1)],
+                windows: &[(3., window(0.5 * share, AREA), 2)],
                 ..Default::default()
             };
             let part = cylinder(k, fault);
@@ -496,25 +496,40 @@ fn strips_may_not_be_wide() {
 }
 
 /// Known misses. Two windows facing opposite ways have area vectors that cancel, in one
-/// connected shell, so the shell measures closed and keeps a volume that is wrong.
+/// connected shell, so the shell measures closed and keeps a volume that is wrong. (Cut once,
+/// their edges are left with one face, and that is seen.)
 ///
 /// Nor is a face seen that is off its edges by less than [`WIDE_STRIPS`] allows: the solid's area
 /// may then be that share wrong.
-///
-/// And a slot's lost face leaves open only its mouth, gap x width, over the area of all other
-/// faces: [`slotted`] in a block 300 x 20 x 100 is 5.3e-6 open at a gap of 0.02 and 1.3e-6 at
-/// 0.005. The volumes are 7.4e-6 and 1.9e-6 too small, and the area 2.6%.
 #[test]
 fn openings_that_cancel_are_not_seen() {
     let size = window(20. * OPEN_SHELL, AREA);
-    let fault = Fault {
-        windows: &[(3., size, 1), (3. + PI, size, 1)],
-        ..Default::default()
+    let cut = |times| {
+        let windows = &[(3., size, times), (3. + PI, size, times)];
+        let plain = Fault::default();
+        cylinder(1., Fault { windows, ..plain })
     };
-    let part = cylinder(1., fault);
+    refused(&cut(1));
+    let part = cut(2);
     assert!(shares(&part).0 < 1e-3 * OPEN_SHELL);
     let volume = part.solid_mass(0).unwrap().0;
     assert!((volume - VOLUME).abs() > OPEN_SHELL * volume);
+}
+
+fn part_of(faces: Vec<Face>, edges: Vec<Edge>) -> Part {
+    let all = (0..faces.len()).collect();
+    Part::new(faces, edges, vec![Solid::new(all)])
+}
+
+/// Its mouth is all that a slot's lost face leaves open, gap x width over the area of all other
+/// faces. Its edges, left with one face, show it however narrow it is.
+#[test]
+fn a_narrow_slots_lost_face_is_seen() {
+    for gap in [0.2, 0.02, 0.002] {
+        let mut part = slotted(gap, 0);
+        part.faces.pop();
+        refused_solid(&part_of(part.faces, part.edges));
+    }
 }
 
 /// A 30 x 20 x 40 block with a slot 10 wide, 5 long and 20 deep, its back wall the last face.
@@ -703,6 +718,51 @@ fn what_a_solids_shells_leave_open_does_not_cancel() {
         assert_eq!(part.solid_volume_refused(0), refuse);
         assert_eq!(part.solid_mass(0).is_some(), !refuse);
         assert_eq!(part.volume_centroid().is_some(), !refuse);
+    }
+}
+
+/// An edge with one face costs the solid its own strips, not those of all its other edges.
+#[test]
+fn an_edge_with_one_face_leaves_the_others_their_strips() {
+    let volume = |windows| {
+        let part = cylinder(
+            1.,
+            Fault {
+                flare: 1e-3,
+                windows,
+                ..Default::default()
+            },
+        );
+        assert!(closing(&part).closes);
+        part.solid_mass_open_ok(0).unwrap().0
+    };
+    close(volume(&[(3., window(1e-9, AREA), 1)]), volume(&[]), 1e-8);
+}
+
+/// Strips that were not applied may be worth 1e-4 of the volume, but only 1e-5 where an edge has
+/// one face, though another is drawn just where it is.
+#[test]
+fn rejected_strips_count_as_cracks_beside_an_edge_with_one_face() {
+    for (share, refuse) in [(0.9, false), (1.1, true), (5., true)] {
+        // The bottom cap's strip alone: its flux is 2 pi 5^2 times its width.
+        let out = share * missing::CRACKS * 3. * VOLUME / (50. * PI);
+        let mut part = cylinder(
+            1.,
+            Fault {
+                caps: [out, 0.],
+                windows: &[(3., window(2e-9, AREA), 2)],
+                ..Default::default()
+            },
+        );
+        assert!(!closing(&part).closes);
+        answered(&part, VOLUME, REJECTED_STRIPS);
+        // The top cap draws its own rim.
+        let rim = &mut part.faces[1].loops[0].edges[0].0;
+        let own = part.edges[*rim].clone();
+        *rim = part.edges.len();
+        part.edges.push(own);
+        let part = part_of(part.faces, part.edges);
+        assert_eq!(part.solid_volume_refused(0), refuse, "{share}");
     }
 }
 
@@ -934,6 +994,8 @@ fn a_refused_solid_says_why() {
     #[rustfmt::skip]
     let cases = [
         (leaky, "its faces don't close"),
+        (polyhedron(&cube(10.)[..5], 0.), "edges 0, 7, 9, 10 have only one face"),
+        (polyhedron(&cube(10.)[..2], 0.), "edges 0, 1, 2, 3, 4 and 3 more have only one face"),
         (shifted_top(20., 1.25 * WIDE_STRIPS * 60.), "gaps too large, 1 in 400 of its surface"),
         (plate, "closing the gaps changes the volume by 4.6%"),
         (sheet, "its closing strips don't run to the nearest points of its faces"),

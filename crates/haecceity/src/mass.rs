@@ -21,6 +21,7 @@ mod closed;
 mod declared;
 mod fold;
 mod inertia;
+mod missing;
 mod net;
 mod patch;
 mod preferred;
@@ -2600,6 +2601,8 @@ impl Part {
     /// So is any solid whose shell is left open: its faces and the strips between them do not
     /// close, so its flux is no volume. What its declared void shells leave open is added up;
     /// shells that the file does not declare are measured together, and their openings can cancel.
+    /// A missing face is found by its edges all the same: some of them have only one face, and no
+    /// other such edge beside them.
     ///
     /// `false` does not promise a volume: [`Part::solid_mass`] is also `None` where a face's mass
     /// is refused or cannot be computed.

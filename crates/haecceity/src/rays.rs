@@ -69,7 +69,7 @@ fn axes(frame: &geom::Frame) -> Option<[usize; 3]> {
     (i != j && j != k && k != i && [x, y, z] == [i, j, k].map(unit)).then_some([i, j, k])
 }
 
-enum Node {
+pub(super) enum Node {
     Leaf(Vec<usize>),
     Split(Box<Bounds>, Box<Node>, Box<Bounds>, Box<Node>),
 }
@@ -1315,7 +1315,7 @@ fn exact(surface: &Surface) -> bool {
 /// The point of an edge nearest *q*, and whether it lies between the edge's ends (else it is
 /// the nearer end). Also return the vertex at an end, including when inversion
 /// clamps to the curve's endpoint, which can differ from the vertex in space.
-fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool, Option<usize>) {
+pub(super) fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool, Option<usize>) {
     let t = edge.curve.parameter(q);
     if edge.is_closed() {
         return (edge.curve.value(t), true, None);
@@ -1491,7 +1491,7 @@ impl Part {
 
 const LEAF: usize = 4;
 
-fn build(mut faces: Vec<usize>, boxes: &FaceBoxes) -> Node {
+pub(super) fn build(mut faces: Vec<usize>, boxes: &FaceBoxes) -> Node {
     if faces.len() <= LEAF {
         return Node::Leaf(faces);
     }

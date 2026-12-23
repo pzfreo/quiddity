@@ -54,10 +54,10 @@ pub(crate) struct Strip {
     slack: f64,
 }
 
-const OPEN: &str = "its faces don't close";
+pub(super) const OPEN: &str = "its faces don't close";
 
 /// The first few of `all`, and how many more.
-fn few(what: &str, all: &[usize]) -> String {
+pub(super) fn few(what: &str, all: &[usize]) -> String {
     let shown: Vec<_> = all.iter().take(5).map(usize::to_string).collect();
     let (s, shown) = (if all.len() > 1 { "s" } else { "" }, shown.join(", "));
     match all.len() {
@@ -727,8 +727,8 @@ impl Part {
 
     /// The strips closing the shell `faces`, each signed outward; `None` where the shell cannot
     /// be closed, and its faces' flux stands alone as before #670:
-    /// - an edge not used exactly twice by its faces (an open or non-manifold shell; a seam,
-    ///   used twice by one face, needs no strip: its two copies are one curve);
+    /// - an edge used more than twice by its faces (a non-manifold shell; a seam, used twice by
+    ///   one face, needs no strip: its two copies are one curve);
     /// - a loop whose reading in the shell is ambiguous, or an edge whose two uses do not run
     ///   opposite ways as read;
     /// - no face whose area vector shows which way its integration took its loops, or two
@@ -736,8 +736,8 @@ impl Part {
     /// - every strip is round-off: the shell is closed as written;
     /// - the strips do not close it.
     ///
-    /// An edge whose two copies cannot both be rebuilt keeps its ribbon open, and the others
-    /// close.
+    /// An edge used once, or whose two copies cannot both be rebuilt, keeps its ribbon open, and
+    /// the others close.
     pub(super) fn shell_closure(&self, faces: &[usize]) -> Option<Closure<'_>> {
         let closing = self.closing(faces)?;
         closing.closes.then_some(closing.strips)
@@ -806,6 +806,19 @@ impl Part {
     ) -> Option<String> {
         let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
         let closings = closings.collect::<Option<Vec<_>>>()?;
+        // Beside an edge with one face, strips that were not applied count as its cracks do.
+        let rejected = |nearest| {
+            let shells = shells
+                .iter()
+                .zip(&closings)
+                .filter(|(_, shell)| !shell.closes);
+            let doubts = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
+            doubts.map(|(worth, _)| worth).sum::<f64>()
+        };
+        let lone = self.lacks_a_face(faces, rejected);
+        if lone.is_some() {
+            return lone;
+        }
         let area: f64 = closings.iter().map(|shell| shell.area).sum();
         let left: f64 = closings.iter().map(|shell| shell.left).sum();
         if left > OPEN_SHELL * area {
@@ -1037,6 +1050,8 @@ impl Part {
         let mut pairs = Vec::new();
         for list in uses.values() {
             match list.as_slice() {
+                // Nothing to close it to: its ribbon stays open, and the rest close.
+                [_] => {}
                 [a, b] if a.0 == b.0 => {}
                 [a, b] => {
                     let ra = reading(a.0, a.1)? * if a.3 { 1.0 } else { -1.0 };
