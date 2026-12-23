@@ -659,3 +659,8 @@ the first cut open by a 7 x 8 mm opening right through; under the same dome with
 through it; and under z = 10 + 0.01 x (40 - x) with a 12 x 6 mm pocket down to z = 5. The last is a
 head of radius 10 with a hexagon socket, 8 mm across corners, whose conical lead-in leans by one
 degree.
+
+`spline_halves_bar.step` is the same bar with its side in two B-spline faces, neither surface closed.
+`arch_rim_off_the_face.step` is the block with the 12 x 6 mm pocket, the pocket's rim lying up to
+0.00999 mm above the curved face; `arch_lip_in_the_mouth.step` has instead a lip 0.005 mm wide along
+one side of the pocket from z = 8 up. Both declare an uncertainty of 0.01 mm.

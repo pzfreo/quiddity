@@ -1152,7 +1152,12 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
                 | Surface::Cone { .. }
                 | Surface::Sphere { .. }
         );
-        plain || rays.part.trims_read(f)
+        // On a spline surface closed in u or v rays and lines can miscount at the rim and the
+        // seam (#877): refuse until that is cured.
+        let (u, v) = rays.part.face_closed_spans(f);
+        let closed = matches!(rays.part.faces[f].surface, Surface::Freeform { .. })
+            && (u.is_finite() || v.is_finite());
+        plain || (!closed && rays.part.trims_read(f))
     };
     if doubtful.is_empty() || !rays.faces.iter().all(trims) {
         return None;
@@ -3636,8 +3641,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_box_in_a_spline_bar_keeps_the_flat_end_across_it() {
-        // Radius 15, z from 0 to 40, the round side one B-spline surface.
-        let part = fixture("spline_round_bar.step");
+        // Radius 15, z from 0 to 40, the round side two B-spline surfaces.
+        let part = fixture("spline_halves_bar.step");
         let body = Classifier::for_solid(&part, 0);
         let segment = |x: f64| 225. * (x / 15.).acos() - x * (225. - x * x).sqrt();
         for (min, max, expected) in [
@@ -3673,7 +3678,7 @@ pub(crate) mod tests {
         // The probe's dome dips into the bar's flat end; the bar's spline side is near, but
         // clear. The first tip is flat enough for lines to pass beside it; the second is a spike
         // 0.6 mm wide that a search for the probe's extremes can miss.
-        let part = fixture("spline_round_bar.step");
+        let part = fixture("spline_halves_bar.step");
         let body = Classifier::for_solid(&part, 0);
         for (name, tip, deep) in [
             ("spline_dome_block.step", [20., 10., 14.], 0.5),
@@ -3688,6 +3693,49 @@ pub(crate) mod tests {
             );
             assert!(!fills_at_most(&body, &probe, 0.), "{name} {deep}");
         }
+    }
+
+    #[test]
+    fn a_closed_spline_side_gives_no_answer_without_proof() {
+        // The same bar with its side one B-spline surface, closed in u (#877). Any answer beside
+        // it must be right; none is given today.
+        let part = fixture("spline_round_bar.step");
+        let body = Classifier::for_solid(&part, 0);
+        for (min, max, share) in [
+            ([-15.5, -1., 10.], [-14., 1., 12.], None),
+            ([12., 9.5, 10.], [14., 11., 12.], Some(0.)),
+            ([12., 1., 10.], [14., 5., 12.], Some(1.)),
+            ([12., 1., -1.], [14., 5., -0.1], Some(0.)),
+        ] {
+            let probe = Probe::Box(Bounds { min, max });
+            let whole = probe_volume(&probe).unwrap();
+            let got = common_volume(&body, &probe).map(|v| v / whole);
+            match share {
+                Some(share) => assert!(got.is_none_or(|v| (v - share).abs() < 1e-9), "{got:?}"),
+                None => assert!(got.is_none_or(|v| 0.1 < v && v < 0.9), "{got:?}"),
+            }
+            assert!(!fills_at_most(&body, &probe, 0.) || share == Some(0.));
+        }
+    }
+
+    #[test]
+    fn a_rim_off_its_face_leaves_the_pocket_empty_but_a_lip_does_not() {
+        // A 12 x 6 pocket down to z = 5 in both, 0.01 mm declared. The rim of the first lies up to
+        // 0.00999 mm off the curved face; in the second a lip 0.005 mm wide stands into the mouth
+        // from z = 8 up.
+        let mouth = Probe::Box(Bounds {
+            min: [14., 7., 5.],
+            max: [26., 13., 25.],
+        });
+        let part = fixture("arch_rim_off_the_face.step");
+        let body = Classifier::for_solid(&part, 0);
+        assert_eq!(common_volume(&body, &mouth), Some(0.));
+        assert!(fills_at_most(&body, &mouth, 0.));
+        let part = fixture("arch_lip_in_the_mouth.step");
+        let body = Classifier::for_solid(&part, 0);
+        // The lip holds 0.005 x 6 x 5.64, to a twentieth.
+        assert!(common_volume(&body, &mouth).is_none_or(|v| (v / 0.1692 - 1.).abs() < 0.05));
+        assert!(!fills_at_most(&body, &mouth, 0.));
     }
 
     #[test]

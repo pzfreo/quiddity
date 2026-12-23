@@ -267,6 +267,13 @@ pub(super) fn pieces(
 
 type Segment = [(f64, f64); 2];
 
+/// How near the boundary's chords a patch may still hold a piece of it: they stray from it by
+/// the sampling tolerance, and the edges themselves from the surface.
+pub(super) fn boundary_slack(part: &crate::Part, face: usize) -> f64 {
+    let stray = (part.edge_deviation(face).iter()).fold(0., |m: f64, &(_, d)| m.max(d));
+    4. * crate::sampling::CHORD_TOLERANCE + stray
+}
+
 /// The box round every part of *face* deeper inside the hull than *inset*: `Some(None)` when
 /// there is none. `None` when neither that nor a box of at most *spare* could be proved.
 pub(super) fn reach(
@@ -288,6 +295,7 @@ pub(super) fn reach(
             segments.push([a, b]);
         }
     }
+    let boundary = boundary_slack(part, face);
     let all: Vec<u32> = (0..segments.len() as u32).collect();
     let separated = |range: &dyn Fn(V3) -> (f64, f64), n: Option<V3>| hull.misses(range, n, inset);
     let mut todo: Vec<Patch> = Vec::new();
@@ -400,9 +408,8 @@ pub(super) fn reach(
         if out {
             continue;
         }
-        // A patch the boundary does not come near is wholly on the face or wholly off it. The
-        // boundary's chords stray from it by the sampling tolerance.
-        let slack = |d: V3| 4. * crate::sampling::CHORD_TOLERANCE / norm(d).max(1e-300);
+        // A patch the boundary does not come near is wholly on the face or wholly off it.
+        let slack = |d: V3| boundary / norm(d).max(1e-300);
         let (eu, ev) = (slack(su), slack(sv));
         let trim: Vec<u32> = patch
             .trim

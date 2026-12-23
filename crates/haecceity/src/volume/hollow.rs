@@ -7,7 +7,7 @@
 //! patch inside is tied to one whose middle is off the face and clear of the boundary: a patch
 //! wholly inside through any side it shares, one that the probe's walls cut through the sides
 //! that all its inside points reach by moving away from those walls.
-use super::reach::{Hull, Net, half, meets, pieces, transpose};
+use super::reach::{Hull, Net, boundary_slack, half, meets, pieces, transpose};
 use super::*;
 use geom::{dot, norm, scale};
 
@@ -65,6 +65,7 @@ fn settled(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -> bool {
             segments.push([a, b]);
         }
     }
+    let boundary = boundary_slack(part, face);
     let all: Vec<u32> = (0..segments.len() as u32).collect();
     let Some((mut patches, limits, turns)) = cover(part, face, hull, inset, &all) else {
         return false;
@@ -91,7 +92,7 @@ fn settled(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -> bool {
                     return false;
                 }
                 let (su, sv) = surface.partials(middle.0, middle.1);
-                let slack = |d: V3| 4. * crate::sampling::CHORD_TOLERANCE / norm(d).max(1e-300);
+                let slack = |d: V3| boundary / norm(d).max(1e-300);
                 let (eu, ev) = (slack(su), slack(sv));
                 patch.trim.retain(|&i| {
                     meets(
@@ -153,9 +154,16 @@ fn settled(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -> bool {
     }
 }
 
-/// Whether every edge of *face* certainly stays out of the drawn-in hull, wherever within its
-/// own distance from the surface the boundary is taken to run.
+/// The furthest an edge may lie from the surface for the proof to stand, unless the file
+/// declares less.
+const MAX_STRAY: f64 = 0.01;
+
+/// Whether every edge of *face* certainly stays out of the drawn-in hull, by its own curve.
+/// How far it lies from the surface only blurs where the face ends on it: the patches that
+/// decide keep that much further away ([`boundary_slack`]), so "empty" leaves open a strip of
+/// surface that wide along the wall.
 fn edges_clear(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -> bool {
+    let most = part.file_uncertainty().unwrap_or(MAX_STRAY).min(MAX_STRAY);
     let vertices = part.faces[face].loops.iter().filter_map(|lp| lp.vertex);
     let clear = |range: Extent<'_>, inset: f64| hull.misses(range, None, inset);
     vertices.into_iter().all(|p| {
@@ -163,8 +171,7 @@ fn edges_clear(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -> bool
         clear(&at, inset)
     }) && part.edge_deviation(face).iter().all(|&(e, stray)| {
         let edge = &part.edges[e];
-        let inset = inset - stray;
-        if inset.is_nan() || inset <= 0. {
+        if stray > most.max(COORD_FLOOR) {
             return false;
         }
         let whole = part.edge_interval(e);
