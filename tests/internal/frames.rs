@@ -176,9 +176,9 @@ fn frames_are_equivariant() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// An open strip of three planes given as a solid has 16/9 mm³ about its vertices wherever it
-/// lies, but the volume about its centre depends on round-off, sign included. Where that isn't
-/// positive there is no centre, and no frame.
+/// An open strip of three planes given as a solid. No volume of it is published (#874), but the
+/// frame's own, about its centre, depends on round-off, sign included. Where that isn't positive
+/// there is no centre, and no frame.
 #[test]
 fn an_open_strip_without_a_centre_has_no_frame() {
     use quiddity::kernel::brep::{Edge, Face, Loop, Solid};
@@ -209,8 +209,8 @@ fn an_open_strip_without_a_centre_has_no_frame() {
     let mut without = 0;
     for turn in 0..72 {
         let part = strip(&motion([1.0, 2.0, 3.0], 5.0 * f64::from(turn), [0.0; 3]));
-        assert!((part.solid_mass(0).unwrap().0 - 16.0 / 9.0).abs() < 1e-9);
-        if part.volume_centroid().unwrap().0 <= 0.0 {
+        assert_eq!(part.solid_mass(0), None);
+        if part.volume_centroid_for_frame().unwrap().0 <= 0.0 {
             without += 1;
             assert_eq!(infer_part_frame(&part), Err(FrameRefusal::NoMaterial));
         }
