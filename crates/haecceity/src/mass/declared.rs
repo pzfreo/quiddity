@@ -511,7 +511,7 @@ impl EdgeTrim {
     /// A straight pcurve has no end of its own, so an angle that rounds to
     /// just under a turn at its start puts a whole rim one turn past the
     /// carrier's domain. Move such a line back by whole turns.
-    fn into_domain(&mut self, surface: &Surface) {
+    fn shift_into_domain(&mut self, surface: &Surface) {
         let (Some(Curve::Line { origin, dir }), Some(s)) = (self.native_curve(), surface.chart())
         else {
             return;
@@ -1442,7 +1442,7 @@ impl Part {
                         || incident.iter().all(freeform));
             }
             if !mesh {
-                trim.into_domain(surface);
+                trim.shift_into_domain(surface);
             }
             result.edges.insert(e, trim);
         }
