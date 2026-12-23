@@ -305,15 +305,11 @@ fn stored_earlier_fingerprints_of_an_unchanged_part_keep_its_faces_and_features(
             )
         })
         .collect();
-    // Since #730 the 60 mm boss (faces 321, 330-342) reads as a turned step, as `quiddity
-    // evidence` already gave it, and the 95 mm step above it starts 1 mm higher.
+    // The 60 mm boss (faces 321, 330-342) and the 5 mm rim round it read as 0.5.5 stored them;
+    // between #730 and #880 rounding made them a 1 mm step and a 4 mm rim.
     assert_eq!(
         changed,
-        [
-            ("bosses/4", vec!["family"]),
-            ("interior_voids/0", vec!["sizes.estimated_volume"]),
-            ("turned_steps/0", vec!["sizes.length"])
-        ]
+        [("interior_voids/0", vec!["sizes.estimated_volume"])]
     );
     assert_eq!(
         c.face_map(),
