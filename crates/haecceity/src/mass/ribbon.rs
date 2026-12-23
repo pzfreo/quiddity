@@ -126,10 +126,32 @@ const PARTS_OF_A_SOLID: usize = 1_400;
 /// The share of a strip that the part its foot stops in is cut down to.
 const SHORTEST_PART: f64 = 1e-6;
 
-/// Whether two feet of an edge's point are one but for round-off, as [`foot`] takes it beside a side.
-/// By their parameters, not their distance: near a pole or a sharp edge two feet can be 1e-10 mm
-/// apart and a tenth of the surface.
-fn same_foot((u0, u1, v0, v1): (f64, f64, f64, f64), a: (f64, f64), b: (f64, f64)) -> bool {
+/// `foot` in the turn of `own`, on a surface that closes in a parameter after its span.
+fn beside(spans: (f64, f64), foot: (f64, f64), own: (f64, f64)) -> (f64, f64) {
+    let turned = |x: f64, own: f64, span: f64| {
+        let turns = ((x - own) / span).round();
+        if span.is_finite() {
+            x - span * turns
+        } else {
+            x
+        }
+    };
+    (
+        turned(foot.0, own.0, spans.0),
+        turned(foot.1, own.1, spans.1),
+    )
+}
+
+/// Whether two feet of an edge's point are one but for round-off, as [`foot`] takes it beside a
+/// side, or for whole turns of a closed surface. By their parameters, not their distance: near a
+/// pole or a sharp edge two feet can be 1e-10 mm apart and a tenth of the surface.
+fn same_foot(
+    (u0, u1, v0, v1): (f64, f64, f64, f64),
+    spans: (f64, f64),
+    a: (f64, f64),
+    b: (f64, f64),
+) -> bool {
+    let a = beside(spans, a, b);
     (a.0 - b.0).abs() <= 1e-12 * (u1 - u0) && (a.1 - b.1).abs() <= 1e-12 * (v1 - v0)
 }
 
@@ -954,14 +976,6 @@ impl Part {
             })?;
             Some(weight * flux)
         };
-        let beside = |x: f64, own: f64, span: f64| {
-            let turns = ((x - own) / span).round();
-            if span.is_finite() {
-                x - span * turns
-            } else {
-                x
-            }
-        };
         let mut cost = 0.0;
         for panel in &walk.panels {
             let half = 0.5 * (panel.ends.1 - panel.ends.0);
@@ -973,15 +987,15 @@ impl Part {
                     || nearest_foot(surface, spans, p, own, tolerance),
                     |(_, foot)| foot,
                 );
-                let at = (beside(u, own.0, spans.0), beside(v, own.1, spans.1));
                 // A search from elsewhere ends at the same foot but for round-off, and the walk's
                 // integral then adds the same.
-                if same_foot(chart.domain(), at, own) {
+                if same_foot(chart.domain(), spans, (u, v), own) {
                     continue;
                 }
                 #[cfg(test)]
                 MOVED_FEET.with(|n| n.set(n.get() + 1));
                 let turning = uv_velocity(surface, spans, u, v, p, curve.derivative(t));
+                let at = beside(spans, (u, v), own);
                 cost += weight * half * (adds(at, turning)? - adds(own, moves)?);
             }
         }

@@ -901,18 +901,14 @@ fn moved_feet(part: &Part, step: usize) -> Vec<(bool, f64)> {
             for &(t, own, _) in nodes.step_by(step) {
                 let foot = nearest_foot(surface, spans, curve.value(t), own, tolerance);
                 // (Whole turns apart is the same place.)
-                let turns = |x: f64, own: f64, span: f64| {
-                    let turns = ((x - own) / span).round();
-                    x - if span.is_finite() { span * turns } else { 0.0 }
-                };
-                let at = (turns(foot.0, own.0, spans.0), turns(foot.1, own.1, spans.1));
+                let at = beside(spans, foot, own);
                 if at != own {
                     let place = |(u, v)| {
                         let (u, v) = wrap_closed(surface, spans, (u, v));
                         surface.value(u, v)
                     };
                     moved.push((
-                        same_foot(domain, at, own),
+                        same_foot(domain, spans, at, own),
                         geom::dist(place(at), place(own)),
                     ));
                 }
@@ -920,6 +916,30 @@ fn moved_feet(part: &Part, step: usize) -> Vec<(bool, f64)> {
         }
     }
     moved
+}
+
+/// Either parameter tells two feet apart, each by its own range, and a turn of a closed surface
+/// tells nothing.
+#[test]
+fn two_feet_are_one_only_to_round_off() {
+    let open = (f64::INFINITY, f64::INFINITY);
+    // (10 and 4 are the ranges.)
+    let domain = (2., 12., -1., 3.);
+    let own = (7., 0.5);
+    let same = |spans, u: f64, v: f64| same_foot(domain, spans, (own.0 + u, own.1 + v), own);
+    for side in [1., -1.] {
+        assert!(same(open, side * 1e-12, side * 4e-13));
+        assert!(!same(open, side * 1e-10, 0.));
+        assert!(!same(open, 0., side * 4e-11));
+        assert!(!same(open, side * 10., 0.) && !same(open, 0., side * 4.));
+        for turns in [1., 2.] {
+            let turn = side * turns;
+            assert!(same((10., f64::INFINITY), turn * 10., 0.));
+            assert!(same((f64::INFINITY, 4.), 0., turn * 4.));
+            assert!(!same((10., f64::INFINITY), turn * 10. + 1e-10, 0.));
+            assert!(!same((f64::INFINITY, 4.), 0., turn * 4. + 4e-11));
+        }
+    }
 }
 
 /// Sought from elsewhere the same foot is found but for round-off. What the face adds there, two
