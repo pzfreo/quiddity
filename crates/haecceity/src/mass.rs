@@ -9361,6 +9361,27 @@ mod tests {
         }
     }
 
+    /// The two bends and the far side drawn on the near leg, 0.05 mm off, which the file's 0.1
+    /// allows, and no curve given for the near side: 0.5 mm² lie between them, of a sheet of 4000.
+    /// The near side's feet are on the surface. No looseness explains the vector its edges bound,
+    /// so they decide, though no foot is in doubt.
+    #[test]
+    fn edges_that_are_not_loose_decide() {
+        let bend = [[0., 1.], [0.25, 1.], [0.5, 1.], [0.25, 0.999], [0., 1.]];
+        let mut curves = SIDES.map(Some);
+        curves[0] = Some(&[[0., 0.], [0.5, 0.], [0., 0.]]);
+        curves[1] = Some(&[[0., 0.], [0., 1.]]);
+        curves[2] = Some(&bend);
+        curves[3] = None;
+        for first in 0..4 {
+            let part = sheet_with_curves(bent_sheet(0.05), first, 0.1, curves);
+            assert_eq!(part.declared_boundary(0).map(|b| b.edges.len()), Some(3));
+            let raw = part.raw_face_terms(0).unwrap()[0];
+            assert!((raw - 0.5).abs() < 1e-6, "{raw}");
+            assert_eq!(part.face_mass(0), None);
+        }
+    }
+
     /// The edges of the bent sheet bound 2 mm² across a mouth of 0.1 mm, whichever way they are
     /// listed. Any part of one leg left out of its integral leaves the other's area vector
     /// open: a quarter of a leg, 0.14 of what is left, which real files' loose edges reach;
@@ -9555,6 +9576,66 @@ mod tests {
         );
         let _ = part.face_moments(0);
         assert_eq!(part.face_mass(0), alone);
+    }
+
+    /// The bent end of a sheet folded to 0.002 mm, 1.34 mm² of it, one edge 0.03 mm off, in one
+    /// solid with a cube of 1 mm. Its area is right, but the walk refined for its moments loses a
+    /// quarter of it. The last walk, about the centroid those moments give, finds it whole again,
+    /// so its check does not keep a centroid short of that quarter from the inertia: theirs does,
+    /// where the solid is not refused as open.
+    #[test]
+    fn a_solids_inertia_needs_moments_of_the_whole_sheet() {
+        use crate::brep::{Loop, Solid};
+        use crate::volume::tests::{extruded_sheet, line_edge};
+        let corners = [[-76.5, 9.5], [-75.5, 9.5], [-75.5, 10.5], [-76.5, 10.5]];
+        let square = (0..4)
+            .map(|i| {
+                let j = (i + 1) % 4;
+                let at = |[x, y]: [f64; 2]| [x, y, -0.5];
+                line_edge(at(corners[i]), at(corners[j]), (i, j))
+            })
+            .collect();
+        let axes = ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let lp = Loop::new((0..4).map(|i| (i, true)).collect());
+        let cube = extruded_sheet(axes, square, vec![lp], [0., 0., 1.]);
+        let (surface, _) = strip([[0., 0.], [2., 0.001], [0.3, 0.002]], 20., 0.);
+        let bend = |a: [f64; 2], b: [f64; 2], off: V3| {
+            let [from, mid, to] = [0., 0.5, 1.]
+                .map(|t| surface.value(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])));
+            let pole = [0, 1, 2].map(|k| 2. * (mid[k] + off[k]) - 0.5 * (from[k] + to[k]));
+            [from, pole, to]
+        };
+        let sheet = sliver(
+            &surface,
+            [
+                bend([0.414, 0.], [0.586, 0.], [0., 0.001, 0.]),
+                bend([0.586, 0.], [0.586, 1.], [0.; 3]),
+                bend([0.414, 1.], [0.586, 1.], [0., 0., -0.03]),
+                bend([0.414, 0.], [0.414, 1.], [0.; 3]),
+            ],
+            0,
+            1e-7,
+        );
+        let (mut faces, mut edges) = (sheet.faces, sheet.edges);
+        for mut edge in cube.edges {
+            edge.vertices = (edge.vertices.0 + 4, edge.vertices.1 + 4);
+            edges.push(edge);
+        }
+        for mut face in cube.faces {
+            let lp = &mut face.loops[0].edges;
+            lp.iter_mut().for_each(|(e, _)| *e += 4);
+            faces.push(face);
+        }
+        let whole = Solid::new((0..faces.len()).collect());
+        let part = Part::new(faces, edges, vec![whole]);
+        let area = part.face_mass(0).unwrap()[0];
+        assert!((area / 1.3379 - 1.).abs() < 1e-3, "{area}");
+        let centre = part.face_raw_moments(0).centre.unwrap();
+        assert!(centre[0] < 0.8 * area, "{} of {area}", centre[0]);
+        let faces = &part.solids[0].faces;
+        let reference = part.solid_integral_reference(faces).unwrap();
+        assert_eq!(part.solid_centroid_flux(faces, reference), None);
+        assert_eq!(part.solid_inertia(0), None);
     }
 
     /// Such a sliver of one leg of a bent sheet, 5 mm from the bend, its edge along the leg as loose
