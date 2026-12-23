@@ -1492,8 +1492,10 @@ has no extent along its axis) is refused alone. Optional additive family
 existing discovery-refusal contract. It adds no fingerprint, and the face is `refused` in
 `face_accounting`. No record defines that face. A record that only consults it is kept,
 except in the `blends` and `helical_springs` families, whose values use a consulted face's
-area. The part frame is still refused (`unmeasured-face`), because the part's volume needs
-every face, so records are in file coordinates. Schema `/6` is unchanged, following the other
+area. The part frame is refused too (`unmeasured-face`), and records are in file coordinates,
+where the face has no area at all, or it is a plane or cylinder. A spline face that was
+integrated but does not agree with its edges leaves the frame: its origin is then placed by a volume that may be
+wrong, taken without the strips that close the shell. Schema `/6` is unchanged, following the other
 additive discovery-refusal families.
 
 `tools/make_pocket_floor_fillets.py --near-misses-only` reproduces the independent

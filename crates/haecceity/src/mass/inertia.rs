@@ -123,7 +123,7 @@ impl Part {
                 && self.spherical_cap_solid(faces).is_none()
             {
                 for &face in faces {
-                    self.face_raw_moments(face).centre?;
+                    self.sound_centre(face)?;
                 }
             }
             let local = self.rebase_solid_geometry(faces, origin)?;

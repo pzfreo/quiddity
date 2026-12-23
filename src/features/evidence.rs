@@ -173,9 +173,7 @@ pub fn locally_valid_solid(part: &Part, faces: &[usize]) -> Option<usize> {
     }
     let admitted = bad.len() <= MAX_BAD_FACES
         && part.shell_count(owner) == 1
-        && part
-            .solid_mass(owner)
-            .is_some_and(|(volume, _)| volume > 0.0);
+        && part.solid_looks_outward(owner);
     let unsafe_face =
         |f: usize| bad.contains(&f) || part.neighbours(f).iter().any(|n| bad.contains(n));
     (admitted && !faces.iter().any(|&f| unsafe_face(f))).then_some(owner)
