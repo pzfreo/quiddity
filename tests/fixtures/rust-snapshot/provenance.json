@@ -792,6 +792,8 @@
     "tests/fixtures/radial_fin_tube.step.gz": "ec4a81981322d14bb5a4c752662da7b5557727fda91ef4dbddce8dbce8716616",
     "tests/fixtures/radial_fin_walls.step.gz": "5bf3058b2d5d2080cad9284cdeda541e346c1b6fd33bd04d2865f90b1c8276e6",
     "tests/fixtures/radial_fins.README.md": "d8f249e4f06ecd46db6ab0d81a487d8a5fe6133c1221ad3051d31f9bb21f7d0b",
+    "tests/fixtures/recessed_rim.README.md": "dd5a962b57be483cc9034489a6e197940c7d9a8b9659b22030ebc4843f85a966",
+    "tests/fixtures/recessed_rim.step": "ff708cdd7f35a34167909083aac159899fc0b3180a8c1f5ccf3c3f6b093a8149",
     "tests/fixtures/recognition011_oriented.json.gz": "8e35a9e6375b3e718ede46a79aa6e8a414833ea2533561f6a2c05472c0f9d576",
     "tests/fixtures/reconcile_scenarios.json": "09b0a84ab20b84491e0073b6ad4bab53a973692b5fa3da26d217ad3f2f619993",
     "tests/fixtures/references/correspondence.json": "2566bcbe708fefa8f1ec628dfa204f83ea8c68221df502d3d94630f962dcabb9",

@@ -21,7 +21,7 @@ use super::placed::{Grid, Placed};
 use super::planes::effective_plane;
 use super::turned::{TurnedProfileKey, axis_letter, profile_key_from_bands};
 use crate::kernel::brep::Part;
-use crate::kernel::geom::{Bounds, dominant_axis_preferring_z};
+use crate::kernel::geom::{Bounds, COORD_FLOOR, dominant_axis_preferring_z};
 use crate::kernel::py;
 
 /// Pad on a band's axial span when no band contains a position (an edge break between bands).
@@ -236,13 +236,15 @@ fn proposals_coaxial<'c>(
     }
     let profile = profile_key_from_bands(axis, bands, &scope.bounds, scope.key.clone());
 
-    // The widest bands over *pos*: those containing it, or, only when none does, those whose
-    // span padded by an edge break reaches it.
+    // The widest bands over *pos*: those containing it, ends included, so that a plane level
+    // with a band's end but short of its radius is no shoulder. A band's ends are rounded and a
+    // plane's height is not, so equal levels are equal within the coordinate floor. Only when
+    // none contains it, those whose span padded by an edge break reaches it.
     let bands_over = |pos: f64| -> Vec<&'c CylinderEvidence> {
         let mut over: Vec<&CylinderEvidence> = bands
             .iter()
             .copied()
-            .filter(|c| c.s_lo <= pos && pos <= c.s_hi)
+            .filter(|c| c.s_lo - COORD_FLOOR <= pos && pos <= c.s_hi + COORD_FLOOR)
             .collect();
         if over.is_empty() {
             over = bands
