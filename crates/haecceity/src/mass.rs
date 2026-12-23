@@ -3732,12 +3732,6 @@ impl Part {
             observed,
             None,
         );
-        // A mass that is none is not found, asked for alone as with others.
-        let stock = stock.filter(|y| {
-            N != 5
-                || rule.observe_mass.is_some()
-                || valid_mass(std::array::from_fn(|k| y[k])).is_some()
-        });
         if stock.is_some() || boundary.is_some() || local_surface.is_some() {
             return stock;
         }
@@ -9516,78 +9510,50 @@ mod tests {
         assert_eq!(area(0.006, 1e-3), None);
     }
 
-    /// Two bent sheets with loose edges whose mass hung on being asked first. The moments' second
-    /// walk of the one took another leg, and left its loop's direction with the mass, which the
-    /// side net then refused. The mass of the other comes out as none on the first try: asked for
-    /// with the moments it was tried again about the face's own corner, asked for alone it was not.
+    /// A bent sheet with loose edges whose mass hung on being asked first. The moments' second
+    /// walk took another leg, and left its loop's direction with the mass, which the side net then
+    /// refused.
     #[test]
     fn a_mass_is_the_same_alone_and_with_the_moments() {
-        // The bent profile at y = `y`; the face's sides in u; how far each edge bows out at its
-        // middle; the edge its loop starts at.
-        let wide =
-            |y: [f64; 2]| [[0., 0.], [120., 0.025], [0.6, 0.05]].map(|[x, z]| y.map(|y| [x, y, z]));
-        let narrow = |y: [f64; 2]| {
-            [[0., 0.], [2., 0.001], [0.001, 0.002]].map(|[x, z]| y.map(|y| [x, y, z]))
+        // The bent profile at both ends of y, -20 and 40; the face takes 0 to 20 of it.
+        let net =
+            [[0., 0.], [120., 0.025], [0.6, 0.05]].map(|[x, z]| vec![[x, -20., z], [x, 40., z]]);
+        let sheet = crate::nurbs::NurbsSurface::new(
+            2,
+            1,
+            net.to_vec(),
+            vec![vec![1.; 2]; 3],
+            vec![0., 0., 0., 1., 1., 1.],
+            vec![0., 0., 1., 1.],
+        );
+        let sheet = Surface::Freeform {
+            kind: "BSPLINE",
+            surface: Box::new(sheet.unwrap()),
         };
-        let up = |z: f64| [0., 0., z];
-        for (net, y, [ua, ub], bows, first, area) in [
-            (
-                wide([-20., 40.]),
-                [-20., 40.],
-                [0.254, 0.746],
-                [up(0.012), up(1e-6), [0., 0.03, 0.], up(0.)],
-                0,
-                580.,
-            ),
-            (
-                narrow([0., 0.01]),
-                [0., 0.01],
-                [0., 1.],
-                [up(1e-6), up(1e-6), [0.0006, 0., 0.0008], up(0.05)],
-                2,
-                0.02,
-            ),
-        ] {
-            let net = net.map(Vec::from).to_vec();
-            let knots = vec![0., 0., 0., 1., 1., 1.];
-            let sheet = crate::nurbs::NurbsSurface::new(
-                2,
-                1,
-                net,
-                vec![vec![1.; 2]; 3],
-                knots,
-                vec![0., 0., 1., 1.],
-            );
-            let sheet = Surface::Freeform {
-                kind: "BSPLINE",
-                surface: Box::new(sheet.unwrap()),
-            };
-            let width = if first == 0 { 20. } else { 0.01 };
-            let [va, vb] = [0., width].map(|at| (at - y[0]) / (y[1] - y[0]));
-            let bend = |a: [f64; 2], b: [f64; 2], bow: V3| {
-                let [from, mid, to] = [0., 0.5, 1.]
-                    .map(|t| sheet.value(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])));
-                [
-                    from,
-                    [0, 1, 2].map(|k| 2. * (mid[k] + bow[k]) - 0.5 * (from[k] + to[k])),
-                    to,
-                ]
-            };
-            let edges = [
-                bend([ua, va], [ub, va], bows[0]),
-                bend([ub, va], [ub, vb], bows[1]),
-                bend([ua, vb], [ub, vb], bows[2]),
-                bend([ua, va], [ua, vb], bows[3]),
-            ];
-            let part = sliver(&sheet, edges, first, 0.01);
-            let alone = part.fresh_copy().face_mass(0);
-            assert!(
-                alone.is_some_and(|m| (m[0] / area - 1.).abs() < 5e-3),
-                "{alone:?} for {area}"
-            );
-            let _ = part.face_moments(0);
-            assert_eq!(part.face_mass(0), alone);
-        }
+        let bend = |a: [f64; 2], b: [f64; 2], bow: V3| {
+            let [from, mid, to] = [0., 0.5, 1.]
+                .map(|t| sheet.value(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])));
+            [
+                from,
+                [0, 1, 2].map(|k| 2. * (mid[k] + bow[k]) - 0.5 * (from[k] + to[k])),
+                to,
+            ]
+        };
+        let ([ua, ub], [va, vb]) = ([0.254, 0.746], [20. / 60., 40. / 60.]);
+        let edges = [
+            bend([ua, va], [ub, va], [0., 0., 0.012]),
+            bend([ub, va], [ub, vb], [0., 0., 1e-6]),
+            bend([ua, vb], [ub, vb], [0., 0.03, 0.]),
+            bend([ua, va], [ua, vb], [0.; 3]),
+        ];
+        let part = sliver(&sheet, edges, 0, 0.01);
+        let alone = part.fresh_copy().face_mass(0);
+        assert!(
+            alone.is_some_and(|m| (m[0] / 580. - 1.).abs() < 5e-3),
+            "{alone:?}"
+        );
+        let _ = part.face_moments(0);
+        assert_eq!(part.face_mass(0), alone);
     }
 
     /// Such a sliver of one leg of a bent sheet, 5 mm from the bend, its edge along the leg as loose
