@@ -271,16 +271,20 @@ fn proposals_coaxial<'c>(
         .collect();
     // The radius a plane at *pos* facing *side* must reach. Level with a band's end, rounding
     // would decide whether that band holds it (#880), so ask what is just beyond the plane: a
-    // rim's own edge break still hides a recess, and a rim that ends there does not.
+    // rim's own edge break still hides a recess, and a rim that ends there does not. With nothing
+    // beyond, it must be the end face of a band that ends there, not a hole's floor.
     let local_od = |pos: f64, side: f64| {
         let level = |end: f64| (end - pos).abs() <= COORD_FLOOR;
-        if bands.iter().any(|c| level(c.s_lo) || level(c.s_hi)) {
+        let ends = bands.iter().filter(|c| level(c.s_lo) || level(c.s_hi));
+        let narrowest = ends.map(|c| c.diameter / 2.0).reduce(f64::min);
+        if let Some(narrowest) = narrowest {
             let beyond = pos + side * 2.0 * COORD_FLOOR;
             return spans
                 .iter()
                 .filter(|&&(lo, hi, _)| lo <= beyond && beyond <= hi)
                 .map(|s| s.2)
-                .fold(0.0, f64::max);
+                .reduce(f64::max)
+                .unwrap_or(narrowest);
         }
         bands_over(pos).first().map_or(0.0, |c| c.diameter / 2.0)
     };
