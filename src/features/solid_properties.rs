@@ -27,13 +27,13 @@ internal_entry! {
 /// The solid's volume (`SolidProperties.volume`), or `None` when a face's mass cannot be
 /// computed: an unknown volume is never reported as a number.
 pub fn volume(part: &Part, solid: usize) -> Option<f64> {
-    part.solid_mass(solid).map(|(v, _)| v)
+    part.solid_mass_open_ok(solid).map(|(v, _)| v)
 }
 }
 
 internal_entry! {
 /// The solid's area (`SolidProperties.area`), or `None` as for [`volume`].
 pub fn area(part: &Part, solid: usize) -> Option<f64> {
-    part.solid_mass(solid).map(|(_, a)| a)
+    part.solid_mass_open_ok(solid).map(|(_, a)| a)
 }
 }
