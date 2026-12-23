@@ -59,7 +59,10 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
             segments.max(4.0) as usize
         }
     };
-    let breaks = interior_breaks(curve, (a, b));
+    let breaks = match curve {
+        Curve::Nurbs(n) => n.breaks(),
+        _ => vec![],
+    };
     let params: Vec<f64> = (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect();
     let mut out = vec![curve.value(a)];
     for w in params.windows(2) {
@@ -77,30 +80,6 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
     if let Some(last) = out.last_mut() {
         *last = end;
     }
-    out
-}
-
-/// A B-spline's knots strictly inside `interval`, ascending, repeated a period on for a closed
-/// curve an edge runs across; empty for other curves.
-fn interior_breaks(curve: &Curve, (a, b): (f64, f64)) -> Vec<f64> {
-    let Curve::Nurbs(n) = curve else {
-        return vec![];
-    };
-    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-    let (d0, d1) = n.domain();
-    let period = d1 - d0;
-    let breaks = n.breaks();
-    let turns = if n.is_closed() {
-        ((lo - d0) / period).floor() as i64..=((hi - d0) / period).ceil() as i64
-    } else {
-        0..=0
-    };
-    let mut out: Vec<f64> = turns
-        .flat_map(|k| breaks.iter().map(move |t| t + k as f64 * period))
-        .filter(|t| *t > lo && *t < hi)
-        .collect();
-    out.sort_by(f64::total_cmp);
-    out.dedup();
     out
 }
 
@@ -138,37 +117,43 @@ fn refine(
 const MAX_HULL_DEPTH: usize = 20;
 
 /// Whether the B-spline between the chord's ends lies within the tolerance of the chord, proved
-/// piece by piece: between knots (`breaks`, ascending, a period on for a closed curve) the curve
-/// is a rational Bézier piece inside the hull of its control points.
+/// piece by piece: between knots (`breaks`) the curve is a rational Bézier piece inside the hull
+/// of its control points.
 fn spline_within(n: &NurbsCurve, breaks: &[f64], lo: (f64, V3), hi: (f64, V3)) -> bool {
-    let (t0, t1) = if lo.0 <= hi.0 {
-        (lo.0, hi.0)
-    } else {
-        (hi.0, lo.0)
-    };
-    let first = breaks.partition_point(|t| *t <= t0);
-    let inner = breaks[first..].iter().take_while(|t| **t < t1).copied();
-    let cuts: Vec<f64> = std::iter::once(t0)
-        .chain(inner)
-        .chain(std::iter::once(t1))
-        .collect();
-    bezier_pieces(n, &cuts).all(|piece| hull_within(&piece, lo.1, hi.1, 0))
+    let interval = (lo.0.min(hi.0), lo.0.max(hi.0));
+    bezier_pieces(n, breaks, interval).all(|piece| hull_within(&piece, lo.1, hi.1, 0))
 }
 
-/// The B-spline between each two neighbours of `cuts` (ascending, no knot strictly between two)
-/// as a Bézier piece.
-fn bezier_pieces<'a>(n: &'a NurbsCurve, cuts: &'a [f64]) -> impl Iterator<Item = Bezier> + 'a {
+/// The B-spline over the ascending interval as Bézier pieces, cut at its knots (`breaks`,
+/// ascending). On a closed curve the interval may run past the domain: the part on each turn is
+/// moved into the domain and cut there, at the knots themselves. A knot taken a turn on and back
+/// can round to just below itself, and the piece from there would carry the polynomial of the
+/// span before on over the next (#875).
+fn bezier_pieces<'a>(
+    n: &'a NurbsCurve,
+    breaks: &'a [f64],
+    (lo, hi): (f64, f64),
+) -> impl Iterator<Item = Bezier> + 'a {
     let (d0, d1) = n.domain();
     let period = d1 - d0;
-    cuts.windows(2).map(move |w| {
-        // A closed curve's edge may run past the domain; read each piece on its own turn.
-        let shift = if n.is_closed() {
-            ((0.5 * (w[0] + w[1]) - d0) / period).floor() * period
-        } else {
-            0.0
-        };
-        let (a, b) = ((w[0] - shift).clamp(d0, d1), (w[1] - shift).clamp(d0, d1));
-        n.bezier_on(a, b)
+    // One turn more at each end, in case the division rounds; a turn the interval misses is empty.
+    let turn = |t: f64| ((t - d0) / period).floor() as i64;
+    let turns = match n.is_closed() {
+        true if lo < hi => turn(lo) - 1..=turn(hi) + 1,
+        true => turn(lo)..=turn(lo),
+        false => 0..=0,
+    };
+    turns.flat_map(move |k| {
+        let on_turn = |t: f64| (t - k as f64 * period).clamp(d0, d1);
+        let (a, b) = (on_turn(lo), on_turn(hi));
+        let inner = breaks.partition_point(|&t| t <= a)..breaks.partition_point(|&t| t < b);
+        let cuts = std::iter::once(a)
+            .chain(breaks.get(inner).unwrap_or(&[]).iter().copied())
+            .chain([b]);
+        let ends = cuts.clone().skip(1);
+        cuts.zip(ends)
+            .filter(move |&(a, b)| a < b || lo == hi)
+            .map(|(a, b)| n.bezier_on(a, b))
     })
 }
 
@@ -184,12 +169,7 @@ pub(crate) fn rational_pieces(curve: &Curve, (a, b): (f64, f64)) -> Vec<Bezier> 
             )];
         }
         Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => frame.origin,
-        Curve::Nurbs(n) => {
-            let mut cuts = interior_breaks(curve, (lo, hi));
-            cuts.insert(0, lo);
-            cuts.push(hi);
-            return bezier_pieces(n, &cuts).collect();
-        }
+        Curve::Nurbs(n) => return bezier_pieces(n, &n.breaks(), (lo, hi)).collect(),
     };
     // Arcs of a quarter turn at most. The middle pole is where the end tangents meet, weighted by
     // the cosine of half the turn; an ellipse is a circle under an affine map, which keeps both.

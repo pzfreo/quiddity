@@ -105,11 +105,18 @@ impl<'a> FaceProbe<'a> {
                 points.push(curve.value(t));
                 edge_at.push((edges.len(), t));
             }
-            // With positive weights a piece lies in the hull of its control points.
+            // With positive weights a piece lies in the hull of its control points; otherwise
+            // nothing bounds it, and `edge_distance` is asked every time.
             let mut bounds = Bounds::empty();
-            for piece in rational_pieces(curve, (t0, t1)) {
-                for h in piece.iter() {
+            for h in rational_pieces(curve, (t0, t1))
+                .iter()
+                .flat_map(|b| b.iter())
+            {
+                if h[3] > 0.0 {
                     bounds.add([h[0] / h[3], h[1] / h[3], h[2] / h[3]]);
+                } else {
+                    bounds.add([f64::NEG_INFINITY; 3]);
+                    bounds.add([f64::INFINITY; 3]);
                 }
             }
             edges.push((e, t0, bounds));

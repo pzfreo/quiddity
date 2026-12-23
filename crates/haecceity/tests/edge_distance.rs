@@ -65,8 +65,9 @@ fn circular_edges_are_measured_from_any_distance() {
     }
 }
 
-/// An elliptic arc and a spline whose two humps are almost equally near, against a dense search,
-/// from a start at either end.
+/// An elliptic arc, a spline whose two humps are almost equally near, and a closed spline run
+/// over its seam both ways, against a dense search, from a start at either end. On the closed one
+/// a knot taken a turn on and back rounds to below itself (1.9 - 1 < 0.9).
 #[test]
 fn the_nearest_of_several_minima_is_found_on_ellipses_and_splines() {
     for frame in frames() {
@@ -87,7 +88,30 @@ fn the_nearest_of_several_minima_is_found_on_ellipses_and_splines() {
         let knots = vec![0.0, 0.0, 0.0, 0.0, 0.4, 0.6, 1.0, 1.0, 1.0, 1.0];
         let weights = vec![1.0, 2.0, 1.0, 1.0, 2.0, 1.0];
         let spline = Curve::Nurbs(NurbsCurve::new(3, poles, weights, knots).unwrap());
-        for (curve, a, b) in [(ellipse, 1.7, 6.1), (spline, 0.0, 1.0)] {
+        let ring = [
+            [6.0, 0.0],
+            [5.0, 9.0],
+            [-3.0, 5.0],
+            [-9.0, 4.0],
+            [-4.0, -7.0],
+            [2.0, -5.0],
+            [7.0, -8.0],
+            [6.0, 0.0],
+        ];
+        let poles = ring
+            .map(|[x, y]| frame.to_world([x, y, 0.1 * x * y]))
+            .to_vec();
+        let weights = vec![1.0, 9.0, 0.2, 7.0, 0.3, 8.0, 0.2, 1.0];
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 0.1, 0.3, 0.7, 0.9, 1.0, 1.0, 1.0, 1.0];
+        let ring = Curve::Nurbs(NurbsCurve::new(3, poles, weights, knots).unwrap());
+        for (curve, a, b) in [
+            (ellipse, 1.7, 6.1),
+            (spline, 0.0, 1.0),
+            (ring.clone(), 0.85, 1.83),
+            (ring.clone(), 1.83, 0.85),
+            (ring.clone(), 0.95, 1.93),
+            (ring, 1.93, 0.95),
+        ] {
             let part = one_edge(curve.clone(), a, b, false);
             for [x, y, z] in [
                 [0.3, 0.2, 0.0],
