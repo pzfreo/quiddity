@@ -400,8 +400,9 @@ impl Part {
     /// A loose file uncertainty can exceed a whole turn of a small closed
     /// face, and a gap of a whole turn beside a rim takes that rim back. So
     /// it must run along a pole, or join two edges that don't go `round`: then
-    /// it closes a tip, and leaves out a hole of circumference `length`, at
-    /// most 1e-7 of the squared size of the carrier.
+    /// it closes a tip. Returns the area that such a gap may leave out, for
+    /// the caller to weigh against the face: a hole of circumference `length`
+    /// and what the carrier has beyond it.
     pub(super) fn check_trim_gap(
         &self,
         surface: &crate::nurbs::NurbsSurface,
@@ -409,7 +410,7 @@ impl Part {
         from: V3,
         delta: V3,
         round: bool,
-    ) -> Option<()> {
+    ) -> Option<f64> {
         let noise = self
             .file_uncertainty()
             .filter(|x| x.is_finite() && *x >= 0.)
@@ -430,17 +431,55 @@ impl Part {
                 geom::scale(sv, delta[1]),
             ))])
         })?[0];
-        let turn = delta[0].abs() > 0.5 * spans.0 || delta[1].abs() > 0.5 * spans.1;
-        let limit = if turn {
-            let (lo, hi) = surface.control_bounds();
-            noise.min(if round { 1e-9 } else { 1e-3 } * geom::dist(lo, hi))
+        let turns = [
+            delta[0].abs() > 0.5 * spans.0,
+            delta[1].abs() > 0.5 * spans.1,
+        ];
+        let (lo, hi) = surface.control_bounds();
+        let size = geom::dist(lo, hi);
+        let limit = if round && turns != [false; 2] {
+            noise.min(1e-9 * size)
         } else {
             noise
         };
         if !length.is_finite() || length > limit {
             return None;
         }
-        Some(())
+        if turns == [false; 2] {
+            return Some(0.);
+        }
+        let hole = length * length / (4. * std::f64::consts::PI);
+        if turns == [true; 2] {
+            return Some(length * size);
+        }
+        // The carrier's area on one side of the gap. The face lies on the
+        // other, and is no smaller if it is to be accepted.
+        let axis = usize::from(turns[1]);
+        let (u0, u1, v0, v1) = surface.domain();
+        let ((lo, hi), across, along) = if axis == 0 {
+            ((v0, v1), &surface.knots_v, &surface.knots_u)
+        } else {
+            ((u0, u1), &surface.knots_u, &surface.knots_v)
+        };
+        let side = |a: f64, b: f64| -> Option<f64> {
+            if b - a <= 1e-9 * (hi - lo) {
+                return Some(0.);
+            }
+            let (x, y) = (from[axis], from[axis] + delta[axis]);
+            let turn = cuts(x.min(y), x.max(y), 1, along)?;
+            let rows = integrate(&cuts(a, b, 1, across)?, |s| {
+                integrate(&turn, |t| {
+                    super::spend_work()?;
+                    let (u, v) = if axis == 0 { (t, s) } else { (s, t) };
+                    let (_, su, sv) = surface.value_and_partials(u, v);
+                    Some([geom::norm(geom::cross(su, sv))])
+                })
+            })?;
+            Some(rows[0])
+        };
+        let c = from[1 - axis];
+        let beyond = side(lo, c)?.min(side(c, hi)?);
+        Some(hole + beyond.min(length * size))
     }
 
     fn prepare_preferred_paths(&self, face: usize) -> Option<Box<PreferredPaths>> {

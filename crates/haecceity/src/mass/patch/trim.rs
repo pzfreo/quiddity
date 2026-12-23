@@ -58,6 +58,8 @@ pub(in crate::mass) struct Grid {
     columns: Option<Vec<Vec<V3>>>,
     transpose: bool,
     rim: Option<rim::Rim>,
+    // What the whole-turn gaps of the loops walked so far may leave out.
+    hidden: std::cell::Cell<f64>,
 }
 
 pub(super) fn greville(k: &[f64], p: usize, i: usize) -> f64 {
@@ -164,7 +166,7 @@ pub(super) fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid>
                     plane: None,
                     columns: Some(columns),
                     transpose,
-                    rim: None,
+                    ..Grid::default()
                 });
             }
         }
@@ -793,7 +795,9 @@ impl Grid {
                 }
                 let native = |q: V3| [u0 + (u1 - u0) * q[0], v0 + (v1 - v0) * q[1], 0.];
                 let from = native(start);
-                part.check_trim_gap(s, spans, from, geom::sub(native(end), from), round)?;
+                let hidden =
+                    part.check_trim_gap(s, spans, from, geom::sub(native(end), from), round)?;
+                self.hidden.set(self.hidden.get() + hidden);
             }
             d.is_finite().then(|| Piece::line(start, end))
         };
@@ -922,6 +926,7 @@ impl Grid {
             scale,
             f,
         };
+        self.hidden.set(0.);
         let mut loops = Vec::new();
         for i in 0..fc.loops.len() {
             let mut sum = LoopSum {
@@ -960,6 +965,7 @@ impl Grid {
         }
         (self.rim.as_ref().is_none_or(|r| r.agrees(total[0]))
             && total.iter().all(|v| v.is_finite())
+            && self.hidden.get() <= 1e-7 * total[0].abs()
             && strips.error + f64::EPSILON * strips.swept_area <= 1e-11 * total[0].abs())
         .then_some(total)
     }
