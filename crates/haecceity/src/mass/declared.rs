@@ -232,6 +232,8 @@ pub(crate) struct TrimSamples {
 pub(crate) struct DeclaredBoundary {
     stalled: bool,
     pub(crate) edges: BTreeMap<usize, EdgeTrim>,
+    /// The use of a seam edge that follows the edge's other pcurve, a period away.
+    seams: BTreeMap<(usize, bool), EdgeTrim>,
     pub(crate) loops: OnceLock<Option<Vec<UvLoop>>>,
     pub(crate) domain: OnceLock<Option<crate::uv::FaceDomain>>,
 }
@@ -789,35 +791,37 @@ fn knot_witness<T>(
 }
 
 impl DeclaredBoundary {
+    /// The trim of one use of an edge. Walks that don't unwrap periods need
+    /// this one; the others can take either side of a seam from `edges`.
+    pub(super) fn of_use(&self, edge: usize, forward: bool) -> Option<&EdgeTrim> {
+        self.seams
+            .get(&(edge, forward))
+            .or_else(|| self.edges.get(&edge))
+    }
+
     /// Keep the source-frame intervals and UV transfer. Caller-space samples and loops
     /// are rebuilt on demand.
     fn placed(&self, placement: &crate::step::Placement) -> Self {
-        let edges = self
-            .edges
-            .iter()
-            .map(|(&id, trim)| {
-                let mut curve = trim.curve.clone();
-                if let Some(transfer) = &mut curve.transfer {
-                    transfer.placement = crate::step::compose(placement, &transfer.placement);
-                }
-                (
-                    id,
-                    EdgeTrim {
-                        curve,
-                        spans: trim.spans,
-                        interval: trim.interval,
-                        samples: OnceLock::new(),
-                        mesh: trim.mesh,
-                        uniform_mesh_stations: trim.uniform_mesh_stations,
-                        witnesses: Vec::new(),
-                        nodes: trim.nodes.clone(),
-                        length: trim.length.clone(),
-                    },
-                )
-            })
-            .collect();
+        let place = |trim: &EdgeTrim| {
+            let mut curve = trim.curve.clone();
+            if let Some(transfer) = &mut curve.transfer {
+                transfer.placement = crate::step::compose(placement, &transfer.placement);
+            }
+            EdgeTrim {
+                curve,
+                spans: trim.spans,
+                interval: trim.interval,
+                samples: OnceLock::new(),
+                mesh: trim.mesh,
+                uniform_mesh_stations: trim.uniform_mesh_stations,
+                witnesses: Vec::new(),
+                nodes: trim.nodes.clone(),
+                length: trim.length.clone(),
+            }
+        };
         Self {
-            edges,
+            edges: self.edges.iter().map(|(&e, t)| (e, place(t))).collect(),
+            seams: self.seams.iter().map(|(&u, t)| (u, place(t))).collect(),
             stalled: self.stalled,
             ..DeclaredBoundary::default()
         }
@@ -1115,6 +1119,113 @@ impl Part {
         Some(local)
     }
 
+    /// On a closed spline a seam has two pcurves, a period apart, and one of
+    /// them is the master. The file does not say which use of the edge follows
+    /// which. Try both, and keep the choice only if it is the single one that
+    /// leaves no gap of physical length in any loop. The second curve must
+    /// lift onto the first at the same parameters.
+    fn seam_uses(
+        &self,
+        face: usize,
+        boundary: &DeclaredBoundary,
+        tolerance: f64,
+        curve: impl Fn(&RawCurve2d) -> Option<ParamCurve>,
+    ) -> Option<BTreeMap<(usize, bool), EdgeTrim>> {
+        let fc = &self.faces[face];
+        let Surface::Freeform {
+            surface: s,
+            kind: "BSPLINE",
+        } = &fc.surface
+        else {
+            return None;
+        };
+        let spans = self.face_closed_spans(face);
+        if spans == (f64::INFINITY, f64::INFINITY) {
+            return None;
+        }
+        let uses: Vec<_> = fc.loops.iter().flat_map(|lp| &lp.edges).collect();
+        let mut seams = Vec::new();
+        for &&(e, forward) in &uses {
+            let master = boundary.edges.get(&e)?;
+            master.native_curve()?;
+            let count = uses.iter().filter(|u| u.0 == e).count();
+            if count == 1 || !forward {
+                continue;
+            }
+            // A surface closes in at most two directions.
+            if count != 2 || !uses.contains(&&(e, false)) || seams.len() == 2 {
+                return None;
+            }
+            let (a, b) = master.interval;
+            let mut others = self.file_pcurves(face).iter().filter(|(x, _)| *x == e);
+            let other = others.find_map(|(_, raw)| {
+                let c = curve(raw)?;
+                (c.value(a) != master.curve.value(a)).then_some(c)
+            })?;
+            let other = resolve(
+                (&fc.surface, spans),
+                (&self.edges[e], self.edge_interval(e)),
+                other,
+                tolerance,
+                false,
+                Vec::new(),
+            )?;
+            if other.interval != master.interval {
+                return None;
+            }
+            let mut breaks = Vec::new();
+            for c in [other.native_curve()?, master.native_curve()?] {
+                if let Curve::Nurbs(n) = c {
+                    breaks.extend(knots_on_interval(n.breaks(), c.period(), a, b)?);
+                }
+            }
+            for w in cuts(a, b, 1, &breaks)?.windows(2) {
+                for i in 0..=32 {
+                    spend_work()?;
+                    let t = w[0] + (w[1] - w[0]) * (i as f64 / 32.);
+                    let (p, q) = (master.point(&fc.surface, t), other.point(&fc.surface, t));
+                    let apart = geom::dist(p, q);
+                    if !apart.is_finite() || apart > tolerance {
+                        return None;
+                    }
+                }
+            }
+            seams.push((e, other));
+        }
+        if seams.is_empty() {
+            return None;
+        }
+        // In choice k, bit i gives the second curve of seam i to its forward use.
+        let closes = |k: usize| {
+            fc.loops.iter().all(|lp| {
+                let ends = |&(e, forward): &(usize, bool)| {
+                    let trim = match seams.iter().position(|x| x.0 == e) {
+                        Some(i) if forward == (k >> i & 1 == 1) => &seams[i].1,
+                        _ => &boundary.edges[&e],
+                    };
+                    let (a, b) = trim.interval;
+                    let (a, b) = (trim.curve.value(a), trim.curve.value(b));
+                    if forward { (a, b) } else { (b, a) }
+                };
+                (0..lp.edges.len()).all(|i| {
+                    let from = ends(&lp.edges[i]).1;
+                    let to = ends(&lp.edges[(i + 1) % lp.edges.len()]).0;
+                    from == to || self.check_trim_gap(s, from, geom::sub(to, from)).is_some()
+                })
+            })
+        };
+        let mut choices = (0..1 << seams.len()).filter(|&k| closes(k));
+        let k = choices.next()?;
+        if choices.next().is_some() {
+            return None;
+        }
+        let uses = seams.into_iter().enumerate();
+        Some(
+            uses.map(|(i, (e, other))| ((e, k >> i & 1 == 1), other))
+                .collect(),
+        )
+    }
+
     fn read_declared_boundary(&self, face: usize, mesh: bool) -> Option<DeclaredBoundary> {
         match self.boundary_policy {
             BoundaryPolicy::Master => {}
@@ -1305,6 +1416,11 @@ impl Part {
         }
         // The mesher checks the shared boundary in the chart it triangulates.
         if !mesh {
+            if let Some(seams) = self.seam_uses(face, &result, tolerance, |raw| {
+                make_curve(raw, surface, Some(face), None)
+            }) {
+                result.seams = seams;
+            }
             self.loops_on(face, Some(&result))?;
         }
         Some(result)

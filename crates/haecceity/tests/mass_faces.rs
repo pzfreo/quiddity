@@ -2102,6 +2102,55 @@ fn a_closed_spline_strip_crosses_the_seam_once() {
     relative(flux, 1., 1e-12);
 }
 
+/// The lower rounding of a grown elliptic cylinder is a whole spline patch
+/// closed in v. Its seam is one edge with two pcurves, at v = 0 and v = 2π.
+/// The face must not depend on which is listed first or is the master, and
+/// a pair that does not close the loop is refused.
+#[test]
+fn a_spline_seam_follows_its_own_pcurve_each_way() {
+    let file = include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step");
+    let edit = |file: &str, from: &str, to: &str| {
+        assert_eq!(file.matches(from).count(), 1, "{from}");
+        file.replace(from, to)
+    };
+    let pair = "(#451,#458),.PCURVE_S1.";
+    let start = "#461 = CARTESIAN_POINT('',(0.,0.));";
+    let mass = |file: &str| {
+        let part = haecceity::read_step(file.as_bytes()).unwrap();
+        part.face_mass(0)
+    };
+    for order in [
+        pair,
+        "(#458,#451),.PCURVE_S1.",
+        "(#451,#458),.PCURVE_S2.",
+        "(#458,#451),.PCURVE_S2.",
+    ] {
+        let file = edit(file, pair, order);
+        for uses in [
+            "#20,#442,#465,#492",
+            "#442,#465,#492,#20",
+            "#465,#492,#20,#442",
+            "#492,#20,#442,#465",
+        ] {
+            let file = edit(&file, "(#20,#442,#465,#492)", &format!("({uses})"));
+            let [area, flux] = mass(&file).unwrap();
+            // Gauss-Legendre over the file's patch, orders 16 and 24 per
+            // knot span, computed outside haecceity.
+            relative(area, 72.288_343_595_896, 1e-12);
+            relative(flux, 230.954_840_631_925, 1e-12);
+        }
+    }
+    // Twice the same curve, and one a period too high.
+    let same = edit(file, pair, "(#451,#451),.PCURVE_S1.");
+    let above = edit(
+        file,
+        start,
+        "#461 = CARTESIAN_POINT('',(0.,12.56637061436));",
+    );
+    assert_eq!(mass(&same), None);
+    assert_eq!(mass(&above), None);
+}
+
 /// Equal control points with different weights bound a lens. Both ends
 /// collapse and the chord between the two rows is zero everywhere.
 #[test]

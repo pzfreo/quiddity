@@ -795,7 +795,7 @@ impl Grid {
         };
         for &(e, fwd) in &fc.loops[i].edges {
             let order = |(a, b)| if fwd { (a, b) } else { (b, a) };
-            let (segments, spatial) = if let Some(trim) = boundary.and_then(|d| d.edges.get(&e)) {
+            let (segments, spatial) = if let Some(trim) = boundary.and_then(|d| d.of_use(e, fwd)) {
                 let (a, b) = order(trim.interval);
                 (pieces(trim.native_curve()?, a, b, uv)?, false)
             } else {
