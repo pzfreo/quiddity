@@ -1140,28 +1140,15 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
     };
     let (doubtful, plain): (Vec<usize>, Vec<usize>) = faces.iter().partition(|f| doubtful(f));
     // Every line and point below trusts the faces' own trims, wherever on the solid they are.
-    // Where those are not read, only a face with nothing to trim will do.
-    let part = rays.part;
     let trims = |&f: &usize| {
-        let Surface::Freeform { surface, .. } = &part.faces[f].surface else {
-            return true;
-        };
-        let (Some(domain), Some(loops)) = (part.classification_domain(f), part.uv_loops(f)) else {
-            return false;
-        };
-        let (u0, u1, v0, v1) = surface.domain();
-        let ends = domain.u_range();
-        let slack = 1e-9 * (u1 - u0);
-        domain.trims()
-            || (ends.0 <= u0 + slack
-                && ends.1 >= u1 - slack
-                && loops.iter().all(|lp| {
-                    let vs = || lp.points.iter().map(|q| q.1);
-                    let (lo, hi) = vs().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| {
-                        (a.min(v), b.max(v))
-                    });
-                    hi - lo > 0.5 * (v1 - v0)
-                }))
+        let plain = matches!(
+            rays.part.faces[f].surface,
+            Surface::Plane { .. }
+                | Surface::Cylinder { .. }
+                | Surface::Cone { .. }
+                | Surface::Sphere { .. }
+        );
+        plain || rays.part.trims_read(f)
     };
     if doubtful.is_empty() || !rays.faces.iter().all(trims) {
         return None;

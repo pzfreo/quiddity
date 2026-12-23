@@ -83,11 +83,14 @@ impl FaceDomain {
         )
     }
 
-    /// Whether [`Self::contains`] reads this domain's ends and holes. It does not yet on a face
-    /// closed in v but open in u, where every pair reads as on the face (#858).
-    pub(crate) fn trims(&self) -> bool {
-        let full = self.v_range.1 - self.v_range.0 >= TAU - 1e-9;
-        self.whole || !(full && self.periodic.1 && !self.periodic.0)
+    /// Whether [`Self::contains`] takes every pair without looking at the loops: on a domain
+    /// that goes all the way round v, and in u either all the way round or not at all.
+    fn unread(&self) -> bool {
+        let full = |(lo, hi): (f64, f64)| hi - lo >= TAU - 1e-9;
+        !self.whole
+            && self.periodic.1
+            && full(self.v_range)
+            && (!self.periodic.0 || full(self.u_range))
     }
 
     /// Whether (u, v) lies on the face, by the parity of a parameter-space ray.
@@ -719,6 +722,60 @@ impl Part {
                 Some(FaceDomain::scaled(&turned, closed, scale))
             })
             .as_ref()
+    }
+
+    /// Whether the face's domain can be relied on to leave out what its boundary cuts away. It
+    /// cannot yet in two cases (#858): [`FaceDomain::contains`] looks at no loop
+    /// ([`FaceDomain::unread`]) though there is a hole, or an end short of the surface's; and on
+    /// a surface closed both ways every loop is written with its face on the outside, where
+    /// parity takes the inside.
+    pub(crate) fn trims_read(&self, face: usize) -> bool {
+        let f = &self.faces[face];
+        let (Some(domain), Some(loops)) = (self.classification_domain(face), self.uv_loops(face))
+        else {
+            return false;
+        };
+        if domain.whole {
+            return true;
+        }
+        let (su, sv) = match f.surface.chart() {
+            Some(_) => self.face_closed_spans(face),
+            None => {
+                let (u, v) = f.surface.periodic();
+                let turn = |closed: bool| if closed { TAU } else { f64::INFINITY };
+                (turn(u), turn(v))
+            }
+        };
+        if domain.unread() {
+            let ends = f.surface.chart().is_none_or(|surface| {
+                let ((u0, u1, ..), (lo, hi)) = (surface.domain(), domain.u_range());
+                let slack = 1e-9 * (u1 - u0);
+                su.is_finite() || (lo <= u0 + slack && hi >= u1 - slack)
+            });
+            // A hole goes round neither way.
+            let round = |lp: &UvLoop| {
+                let wide = |pick: fn(&(f64, f64)) -> f64, turn: f64| {
+                    let (lo, hi) = range(lp.points.iter(), pick);
+                    hi - lo > 0.5 * turn
+                };
+                wide(|p| p.0, su) || wide(|p| p.1, sv)
+            };
+            return ends && loops.iter().all(round);
+        }
+        if !su.is_finite() || !sv.is_finite() {
+            return true;
+        }
+        !loops.iter().all(|lp| {
+            // Twice the area the loop runs round, in turns, each step taken the short way.
+            let ((mut u, mut v), mut area) = ((0.0, 0.0), 0.0);
+            for w in lp.points.windows(2) {
+                let step = |a: f64, b: f64, turn: f64| (b - a) / turn - ((b - a) / turn).round();
+                let (du, dv) = (step(w[0].0, w[1].0, su), step(w[0].1, w[1].1, sv));
+                area += u * dv - v * du;
+                (u, v) = (u + du, v + dv);
+            }
+            u.abs().max(v.abs()) < 0.5 && (area > 0.0) == f.reversed
+        })
     }
 
     /// The latitudes of a sphere face bounded by two whole circles about its axis and nothing
