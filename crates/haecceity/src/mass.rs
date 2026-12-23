@@ -3171,7 +3171,8 @@ impl Part {
         // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
         // floor. A refused face is tried once more with its carrier and edges translated to one
         // of its vertices before their points are inverted: the same parameters, without the
-        // offset's round-off. The integrand and the floor are unchanged.
+        // offset's round-off. A spline's integrand is evaluated about that vertex too. The floor
+        // and the checks are unchanged.
         //
         // The stored geometry itself is still perturbed by that round-off δ, so the face is
         // retried only while δ times its perimeter stays below 1e-9 of its area (a narrow face
@@ -3532,6 +3533,20 @@ impl Part {
             return None;
         }
         let evaluation_surface = local_surface.unwrap_or(surface);
+        // The retry far from the origin also evaluates a spline about its own vertex. In
+        // world coordinates the partials are small differences of large numbers, and their
+        // round-off alone can exceed what the half-panel check allows (#878).
+        let translated = match recentre {
+            Some(origin) if surface.chart().is_some() => {
+                Some((translated_surface(evaluation_surface, origin)?, origin))
+            }
+            _ => None,
+        };
+        let evaluation_surface = translated.as_ref().map_or(evaluation_surface, |t| &t.0);
+        let f = |p: V3, su: V3, sv: V3| match &translated {
+            Some((_, origin)) => f(geom::add(p, *origin), su, sv),
+            None => f(p, su, sv),
+        };
         // A complete exterior loop can be integrated independently. Keep the
         // original boundary walk, reference and orientation checks for holes.
         let exterior = if fc.loops.len() > 1
@@ -3540,7 +3555,7 @@ impl Part {
             && spans == (f64::INFINITY, f64::INFINITY)
         {
             if let Some(dir) = self.patch_direction(face, outer, boundary, None) {
-                let sum = patch::integrate(evaluation_surface, &f)?;
+                let sum = patch::integrate(evaluation_surface, f)?;
                 Some((outer, dir, sum))
             } else {
                 None
