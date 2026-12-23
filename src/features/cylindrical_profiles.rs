@@ -11,7 +11,7 @@ use super::cylinders::coaxial_axis_lines;
 use super::fillets::{self, FilletOptions};
 use super::placed::{Grid, Placed};
 use super::{Context, Features, Kept, Occurrence, kept, skip_unproved};
-use crate::kernel::brep::{Arc, Part};
+use crate::kernel::brep::Part;
 use crate::kernel::geom::{self, COORD_FLOOR, Frame, Surface, V3, dominant_axis};
 use crate::kernel::py;
 
@@ -51,7 +51,7 @@ pub struct CylindricalProfile {
 
 /// Register only after reconciliation, projected recesses and completed defining claims.
 pub(super) fn append(ctx: &Context<'_>, features: &mut Features) {
-    let records: Vec<&Vec<usize>> = features
+    let claimed = features
         .defining
         .iter()
         .filter(|(family, _)| {
@@ -64,11 +64,7 @@ pub(super) fn append(ctx: &Context<'_>, features: &mut Features) {
                     | "turned_bodies"
             )
         })
-        .flat_map(|(_, records)| records)
-        .collect();
-    let claimed = records
-        .iter()
-        .flat_map(|r| r.iter().copied())
+        .flat_map(|(_, records)| records.iter().flatten().copied())
         .chain(
             features
                 .discovery_refusals
@@ -95,8 +91,7 @@ pub(super) fn append(ctx: &Context<'_>, features: &mut Features) {
                 .flat_map(|r| r.evidence().defining_faces().iter().copied()),
         )
         .collect();
-    let mut found = skip_unproved(ctx.part, discover(ctx, &claimed));
-    found.retain(|o| !ends_a_feature(ctx.part, o, &records));
+    let found = skip_unproved(ctx.part, discover(ctx, &claimed));
     if found.is_empty() {
         return;
     }
@@ -210,26 +205,6 @@ fn sweep(patches: &[Patch]) -> f64 {
 /// the diameter by the coordinate floor.
 fn at_most_half_turn(sweep: f64, radius: f64) -> bool {
     0.5 * (sweep - PI) * radius <= COORD_FLOOR
-}
-
-/// Whether an exact half round is the end of a feature in *records*, such as a slot or a pocket:
-/// it runs tangent into two walls that one record claims, whose width it only repeats.
-fn ends_a_feature(
-    part: &Part,
-    round: &Occurrence<CylindricalProfile>,
-    records: &[&Vec<usize>],
-) -> bool {
-    let own = &round.defining;
-    let walls: BTreeSet<usize> = own
-        .iter()
-        .flat_map(|&f| part.neighbours(f).into_iter().map(move |n| (f, n)))
-        .filter(|&(f, n)| !own.contains(&n) && part.arc(f, n) == Some(Arc::Smooth))
-        .map(|(_, n)| n)
-        .collect();
-    (round.record.sweep - PI).abs() * round.record.radius <= 2. * COORD_FLOOR
-        && records
-            .iter()
-            .any(|r| walls.iter().filter(|w| r.contains(w)).count() >= 2)
 }
 
 internal_entry! {

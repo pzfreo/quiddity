@@ -137,9 +137,9 @@ fn a_half_round_groove_is_a_profile_in_every_pose() {
 }
 
 #[test]
-fn ctc05_round_pocket_ends_stay_with_their_pockets() {
-    // The R19.05 ends are exact half turns between walls their pockets claim. Rounding put some
-    // below half a turn, so they were read as profiles in one file or position and not in another.
+fn ctc05_round_pocket_ends_are_profiles_in_every_version_and_pose() {
+    // The pockets' own records leave `end_radius` empty, so only the profiles state the R19.05 of
+    // these exact half turns. Rounding used to decide whether they did.
     let Some(dir) = common::corpus_dir() else {
         assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
         return;
@@ -159,13 +159,33 @@ fn ctc05_round_pocket_ends_stay_with_their_pockets() {
                 ])
                 .unwrap();
             let features = quiddity::features::recognise(&part);
-            assert!(!features.pockets.is_empty());
             let ends = features.cylindrical_profiles.iter();
             assert_eq!(
-                ends.filter(|p| p.radius == 19.05).count(),
-                0,
+                ends.filter(|p| (p.radius, p.side) == (19.05, "concave"))
+                    .count(),
+                2,
                 "{file}, {degrees}, {distance}"
             );
         }
+    }
+}
+
+#[test]
+fn cgb242s_three_open_spot_faces_each_keep_their_round_end() {
+    // Alike in the part, and exact half turns: rounding used to keep one and lose two.
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let part = quiddity::read_step_file(&dir.join("cadgenbench_inputs/cgb242.step.gz")).unwrap();
+    let features = quiddity::features::recognise(&part);
+    let ends: Vec<_> = features
+        .cylindrical_profiles
+        .iter()
+        .filter(|p| (p.radius, p.side) == (7.5, "concave"))
+        .map(|p| p.faces.clone())
+        .collect();
+    for faces in [vec![166], vec![170, 171], vec![183]] {
+        assert!(ends.contains(&faces), "{faces:?}: {ends:?}");
     }
 }
