@@ -412,6 +412,8 @@
     "tests/fixtures/filleted_box_one_edge.step": "aa5813e8bb2d6966eb137b9afc636625069179a5d8baa8468a5034dadc7be8f1",
     "tests/fixtures/filleted_plate_with_holes.step": "d5ad2cc3c627a8ccd5171c2ab4fa1f7f948858f6f866080d268897e2bbf89a08",
     "tests/fixtures/filleted_stepped_shaft.step": "f076385408f7f77a51d84764896b79879e3447709666f6d8825d8a0c810e58fc",
+    "tests/fixtures/fin_beside_cavity.step": "138c50ca38b0387fb71e656e915492845304121356433e91ca112cf6fcb1eb20",
+    "tests/fixtures/fin_shaped_cavity.step": "a60cc3539692948aec94a9211a46cb639b7da8c524b287cb3b807d7b653d50be",
     "tests/fixtures/fine_pitch_comb.README.md": "d9b188d38b0bf24f77e4cd4efdec551385816faa9b6db94d5d9e3ae397f99c1e",
     "tests/fixtures/fine_pitch_comb.step.gz": "87dc19873d653a596548fcf5cbb5b6b2cc91fae3d518543b80b07491a1a78ba2",
     "tests/fixtures/fine_pitch_obround.README.md": "0e9fce9d9cf4e0e55faa6aed41f6aa2ab895e93542d72d0c5158b118b0c9df20",
@@ -781,6 +783,7 @@
     "tests/fixtures/prismatic_rot_y90.step": "3ee97e5dcc6fc4259604ecff7643ff8a49a583945c06cd2be25aa5c43eac5916",
     "tests/fixtures/prismatic_scale3.step": "9072823826149d16330612e34a111cf1815a0540a64a942e40b696ba9c98988c",
     "tests/fixtures/prismatic_translated.step": "1fa8ab721215b637d51a95d67ca8e1ad1d909cb4158ef38760047ebb3117bde6",
+    "tests/fixtures/quarter_cylinder_short_edges.step": "aadd644df2516467e8188aede16024c3040e0ed06d8c06f504b8fee02b33bc2d",
     "tests/fixtures/radial_fin_hex.step.gz": "e349a4dfc8055e46336d1d373ddf3a67d87f075eccc651562f9712a16730abc1",
     "tests/fixtures/radial_fin_housing.step.gz": "5a2f60d0964fb900129d6ee8a186a3ce24d81d8ec6c7a3caeb85dede44fa8943",
     "tests/fixtures/radial_fin_irregular.step.gz": "a57cde644fbb922a97527bfb495525056bac8427372d1aa17825c85720baf0f4",
@@ -885,6 +888,7 @@
     "tests/fixtures/slanted_bead.step": "ab80079c9ab9634f539437d4fe28454a9f70e757877713d659c80d6595ac6337",
     "tests/fixtures/slot_end_rounds.README.md": "24e7844cf928a6e7b9ea75aa76e627c53f876ee13bfa3e32b21adf40bf1a3b34",
     "tests/fixtures/slot_end_rounds.step.gz": "b3752148ac339bfa26fc68d18cdbd5f9bf0cbf80d9348eedb19d17c06178cd1b",
+    "tests/fixtures/slot_without_back_wall.step": "0bca018c272a64934c3f014b0973441486c7a14135fac9ddcb1c8fab05893246",
     "tests/fixtures/specify/GRM-02_shaft.step.gz": "86bb95cafc6ba8442cd0cc8c2624ccd7d722e961d226fea6d2216508e89cee26",
     "tests/fixtures/specify/GRM-03_thumbwheel_drive_screw.step.gz": "2b818d32c17fa6fe0ab0e461000e42aae596fa69a368c2eb4bd1962922eea2d1",
     "tests/fixtures/specify/GRM-05_depth_lock_bolt.step.gz": "31a85ec1793f22a039b931ddb3802c422a7708ea571d58d1f2fbad727856af56",
@@ -976,8 +980,8 @@
   "schema": 1,
   "snapshots": {
     "corpus_summary.json.gz": "faf28b8712787b055f76c42d4fd72c3dee3e98d0ad07884d1ae2557115d69163",
-    "planner_parity.json.gz": "a33a84c2d69be53e832ae7b861cd264d82a16041d5f435b656b2705af6d4acbe",
+    "planner_parity.json.gz": "29ca390e2820fdff93f322fd0970078c242c7d2b509f3112ce814d1b5bc999c1",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "7e4a31547a3cab0d4edd753ae048fd374019006c"
+  "source_commit": "8a9a0b30039bdeba0000fa0480a849a8c39c9596"
 }

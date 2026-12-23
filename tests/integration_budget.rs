@@ -421,3 +421,75 @@ fn serve_manifest_and_json_fingerprints_honour_the_budget() {
         quiddity::serve::fingerprints_file_with(json.to_str().unwrap(), &options(None)).is_ok()
     );
 }
+
+/// The evidence keeps to the records of the recognition: a face refused alone takes the
+/// candidates that it defines with it, not the document. Each of these had none: the bosses, the
+/// angled steps, or the pockets or passages were counted again without that face's refusal.
+#[test]
+fn a_refused_face_leaves_the_evidence_of_the_others() {
+    for (file, budget) in [
+        ("taper_control_chamfer_narrow.step.gz", 100),
+        ("parts/passages/78cad3d7476afb70.step.gz", 100),
+        ("correspondence/flat_translated.old.step.gz", 100),
+    ] {
+        let part = read_step_file(&fixture(file)).unwrap();
+        let options = options(Some(budget));
+        let evidence = quiddity::evidence_with(&part, false, &options).unwrap();
+        let refused = &evidence.budget.as_ref().unwrap().refused_faces;
+        assert!(!refused.is_empty(), "{file}");
+        for feature in &evidence.features {
+            let own = &feature.defining_faces;
+            assert!(!own.iter().any(|f| refused.contains(f)), "{file}: {own:?}");
+        }
+    }
+}
+
+/// The planes that a hole or boss runs between are its hosts, by index alone, measured or not.
+#[test]
+fn a_refused_plane_is_still_a_host() {
+    let part = read_step_file(&fixture("turned_body_disc.step")).unwrap();
+    let hosts = |budget: Option<u64>| {
+        let evidence = quiddity::evidence_with(&part, false, &options(budget)).unwrap();
+        let refused = evidence.budget.map(|b| b.refused_faces);
+        let features = evidence.features.into_iter();
+        let hosted = features.filter(|f| f.family == "holes" || f.family == "bosses");
+        let hosts = hosted.map(|f| (f.family, f.defining_faces, f.host_faces));
+        (hosts.collect::<Vec<_>>(), refused.unwrap_or_default())
+    };
+    let (measured, _) = hosts(None);
+    let (kept, refused) = hosts(Some(2500));
+    let on_refused = |f: &&(_, _, Vec<usize>)| f.2.iter().any(|h| refused.contains(h));
+    assert!(kept.iter().any(|f| on_refused(&f)), "{kept:?} {refused:?}");
+    assert!(
+        kept.iter().all(|f| measured.contains(f)),
+        "{kept:?} {measured:?}"
+    );
+}
+
+/// A section recess that a refused face defines is in neither document. The evidence still had it,
+/// accepted, where the recognition left it out.
+#[test]
+fn a_refused_face_takes_its_recess_out_of_the_evidence_too() {
+    for (file, budget) in [
+        ("parts/d11127fa3f888a5a.step.gz", 1800),
+        ("parts/e1da410e93e1147c.step.gz", 2100),
+    ] {
+        let path = fixture(file);
+        let part = read_step_file(&path).unwrap();
+        let recesses = |budget: Option<u64>| {
+            let evidence = quiddity::evidence_with(&part, false, &options(budget)).unwrap();
+            let of = |family: &str| family == "section_recesses";
+            let features = evidence.features.into_iter().filter(|f| of(f.family));
+            let records = document(&path, budget).records.into_iter();
+            let records = records.filter(|r| of(&r.family)).map(|r| r.faces);
+            let faces: Vec<_> = features.map(|f| f.defining_faces).collect();
+            (faces, records.collect::<Vec<_>>())
+        };
+        let (evidence, recognition) = recesses(None);
+        assert!(!evidence.is_empty(), "{file}");
+        assert_eq!(evidence, recognition, "{file}");
+        let (evidence, recognition) = recesses(Some(budget));
+        assert!(recognition.is_empty(), "{file}: {recognition:?}");
+        assert_eq!(evidence, recognition, "{file}");
+    }
+}

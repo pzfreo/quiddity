@@ -292,7 +292,7 @@ fn material_origin(part: &Part) -> Result<(f64, V3), FrameRefusal> {
     if part.solids.is_empty() {
         return Err(FrameRefusal::NoMaterial);
     }
-    let (mass, centre) = part.volume_centroid().ok_or_else(|| {
+    let (mass, centre) = part.volume_centroid_for_frame().ok_or_else(|| {
         // The volume needs every face of every solid.
         let refused = part
             .solids
@@ -356,7 +356,7 @@ fn frame_about(part: &Part, origin: V3) -> Result<PartFrame, FrameRefusal> {
     // start: where the analytic supports leave a gauge, the part's own faces (or, on a solid of
     // revolution, its seams) represent it (#503).
     let mut centres: Vec<V3> = (0..part.faces.len())
-        .filter_map(|face| part.face_moments(face))
+        .filter_map(|face| part.face_moments_unpublished(face))
         .map(|m| m.centroid)
         .filter(|c| c.iter().all(|x| x.is_finite()))
         .map(|c| geom::sub(c, origin))
@@ -381,13 +381,13 @@ fn frame_about(part: &Part, origin: V3) -> Result<PartFrame, FrameRefusal> {
             },
             _ => unreachable!(),
         };
-        let moments = part
-            .face_moments(index)
-            .ok_or(if part.integration_refused(index) {
-                FrameRefusal::IntegrationBudget
-            } else {
-                FrameRefusal::UnmeasuredFace
-            })?;
+        let moments =
+            part.face_moments_unpublished(index)
+                .ok_or(if part.integration_refused(index) {
+                    FrameRefusal::IntegrationBudget
+                } else {
+                    FrameRefusal::UnmeasuredFace
+                })?;
         let (area, centre) = (moments.area, moments.centroid);
         if !area.is_finite() || !centre.iter().all(|c| c.is_finite()) {
             return Err(FrameRefusal::NonfiniteGeometry);

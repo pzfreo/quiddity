@@ -39,10 +39,7 @@ use serde_json::Value;
 use crate::features::outer_profile::planar_outer_profile;
 use crate::features::reconcile::{Disposition, Family, Outcome, ReasonCode, ReconcileError};
 use crate::features::section_recess_family::{SectionRecessFamilyError, SectionRecessProjection};
-use crate::features::{
-    self, Context, Features, Inventory, angled_steps, bosses, holes, interior_voids, policy,
-    polygonal_bosses, section_passages, thin_walls,
-};
+use crate::features::{self, Context, Features, Inventory, holes, policy, section_passages};
 use crate::kernel::brep::Part;
 use crate::kernel::geom::{self, Surface};
 use crate::{PlanarOuterProfileEvidence, RefusedPlanarOuterProfile};
@@ -256,7 +253,7 @@ pub(crate) fn project_inventory<'p>(
 ) -> Result<RecognitionEvidence<'p>, EvidenceViewError> {
     // The shared boundary records returned errors as well as panics in the ledger.
     // A failed recess projection must not discard independent families' evidence.
-    let projection = features::project_recesses(ctx, &mut inventory);
+    let projection = features::published_recesses(ctx, &mut inventory);
     // Step levels and risers are completed after reconciliation (`other_axis_levels`): read
     // them from the same publication the recognition document makes.
     let recognised = features::recognise_projected(ctx, inventory.clone(), projection.clone());
@@ -280,9 +277,9 @@ struct Faces {
 /// Each candidate's defining and constituent faces (sorted), in order.
 type Pairs = Vec<(Vec<usize>, Vec<usize>)>;
 
-/// The candidates' faces. Where a family publishes wider constituent evidence, its
-/// occurrences hold it as their consulted faces, so those families are found again here on a
-/// fresh run context and each occurrence checked against the inventory's defining faces;
+/// The candidates' faces. Where a family publishes wider constituent evidence, it is the
+/// inventory's own, kept with each candidate it kept: a search of its own here would find again
+/// what the inventory left out, for an unmeasured face or by a locally degraded run;
 /// pockets' constituent faces are the reconciliation's evidence, and section passages' come
 /// from their ring proposals (`proposal.constituent or proposal.nodes`), searched on the *run*
 /// context where it reads *part*, so the search reuses the run's probe answers. Every other
@@ -319,18 +316,7 @@ fn faces(
     }
     let ctx = Context::new(part);
     let mut wider: BTreeMap<&'static str, Pairs> = BTreeMap::new();
-    fn pairs<R>(found: Vec<features::evidence::Occurrence<R>>) -> Pairs {
-        found
-            .into_iter()
-            .map(|o| {
-                let both: Vec<usize> = o.defining.iter().chain(&o.context).copied().collect();
-                (sorted(&o.defining), sorted(&both))
-            })
-            .collect()
-    }
-    // The inventory's own holes, prismatic pockets and edge-open circular pockets (constituent:
-    // defining and consulted faces), since a locally degraded run skips some that a discovery
-    // here would find again.
+    // Defining, and constituent: defining and consulted faces.
     let own = |family: &'static str| -> Pairs {
         defining[family]
             .iter()
@@ -338,73 +324,23 @@ fn faces(
             .zip(inventory.constituent[field(family)].iter().cloned())
             .collect()
     };
-    wider.insert("holes", own("holes"));
-    macro_rules! wider {
-        ($family:literal, $value:expr) => {
-            if !inventory
-                .physical
-                .failures
-                .iter()
-                .any(|f| f.family == $family)
-            {
-                $value
-            } else {
-                Vec::new()
-            }
-        };
+    for family in features::CONSULTING_FAMILIES {
+        wider.insert(family, own(family));
     }
-    wider.insert("bosses", wider!("bosses", pairs(bosses::discover(&ctx))));
-    wider.insert(
-        "angled_steps",
-        wider!("angled_steps", pairs(angled_steps::discover(&ctx))),
-    );
-    wider.insert(
-        "polygonal_bosses",
-        wider!(
-            "polygonal_bosses",
-            pairs(polygonal_bosses::discover(&ctx, &Default::default()))
-        ),
-    );
-    wider.insert(
-        "interior_voids",
-        wider!("interior_voids", pairs(interior_voids::discover(&ctx))),
-    );
-    wider.insert(
-        "thin_wall_bodies",
-        wider!("thin_wall_bodies", pairs(thin_walls::discover(&ctx))),
-    );
-    wider.insert("prismatic_pockets", own("prismatic_pockets"));
-    wider.insert(
-        "edge_open_circular_pockets",
-        own("edge_open_circular_pockets"),
-    );
-    let spring_faces: BTreeSet<_> = inventory
-        .physical
-        .helical_springs
+    // Discovery's groups, of the patterns the inventory kept.
+    let groups: Vec<Vec<Vec<usize>>> = defining["circular_face_patterns"]
         .iter()
-        .flat_map(|s| s.faces.iter().copied())
+        .filter_map(|faces| {
+            let mut found = inventory.circular_face_groups.iter();
+            found.find(|groups| sorted(&groups.concat()) == *faces)
+        })
+        .cloned()
         .collect();
-    let groups: Vec<Vec<Vec<usize>>> = wider!(
-        "circular_face_patterns",
-        inventory
-            .circular_face_groups
-            .iter()
-            .filter(|groups| !groups.iter().flatten().any(|f| spring_faces.contains(f)))
-            .cloned()
-            .collect()
-    );
-    wider.insert(
-        "circular_face_patterns",
-        groups
-            .iter()
-            .map(|instances| {
-                let mut faces = instances.concat();
-                faces.sort_unstable();
-                faces.dedup();
-                (faces.clone(), faces)
-            })
-            .collect(),
-    );
+    if groups.len() != defining["circular_face_patterns"].len() {
+        return Err(EvidenceViewError(
+            "a circular face pattern has no groups".to_owned(),
+        ));
+    }
     let pockets: Pairs = defining["pockets"]
         .iter()
         .cloned()
@@ -447,13 +383,6 @@ fn faces(
         .collect::<Result<Vec<_>, EvidenceViewError>>()?;
     wider.insert("passages", passages);
 
-    // Rediscovered constituent evidence must follow the same whole-spring precedence
-    // as inventory registration, including for unrelated features in the same part.
-    if !spring_faces.is_empty() {
-        for found in wider.values_mut() {
-            found.retain(|(d, _)| !d.iter().any(|f| spring_faces.contains(f)));
-        }
-    }
     let mut constituent = BTreeMap::new();
     for (&family, faces) in &defining {
         let Some(found) = wider.get(family) else {
@@ -706,7 +635,7 @@ pub(crate) fn project<'p>(
                         let hi = offsets.iter().copied().fold(f64::NEG_INFINITY, f64::max);
                         if through { vec![lo, hi] } else { vec![lo] }
                     },
-                )?
+                )
             }
             "bosses" => {
                 let boss = &accepted.bosses[feature.index];
@@ -726,7 +655,7 @@ pub(crate) fn project<'p>(
                         }
                         vec![best]
                     },
-                )?
+                )
             }
             _ => Vec::new(),
         };
@@ -846,7 +775,7 @@ fn axial_hosts(
     axis: geom::V3,
     location: geom::V3,
     targets: impl Fn(&[f64]) -> Vec<f64>,
-) -> Result<Vec<usize>, EvidenceViewError> {
+) -> Vec<usize> {
     let inside: BTreeSet<usize> = constituent.iter().copied().collect();
     let boundary: BTreeSet<usize> = constituent
         .iter()
@@ -859,25 +788,30 @@ fn axial_hosts(
             continue;
         };
         if geom::dot(frame.z, axis).abs() >= 1.0 - 1e-6 {
-            let centroid = part
-                .face_moments(face)
-                .ok_or_else(|| EvidenceViewError(format!("face {face} has no centroid")))?
-                .centroid;
-            hosts.push((face, geom::dot(geom::sub(centroid, location), axis)));
+            // A face that is not measured still has its plane, which meets the axis in one place.
+            // Only the face's index is published.
+            let offset = part.face_moments(face).map_or_else(
+                || {
+                    let along = geom::dot(geom::sub(frame.origin, location), frame.z);
+                    along / geom::dot(axis, frame.z)
+                },
+                |m| geom::dot(geom::sub(m.centroid, location), axis),
+            );
+            hosts.push((face, offset));
         }
     }
     if hosts.is_empty() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     let offsets: Vec<f64> = hosts.iter().map(|(_, o)| *o).collect();
     let chosen = targets(&offsets);
     let scale = offsets.iter().fold(0.0_f64, |m, o| m.max(o.abs()));
     let tolerance = policy::length_tol(scale, 1e-9);
-    Ok(hosts
+    hosts
         .into_iter()
         .filter(|(_, o)| chosen.iter().any(|t| (o - t).abs() <= tolerance))
         .map(|(f, _)| f)
-        .collect())
+        .collect()
 }
 
 /// The evidence format with document-level freeform continuity groups.

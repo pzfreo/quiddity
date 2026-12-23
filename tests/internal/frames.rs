@@ -538,10 +538,12 @@ fn corpus_direction_sets_keep_their_winning_frames() {
         // 2.4°, 28.1°, 53.8°, 79.5°, 130.9° and 156.7°), broken by round-off. #670's closed
         // shell puts the centroid on the symmetry axis (it was 3.8e-4 mm off), which leaves the
         // tie visible: the gauge now reads orthogonal and y moves from the 79.5° axis to the
-        // 28.1° one, deliberately. Draftwright's drawing of it is byte-identical.
+        // 28.1° one, deliberately. Draftwright's drawing of it is byte-identical. The strips
+        // since read the walk each face was measured on (#815): the centroid moved by 2.5e-6 mm,
+        // nearer the axis again (3.4e-7 to 2.3e-7 mm), and y to the 130.9° axis.
         (
             "cadgenbench_inputs/cgb203.step",
-            [0.8822312323261682, 0.4708163683520898, 0.],
+            [-0.6553269367912741, 0.755345355394316, 0.],
         ),
         // #91: cgb217's vote (98, the 45-degree rounds) settles Z; its roll goes to the
         // 13.07-degree set of its cross bores and largest walls (93 votes), whose box is 0.80
@@ -727,4 +729,33 @@ fn tightest_roll_keeps_plates_and_sheets_on_their_outline() {
         }
         assert_eq!(frame.gauge, moved_frame.gauge, "{path:?}");
     }
+}
+
+/// A thin fin whose skin loses a strip on the walk for its moments. They are withheld in public,
+/// and its area is not: the frame and the skin's record are as they were before moments were
+/// withheld, and the fingerprints' scale is the part's, not that of the faces round the skin.
+#[test]
+fn a_face_with_an_area_but_no_public_moments_keeps_its_frame_and_scale() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/haecceity/tests/fixtures/thin_fin_moments_lose_a_strip.step.gz");
+    let part = quiddity::read_step_file(&path).unwrap();
+    assert!(part.face_moments(0).is_none() && part.face_mass(0).is_some());
+    let frame = infer_part_frame(&part).unwrap();
+    let axes = [[0., -1., 0.], [-1., 0., 0.], [0., 0., -1.]];
+    for (got, want) in [frame.x, frame.y, frame.z].into_iter().zip(axes) {
+        assert!(largest_difference(got, want) < 1e-9, "{frame:?}");
+    }
+    // The fin's centre, but for the walk that loses the strip: 3e-4 mm.
+    assert!(largest_difference(frame.origin, [60., 11., 0.009_617]) < 1e-3);
+    let options = quiddity::RecognitionOptions::default();
+    let found = quiddity::serve::recognise_file_with(path.to_str().unwrap(), &options);
+    let found = found.unwrap().0;
+    let families = found.document.records.iter().map(|r| r.family.as_str());
+    assert_eq!(families.collect::<Vec<_>>(), ["freeform_surfaces"]);
+    let fingerprints = &found.recognition.fingerprints;
+    // √(6000.075 + 4.724) mm.
+    assert!((fingerprints.scale - 77.4906).abs() < 1e-3);
+    let skin = &fingerprints.faces[0];
+    assert!((skin.area.unwrap() - 6000.075).abs() < 1e-3);
+    assert_eq!(skin.normal, None);
 }

@@ -247,3 +247,84 @@ fn a_tilted_chamfer_ending_in_fillets_is_one_oriented_chamfer_with_its_own_legs(
         .collect();
     assert_eq!(found, [(3., 3., 45.)]);
 }
+
+/// A 100 x 70 plate with one corner cut off, `x` along one side and `y` along the other, and both
+/// rims broken by `rim` x 45 degrees. The side the cut takes `x` from leans in by `lean` per mm.
+fn cut_corner_plate(height: f64, [x, y]: [f64; 2], rim: f64, lean: f64) -> Part {
+    let outline = [
+        [x, 0.],
+        [100., lean * (100. - x)],
+        [100., 70.],
+        [0., 70.],
+        [0., y],
+    ];
+    // The outline moved inwards by the edge break: each corner where its two moved sides meet.
+    let side = |i: usize| {
+        let ([ax, ay], [bx, by]) = (outline[i % 5], outline[(i + 1) % 5]);
+        let length = (bx - ax).hypot(by - ay);
+        let (nx, ny) = ((ay - by) / length, (bx - ax) / length);
+        (nx, ny, nx * ax + ny * ay + rim)
+    };
+    let inset = |i: usize| {
+        let ((a, b, e), (c, d, f)) = (side(i + 4), side(i));
+        let det = a * d - b * c;
+        [(e * d - b * f) / det, (a * f - e * c) / det]
+    };
+    let mut points = vec![];
+    for (z, broken) in [
+        (0., true),
+        (rim, false),
+        (height - rim, false),
+        (height, true),
+    ] {
+        for (i, &corner) in outline.iter().enumerate() {
+            let [x, y] = if broken { inset(i) } else { corner };
+            points.push([x, y, z]);
+        }
+    }
+    let mut faces: Vec<Vec<usize>> = vec![(0..5).rev().collect(), (15..20).collect()];
+    for ring in [0, 5, 10] {
+        for i in 0..5 {
+            let j = (i + 1) % 5;
+            faces.push(vec![ring + i, ring + j, ring + 5 + j, ring + 5 + i]);
+        }
+    }
+    let p = quiddity::features::support_patches::polygon_part(&points, &faces, true).unwrap();
+    assert!(p.solid_is_geometrically_valid(0));
+    p
+}
+
+/// The edge breaks above and below a cut corner are square to each other, but they are not what
+/// the cut lies between: a 20 x 20 mm cut in a 20 mm plate read 12.728 x 12.728 (#676).
+#[test]
+fn a_cut_corner_is_measured_between_the_side_walls_not_its_edge_breaks() {
+    for height in [5., 20., 60.] {
+        for rim in [0.1, 1.] {
+            for cut in [[20., 20.], [40., 25.], [10., 30.]] {
+                let f = quiddity::features::recognise(&cut_corner_plate(height, cut, rim, 0.));
+                let mut legs: Vec<(f64, f64)> =
+                    f.chamfers.iter().map(|c| (c.leg1, c.leg2)).collect();
+                legs.extend(f.oriented_chamfers.iter().map(|c| (c.leg1, c.leg2)));
+                let (breaks, others): (Vec<_>, Vec<_>) =
+                    legs.into_iter().partition(|&l| l == (rim, rim));
+                let context = format!("height {height}, rim {rim}, cut {cut:?}");
+                assert_eq!(
+                    others,
+                    [(cut[0].max(cut[1]), cut[0].min(cut[1]))],
+                    "{context}"
+                );
+                assert_eq!(breaks.len(), 10, "{context}");
+            }
+        }
+    }
+}
+
+/// Beside a wall 3 degrees off square the axis-letter legs would be up to 5 % out, so that reading
+/// does not take over there.
+#[test]
+fn a_cut_corner_beside_an_off_square_wall_is_left_to_the_oriented_chamfers() {
+    let plate = cut_corner_plate(20., [20., 20.], 1., 3_f64.to_radians().tan());
+    let f = quiddity::features::recognise(&plate);
+    assert!(f.chamfers.iter().all(|c| c.leg1 < 2.), "{:?}", f.chamfers);
+    assert_eq!(f.chamfers.len() + f.oriented_chamfers.len(), 11);
+}
