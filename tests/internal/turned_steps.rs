@@ -1,15 +1,15 @@
-//! #880: a plane level with the end of a wider band is judged against that band, however the
-//! last digits of the two levels fall.
+//! #880: whether a flat face starts a step is judged just beyond it, on the side it faces, so the
+//! last digits of its level and of a cylinder's end do not decide.
 use super::common;
-use quiddity::features;
+use quiddity::features::{self, Features};
 use quiddity::kernel::brep::Part;
 
 /// Diameter and length, or height.
 type Size = (f64, f64);
 
-/// The turned steps, from the lowest up, and the 60 mm bosses, for the part in its own
-/// frame moved by up to 1e-7 mm and with its loops started elsewhere.
-fn readings(part: &Part) -> Vec<(Vec<Size>, Vec<Size>)> {
+/// The part's features in its own frame, moved by up to 1e-7 mm and with its loops started
+/// elsewhere.
+fn readings(part: &Part) -> Vec<Features> {
     let frame = quiddity::frames::infer_part_frame(part).unwrap();
     let mut seed = 0.417_f64;
     let mut random = || {
@@ -29,31 +29,57 @@ fn readings(part: &Part) -> Vec<(Vec<Size>, Vec<Size>)> {
             for row in &mut to {
                 row[3] += size * random();
             }
-            let f = features::recognise(&part.transformed(&to).unwrap());
-            let round = |v: f64| (v * 100.).round() / 100.;
-            let steps = f.turned_steps.iter();
-            out.push((
-                steps.map(|s| (s.diameter, round(s.length()))).collect(),
-                f.bosses
-                    .iter()
-                    .filter(|b| b.diameter == 60.)
-                    .map(|b| (b.diameter, round(b.height)))
-                    .collect(),
-            ));
+            out.push(features::recognise(&part.transformed(&to).unwrap()));
         }
     }
     out
 }
 
+fn round(v: f64) -> f64 {
+    (v * 100.).round() / 100.
+}
+
+/// Each body's steps along its axis, in the order of the bodies' lowest face.
+fn steps(f: &Features) -> Vec<Vec<Size>> {
+    let mut bodies: Vec<(Vec<f64>, Vec<Size>)> = Vec::new();
+    for s in &f.turned_steps {
+        let at = s.profile.as_ref().unwrap().axis_origin;
+        let at: Vec<f64> = at.iter().map(|v| v.round()).collect();
+        let size = (s.diameter, round(s.length()));
+        match bodies.iter_mut().find(|b| b.0 == at) {
+            Some(b) => b.1.push(size),
+            None => bodies.push((at, vec![size])),
+        }
+    }
+    bodies.into_iter().map(|b| b.1).collect()
+}
+
 #[test]
-fn a_recess_level_with_the_rims_end_is_no_shoulder() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/recessed_rim.step");
+fn faces_level_with_a_cylinders_end_read_the_same_in_every_position() {
+    let path = common::fixtures().join("turned_outlines.step.gz");
     let part = quiddity::read_step_file(&path).unwrap();
-    for (steps, bosses) in readings(&part) {
-        // The rim is 5 mm long up to its chamfered end; the hub inside it is a boss.
-        assert_eq!(steps, [(95., 5.), (120., 8.), (60., 45.)]);
-        assert_eq!(bosses, [(60., 1.)]);
+    // As built (tests/fixtures/turned_outlines.README.md), each from its lowest step up.
+    let rim = vec![(95., 5.), (120., 8.), (60., 45.)];
+    let mut expected = vec![
+        rim.clone(),
+        rim.clone(),
+        rim.clone(),
+        rim,
+        vec![(40., 20.), (80., 6.), (20., 34.)],
+        vec![(100., 10.), (30., 0.5)],
+        vec![(100., 10.), (40., 40.)],
+    ];
+    expected.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    for f in readings(&part) {
+        let mut found = steps(&f);
+        // The part's own frame may point either way along the axes.
+        for body in &mut found {
+            if !expected.contains(body) {
+                body.reverse();
+            }
+        }
+        found.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(found, expected);
     }
 }
 
@@ -64,8 +90,10 @@ fn cgb217s_rim_is_one_step_and_its_hub_a_boss() {
         return;
     };
     let part = quiddity::read_step_file(&dir.join("cadgenbench_inputs/cgb217.step.gz")).unwrap();
-    for (steps, bosses) in readings(&part) {
-        assert_eq!(steps, [(95., 5.), (120., 8.), (80., 2.), (60., 45.)]);
-        assert_eq!(bosses, [(60., 5.)]);
+    for f in readings(&part) {
+        assert_eq!(steps(&f), [[(95., 5.), (120., 8.), (80., 2.), (60., 45.)]]);
+        let hubs = f.bosses.iter().filter(|b| b.diameter == 60.);
+        let hubs: Vec<Size> = hubs.map(|b| (b.diameter, round(b.height))).collect();
+        assert_eq!(hubs, [(60., 5.)]);
     }
 }

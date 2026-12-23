@@ -452,8 +452,8 @@ fn cgb217_turning_stations_preserve_the_recognised_context() {
         .position(|f| f == &[314])
         .unwrap();
     let source = &raw.turned_steps[index];
-    // The rim runs the full 5 mm, its lowest 1 mm chamfered. The recess floors 1 mm up are level
-    // with the end of its cylinder but do not reach its radius, so they start no step (#880).
+    // The rim runs the full 5 mm, its lowest 1 mm rounded. The recess floors 1 mm up are level
+    // with the end of its cylinder but lie inside that round, so they start no step (#880).
     near(*source.hi - *source.lo, 5., 1e-9);
     let found = correspondence::recognise(&part);
     let doc = recognition::document(&found, part.faces.len());

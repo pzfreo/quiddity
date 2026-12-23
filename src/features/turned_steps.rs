@@ -21,7 +21,7 @@ use super::placed::{Grid, Placed};
 use super::planes::effective_plane;
 use super::turned::{TurnedProfileKey, axis_letter, profile_key_from_bands};
 use crate::kernel::brep::Part;
-use crate::kernel::geom::{Bounds, COORD_FLOOR, dominant_axis_preferring_z};
+use crate::kernel::geom::{self, Bounds, COORD_FLOOR, Surface, dominant_axis_preferring_z};
 use crate::kernel::py;
 
 /// Pad on a band's axial span when no band contains a position (an edge break between bands).
@@ -236,15 +236,13 @@ fn proposals_coaxial<'c>(
     }
     let profile = profile_key_from_bands(axis, bands, &scope.bounds, scope.key.clone());
 
-    // The widest bands over *pos*: those containing it, ends included, so that a plane level
-    // with a band's end but short of its radius is no shoulder. A band's ends are rounded and a
-    // plane's height is not, so equal levels are equal within the coordinate floor. Only when
-    // none contains it, those whose span padded by an edge break reaches it.
+    // The widest bands over *pos*: those containing it, or, only when none does, those whose
+    // span padded by an edge break reaches it.
     let bands_over = |pos: f64| -> Vec<&'c CylinderEvidence> {
         let mut over: Vec<&CylinderEvidence> = bands
             .iter()
             .copied()
-            .filter(|c| c.s_lo - COORD_FLOOR <= pos && pos <= c.s_hi + COORD_FLOOR)
+            .filter(|c| c.s_lo <= pos && pos <= c.s_hi)
             .collect();
         if over.is_empty() {
             over = bands
@@ -263,7 +261,28 @@ fn proposals_coaxial<'c>(
         over.retain(|c| c.diameter == widest);
         over
     };
-    let local_od = |pos: f64| bands_over(pos).first().map_or(0.0, |c| c.diameter / 2.0);
+    let spans: Vec<(f64, f64, f64)> = bands
+        .iter()
+        .map(|c| {
+            let (lo, hi) = with_edge_breaks(part, axis, c);
+            (lo, hi, c.diameter / 2.0)
+        })
+        .collect();
+    // The widest radius at *pos*; where no band is, that of the band an edge break away, the
+    // nearest if there are several.
+    let local_od = |pos: f64| {
+        let gap = |&(lo, hi, _): &(f64, f64, f64)| (lo - pos).max(pos - hi).max(0.0);
+        let nearest = spans
+            .iter()
+            .filter(|s| gap(s) <= OD_SPAN_PAD.min((s.1 - s.0) / 2.0))
+            .map(gap)
+            .fold(f64::INFINITY, f64::min);
+        spans
+            .iter()
+            .filter(|s| gap(s) <= nearest + COORD_FLOOR)
+            .map(|s| s.2)
+            .fold(0.0, f64::max)
+    };
 
     let planes = shoulder_stations(part, &scope.faces, axis, &profile, local_od);
     if planes.len() < 3 {
@@ -316,8 +335,59 @@ fn proposals_coaxial<'c>(
     found
 }
 
+/// A band's axial extent with the edge breaks at its ends: a chamfer or round about its axis that
+/// starts at its rim and falls no further below its radius than a shoulder may.
+fn with_edge_breaks(part: &Part, axis: usize, band: &CylinderEvidence) -> (f64, f64) {
+    let (mut lo, mut hi) = (band.s_lo, band.s_hi);
+    let radius = band.diameter / 2.0;
+    for face in part.neighbours(band.face) {
+        let (Surface::Cone { frame, .. } | Surface::Torus { frame, .. }) = part.faces[face].surface
+        else {
+            continue;
+        };
+        if !axis_aligned(axis, frame.z) {
+            continue;
+        }
+        // Its boundary beyond the band, as levels and distances from the band's axis.
+        let edges = part.face_edges(face).into_iter();
+        let points = edges.flat_map(|e| part.edges[e].samples.iter()).map(|&p| {
+            let off = geom::sub(p, band.axis_point);
+            let along = geom::dot(off, band.direction);
+            let level = geom::dot(p, band.direction);
+            (
+                level,
+                geom::norm(geom::sub(off, geom::scale(band.direction, along))),
+            )
+        });
+        let points: Vec<(f64, f64)> = points.collect();
+        for (end, side) in [(&mut lo, -1.0), (&mut hi, 1.0)] {
+            let far = points
+                .iter()
+                .map(|p| side * p.0)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let reach = points
+                .iter()
+                .filter(|p| side * p.0 >= far - COORD_FLOOR)
+                .map(|p| p.1)
+                .fold(0.0, f64::max);
+            if reach >= radius - shoulder_allowance(radius) {
+                *end = side * far.max(side * *end);
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// How far short of the local radius a shoulder may stop.
+fn shoulder_allowance(radius: f64) -> f64 {
+    (CHAMFER_ALLOWANCE_ABS + CHAMFER_ALLOWANCE_FRAC * radius).min(radius / 2.0)
+}
+
 /// `_shoulder_stations`: the axial positions (to 3 dp, ascending, distinct) of the body's planes
-/// square to the axis whose outer radius about the profile's axis reaches the local radius.
+/// square to the axis whose outer radius about the profile's axis reaches the local radius just
+/// beyond them, on the side they face: a rim round a recess hides its floor, and one that ends at
+/// a plane's own level does not. Looking beyond the plane also keeps equal levels from being
+/// compared, which rounding would decide (#880).
 fn shoulder_stations(
     part: &Part,
     faces: &[usize],
@@ -344,9 +414,15 @@ fn shoulder_stations(
                     .max((bb.max[j] - origin[j]).abs())
             })
             .fold(f64::NEG_INFINITY, f64::max);
-        let od = local_od(pos);
-        let allowance = (CHAMFER_ALLOWANCE_ABS + CHAMFER_ALLOWANCE_FRAC * od).min(od / 2.0);
-        if outer >= od - allowance {
+        let Some(side) = part
+            .uv_bounds(face)
+            .and_then(|(u0, u1, v0, v1)| part.face_normal(face, 0.5 * (u0 + u1), 0.5 * (v0 + v1)))
+            .map(|n| n[axis].signum())
+        else {
+            continue;
+        };
+        let od = local_od(pos + side * 2.0 * COORD_FLOOR);
+        if outer >= od - shoulder_allowance(od) {
             let station = Placed::new(pos, Grid::Decimals(3));
             // Equal published stations are one shoulder; it keeps the least unrounded value,
             // so what is published in the file does not depend on face order.
