@@ -781,11 +781,13 @@ section recesses retain their existing publication paths.
 
 The name describes a cylindrical portion of the part's profile without inferring a
 machining operation. Native cylindrical surfaces are eligible in any direction,
-convex or concave, with strictly positive angular coverage strictly below pi radians.
+convex or concave, with strictly positive angular coverage of at most half a turn. An
+exact half turn counts: each lip may stand past the diameter by 1e-6 mm, so that rounding
+does not decide (#879).
 There is no frame-axis gate. Connected, coaxial, equal-radius patches of the same
 oriented surface and solid form one record. Their sweep is the union of their angular
-intervals, so axial splits count once. The complete connected surface must be below
-180° before any claimed patches are removed; a bore split into narrower patches stays
+intervals, so axial splits count once. The complete connected surface must be at most
+half a turn before any claimed patches are removed; a bore split into narrower patches stays
 excluded. Disconnected congruent faces remain separate occurrences.
 
 This residual projection runs after reconciliation, section-recess projection and the

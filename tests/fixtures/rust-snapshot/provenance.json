@@ -475,6 +475,8 @@
     "tests/fixtures/grooved_bores.README.md": "1db22d06293a55c396288abdcf506a09f56b312f19db8c2eaf3a1f140014ca45",
     "tests/fixtures/gvp/README.md": "a0e080a1fc523195d275bd1020f569ee56e5de5c832e5757701695436bc552a7",
     "tests/fixtures/gvp/nist/nist_stc_08_asme1_ap242-e3.stp.gz": "696530365041490bab0810b3ec4c7e5036f90debed120a2e1e8e69bd8ac0c302",
+    "tests/fixtures/half_round_groove.README.md": "8cbfbf36c2f54678dcca418c571fb317928327cdd8f6119bf46a563ec24216df",
+    "tests/fixtures/half_round_groove.step": "8e62a6ef5a191aba93a0203445c6298e2aadbbc58a2ebb01c7fed438750cc645",
     "tests/fixtures/held_side_knot.step": "108af28d08e6974d599932131f73705f88c49a29f102da600990370976bf0c29",
     "tests/fixtures/helical_springs/bolt_circle.step.gz": "32b593515108f59b3db98f9ae4e02d9052543a227d663b55ecf74ad9bd8ac429",
     "tests/fixtures/helical_springs/pin_row.step.gz": "655735a4cef78b206c9f1eec5b53f9f9d01a61cdadd0fb53116aa1eb035dfc8e",

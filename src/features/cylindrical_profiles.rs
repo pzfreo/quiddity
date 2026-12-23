@@ -11,7 +11,7 @@ use super::cylinders::coaxial_axis_lines;
 use super::fillets::{self, FilletOptions};
 use super::placed::{Grid, Placed};
 use super::{Context, Features, Kept, Occurrence, kept, skip_unproved};
-use crate::kernel::brep::Part;
+use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, COORD_FLOOR, Frame, Surface, V3, dominant_axis};
 use crate::kernel::py;
 
@@ -51,7 +51,7 @@ pub struct CylindricalProfile {
 
 /// Register only after reconciliation, projected recesses and completed defining claims.
 pub(super) fn append(ctx: &Context<'_>, features: &mut Features) {
-    let claimed = features
+    let records: Vec<&Vec<usize>> = features
         .defining
         .iter()
         .filter(|(family, _)| {
@@ -64,7 +64,11 @@ pub(super) fn append(ctx: &Context<'_>, features: &mut Features) {
                     | "turned_bodies"
             )
         })
-        .flat_map(|(_, records)| records.iter().flatten().copied())
+        .flat_map(|(_, records)| records)
+        .collect();
+    let claimed = records
+        .iter()
+        .flat_map(|r| r.iter().copied())
         .chain(
             features
                 .discovery_refusals
@@ -91,7 +95,8 @@ pub(super) fn append(ctx: &Context<'_>, features: &mut Features) {
                 .flat_map(|r| r.evidence().defining_faces().iter().copied()),
         )
         .collect();
-    let found = skip_unproved(ctx.part, discover(ctx, &claimed));
+    let mut found = skip_unproved(ctx.part, discover(ctx, &claimed));
+    found.retain(|o| !ends_a_feature(ctx.part, o, &records));
     if found.is_empty() {
         return;
     }
@@ -200,6 +205,33 @@ fn sweep(patches: &[Patch]) -> f64 {
     total
 }
 
+/// Whether an arc is no more than half a turn, so a groove or a rounded edge and not a bore or
+/// a boss. An exact half turn counts, whichever way its last digit fell: each lip may stand past
+/// the diameter by the coordinate floor.
+fn at_most_half_turn(sweep: f64, radius: f64) -> bool {
+    0.5 * (sweep - PI) * radius <= COORD_FLOOR
+}
+
+/// Whether an exact half round is the end of a feature in *records*, such as a slot or a pocket:
+/// it runs tangent into two walls that one record claims, whose width it only repeats.
+fn ends_a_feature(
+    part: &Part,
+    round: &Occurrence<CylindricalProfile>,
+    records: &[&Vec<usize>],
+) -> bool {
+    let own = &round.defining;
+    let walls: BTreeSet<usize> = own
+        .iter()
+        .flat_map(|&f| part.neighbours(f).into_iter().map(move |n| (f, n)))
+        .filter(|&(f, n)| !own.contains(&n) && part.arc(f, n) == Some(Arc::Smooth))
+        .map(|(_, n)| n)
+        .collect();
+    (round.record.sweep - PI).abs() * round.record.radius <= 2. * COORD_FLOOR
+        && records
+            .iter()
+            .any(|r| walls.iter().filter(|w| r.contains(w)).count() >= 2)
+}
+
 internal_entry! {
 /// Native cylinders, with intrinsic axes and no frame-axis eligibility gate.
 pub fn discover(ctx: &Context<'_>, claimed: &BTreeSet<usize>) -> Vec<Occurrence<CylindricalProfile>> {
@@ -209,13 +241,15 @@ pub fn discover(ctx: &Context<'_>, claimed: &BTreeSet<usize>) -> Vec<Occurrence<
     let concave_min = 2_f64.min(0.05 * smallest);
     let patches: Vec<_> = part.faces.iter().enumerate().filter_map(|(face, f)| {
         let Surface::Cylinder { frame, radius } = f.surface else { return None; };
+        // Construction faces beside the solids, such as datum targets, are not the part's.
+        if f.solid.is_none() && !part.solids.is_empty() { return None; }
         let uv = part.uv_bounds(face)?;
         (radius.is_finite() && radius > 0. && uv.1 > uv.0).then_some(Patch {
             face, frame, radius, uv, convex: part.frame_points_outward(face)?,
         })
     }).collect();
     if !patches.iter().any(|p| !claimed.contains(&p.face)
-        && p.uv.1 - p.uv.0 < PI && (p.convex || p.radius >= concave_min)) {
+        && at_most_half_turn(p.uv.1 - p.uv.0, p.radius) && (p.convex || p.radius >= concave_min)) {
         return Vec::new();
     }
     // Test the fillet proof even outside its default reporting radius band (#127).
@@ -226,7 +260,7 @@ pub fn discover(ctx: &Context<'_>, claimed: &BTreeSet<usize>) -> Vec<Occurrence<
     for surface in components(part, &patches) {
         // Check the entire connected surface before filtering claims: splitting a bore
         // into sub-180-degree patches must never turn it into a profile.
-        if sweep(&surface) >= PI { continue; }
+        if !at_most_half_turn(sweep(&surface), surface[0].radius) { continue; }
         let eligible: Vec<_> = surface.into_iter().filter(|p| {
             !claimed.contains(&p.face) && !rounds.contains(&p.face)
                 && (p.convex || p.radius >= concave_min)
@@ -449,8 +483,8 @@ mod tests {
     }
 
     #[test]
-    fn half_turns_and_split_bores_are_excluded_even_with_partial_claims() {
-        for span in [PI, TAU] {
+    fn split_bores_are_excluded_even_with_partial_claims() {
+        for span in [PI + 1e-3, 1.5 * PI, TAU] {
             let (mut faces, mut edges) = (Vec::new(), Vec::new());
             for i in 0..3 {
                 patch(
@@ -466,6 +500,53 @@ mod tests {
             assert!(profiles(&part).is_empty(), "span {span}");
             assert!(discover(&Context::new(&part), &BTreeSet::from([0])).is_empty());
         }
+    }
+
+    #[test]
+    fn a_half_turn_is_a_profile_whichever_way_its_last_digit_fell() {
+        // An overhang of a tenth of the coordinate floor at each lip still counts; ten times the
+        // floor is more than half a turn. Whole, and split in three.
+        for radius in [0.6, 10., 300.] {
+            let past = |lip: f64| PI + 2. * lip / radius;
+            for (span, found) in [
+                (PI.next_down().next_down(), 1),
+                (PI, 1),
+                (PI.next_up().next_up(), 1),
+                (past(0.1 * COORD_FLOOR), 1),
+                (past(10. * COORD_FLOOR), 0),
+            ] {
+                for pieces in [1, 3] {
+                    let (mut faces, mut edges) = (Vec::new(), Vec::new());
+                    let at = |i: usize| 0.3 + span * i as f64 / pieces as f64;
+                    for i in 0..pieces {
+                        let uv = (at(i), at(i + 1), 0., 10.);
+                        patch(&mut faces, &mut edges, frame([0.; 3]), radius, uv, true);
+                    }
+                    let part = Part::new(faces, edges, vec![]);
+                    let records = profiles(&part);
+                    assert_eq!(records.len(), found, "R{radius}, {span}, {pieces} pieces");
+                    for r in records {
+                        assert_eq!(r.defining.len(), pieces);
+                        assert!((r.record.sweep - PI).abs() < 1e-6);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn construction_faces_beside_a_solid_are_no_profile() {
+        use crate::kernel::brep::Solid;
+        let (mut faces, mut edges) = (Vec::new(), Vec::new());
+        for x in [0., 40.] {
+            let uv = (0., PI, 0., 20.);
+            patch(&mut faces, &mut edges, frame([x, 0., 0.]), 10., uv, false);
+        }
+        faces[0].solid = Some(0);
+        let part = Part::new(faces, edges, vec![Solid::new(vec![0])]);
+        let found = profiles(&part);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].defining, vec![0]);
     }
 
     #[test]
