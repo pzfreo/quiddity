@@ -856,6 +856,30 @@ fn a_solids_verdict_is_worked_out_once() {
     }
 }
 
+/// The strip and what its face would change by run over the same nodes of the face's walk.
+#[test]
+fn a_nearest_foot_is_sought_once() {
+    let step = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");
+    let part = crate::step::read_step(step).unwrap();
+    let faces = &part.solids[0].faces;
+    let closing = part.closing(faces).unwrap();
+    let centre = part.vertex_use_mean(faces);
+    let mut searched = 0;
+    for (_, strip) in &closing.strips {
+        let before = NEAREST_FEET.get();
+        if part.nearest_flux(strip, centre).is_none() {
+            continue;
+        }
+        let (face, i, k) = strip.place;
+        let sides = part.cache[face].sides.get().unwrap();
+        let panels = &sides.walk((i, k)).unwrap().panels;
+        let nodes: usize = panels.iter().map(|panel| panel.nodes.len()).sum();
+        assert_eq!(NEAREST_FEET.get() - before, nodes);
+        searched += 1;
+    }
+    assert!(searched > 0);
+}
+
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected
 /// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
 #[test]

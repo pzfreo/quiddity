@@ -175,6 +175,10 @@ struct Exact<'a> {
     left: &'a std::cell::Cell<usize>,
 }
 
+/// The nearest feet a strip was built from, node by node: each with what it was sought for, the
+/// edge's parameter, where the surface closes and the foot it was sought from.
+type NearestFeet = RefCell<Vec<((f64, (f64, f64), (f64, f64)), (f64, f64))>>;
+
 /// A shell's closing strips, each with the sign that orients it outward.
 pub(super) type Closure<'a> = Vec<(f64, &'a Strip)>;
 
@@ -473,7 +477,7 @@ impl Part {
                     let walk = sides.filter(|_| trim.is_none());
                     let walk = walk.and_then(|s| s.walk((i, k)));
                     let walk = walk.map(|walk| walk.panels.as_slice());
-                    self.strip((face, i, k), trim, walk, false, exact)
+                    self.strip((face, i, k), trim, walk, None, exact)
                 };
                 // Summed exactly they count all together or not at all.
                 if exact.is_some() && strip.is_none() {
@@ -487,13 +491,14 @@ impl Part {
     }
 
     /// The strip of the edge at `place`, whose copy is `trim` lifted onto the face's surface, or
-    /// the edge's foot points on it: those of the face's own `walk`, if any, or the `nearest`.
+    /// the edge's foot points on it: those of the face's own `walk`, if any, or the nearest, which
+    /// are then kept in `nearest`.
     fn strip(
         &self,
         place: (usize, usize, usize),
         trim: Option<&EdgeTrim>,
         walk: Option<&[net::WalkPanel]>,
-        nearest: bool,
+        nearest: Option<&NearestFeet>,
         exact: Option<Exact<'_>>,
     ) -> Option<Strip> {
         let (face, i, k) = place;
@@ -635,8 +640,10 @@ impl Part {
                 }
             };
             let p = ed.curve.value(t);
-            let at = if nearest {
-                nearest_foot(world, spans, p, found, tolerance)
+            let at = if let Some(feet) = nearest {
+                let at = nearest_foot(world, spans, p, found, tolerance);
+                feet.borrow_mut().push(((t, spans, found), at));
+                at
             } else {
                 let q = wrap_closed(world, spans, found);
                 match world.chart() {
@@ -908,7 +915,10 @@ impl Part {
         }
         let sides = self.cache[face].sides.get()?;
         let walk = sides.walk((i, k))?;
-        let near = self.strip(strip.place, None, Some(&walk.panels), true, None)?;
+        let feet = NearestFeet::default();
+        let near = self.strip(strip.place, None, Some(&walk.panels), Some(&feet), None)?;
+        // The strip runs over the walk's own nodes, and has sought each of them.
+        let mut feet = feet.into_inner().into_iter();
         let surface = &self.faces[face].surface;
         let curve = &self.edges[self.faces[face].loops[i].edges[k].0].curve;
         let tolerance = stall_tolerance(surface.chart()?.control_bounds());
@@ -944,7 +954,11 @@ impl Part {
             let rule = kronrod_nodes().iter().filter(|node| node.2 != 0.0);
             for (&(t, own, moves), &(_, _, weight)) in panel.nodes.iter().zip(rule) {
                 let p = curve.value(t);
-                let (u, v) = nearest_foot(surface, spans, p, own, tolerance);
+                let sought = feet.next().filter(|(of, _)| *of == (t, spans, own));
+                let (u, v) = sought.map_or_else(
+                    || nearest_foot(surface, spans, p, own, tolerance),
+                    |(_, foot)| foot,
+                );
                 if (u, v) == own {
                     continue;
                 }
