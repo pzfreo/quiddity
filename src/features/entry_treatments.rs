@@ -185,7 +185,11 @@ fn cell_supports(
     {
         return None;
     }
-    if !cell.solid_is_valid(0) || cell.solid_mass(0).is_none_or(|(volume, _)| volume <= 1e-12) {
+    if !cell.solid_is_valid(0)
+        || cell
+            .solid_mass_open_ok(0)
+            .is_none_or(|(volume, _)| volume <= 1e-12)
+    {
         return None;
     }
     let mut members: Vec<usize> = seed.iter().copied().collect();

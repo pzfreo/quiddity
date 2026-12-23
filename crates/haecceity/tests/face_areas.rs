@@ -191,36 +191,75 @@ fn a_narrow_spline_strip_keeps_its_area_ten_metres_out() {
     assert!((far / exact - 1.).abs() < 1e-9, "{far} {exact}");
 }
 
-/// A solid whose faces do not quite close (as most files' do not: edges stray from their
-/// surfaces within tolerance) has the same volume wherever it is placed. The cylinder's top cap
-/// is tilted by 0.01 rad off its rim circle, so the cap's area is the rim's foot points' ellipse
-/// and the outward area vectors leave a residue of about 3 mm²: measured from the origin, a
-/// translation by 1000 would move the volume by about a thousand.
-#[test]
-fn volume_ignores_placement_when_faces_do_not_close() {
-    let text = std::fs::read_to_string(common::fixtures().join("rejected_cylinder.step")).unwrap();
-    let tilted = "#46 = DIRECTION('',(0.0099998333,0.,0.99995));";
-    let text = text.replace("#46 = DIRECTION('',(0.,0.,1.));", tilted);
-    assert!(text.contains(tilted));
-    let volume = |placement: &Placement| {
-        let part = haecceity::step::read_step_placed(text.as_bytes(), placement).unwrap();
-        part.solid_mass(0).unwrap().0
-    };
+/// The motions a solid's volume must ignore.
+fn placements() -> [Placement; 2] {
     let mut shifted = IDENTITY;
     shifted[0][3] = 1000.0;
     shifted[1][3] = -700.0;
-    let unmoved = volume(&IDENTITY);
-    // πr²h, to within what the residue makes of a reference point about 10 from the axis.
+    [shifted, motion()]
+}
+
+/// A solid whose faces do not quite close (as most files' do not) has the same volume wherever
+/// it is placed. This quarter cylinder's edges stop short of its corners, where no strip can
+/// close it, so its outward area vectors leave a residue of 1.4e-6 mm². It is a sixtieth of what
+/// is refused, and yet measured from the origin these motions would move the volume by more than
+/// 1e-7 of it, where 1e-12 is allowed.
+#[test]
+fn volume_ignores_placement_when_faces_do_not_close() {
+    let text = common::fixtures().join("quarter_cylinder_short_edges.step");
+    let text = std::fs::read(text).unwrap();
+    // The volume, and what it would be about the origin.
+    let volume = |placement: &Placement| {
+        let part = haecceity::step::read_step_placed(&text, placement).unwrap();
+        let flux = (0..part.faces.len()).map(|f| {
+            let sense = if part.faces[f].reversed { -1.0 } else { 1.0 };
+            sense * part.face_mass(f).unwrap()[1]
+        });
+        (part.solid_mass(0).unwrap().0, flux.sum::<f64>() / 3.0)
+    };
+    let (unmoved, about_origin) = volume(&IDENTITY);
+    // πr²h/4, less what the corners lack.
     assert!(
-        (unmoved - std::f64::consts::PI * 2000.0).abs() < 20.0,
+        (unmoved - 0.5 * std::f64::consts::PI).abs() < 1e-5,
         "{unmoved}"
     );
-    for placement in [shifted, motion()] {
-        let moved = volume(&placement);
+    for placement in placements() {
+        let (moved, moved_about_origin) = volume(&placement);
         assert!(
             (moved - unmoved).abs() <= 1e-12 * unmoved,
             "{unmoved} moved {moved}"
         );
+        assert!((moved_about_origin - about_origin).abs() > 1e-7 * unmoved);
+    }
+}
+
+/// A cylinder's top cap tilted off its rim circle, up to 0.1 mm at 0.01 rad. Strips close it, but
+/// at 0.01 rad they are 1/471 of its area, just over the 1/500 they may be, and the volume is
+/// refused wherever the solid is placed, as at 0.02 rad, 1/236; at 0.009 and 0.002 rad they are
+/// 1/523 and 1/2,356, and it is published.
+#[test]
+fn a_tilted_cap_is_refused_alike_in_every_placement() {
+    let text = std::fs::read_to_string(common::fixtures().join("rejected_cylinder.step")).unwrap();
+    for (tilted, published) in [
+        ("#46 = DIRECTION('',(0.0199986667,0.,0.9998000067));", false),
+        ("#46 = DIRECTION('',(0.0099998333,0.,0.99995));", false),
+        ("#46 = DIRECTION('',(0.0089998785,0.,0.9999595003));", true),
+        ("#46 = DIRECTION('',(0.0019999987,0.,0.999998));", true),
+    ] {
+        let text = text.replace("#46 = DIRECTION('',(0.,0.,1.));", tilted);
+        assert!(text.contains(tilted));
+        let part = |placement: &Placement| {
+            haecceity::step::read_step_placed(text.as_bytes(), placement).unwrap()
+        };
+        // πr²h, published or not.
+        let want = std::f64::consts::PI * 2000.0;
+        for placement in [&[IDENTITY][..], &placements()].concat() {
+            let part = part(&placement);
+            let (volume, _) = part.solid_mass_open_ok(0).unwrap();
+            assert!((volume - want).abs() <= 1e-12 * want, "{volume}");
+            let answer = part.solid_mass(0).map(|m| m.0);
+            assert_eq!(answer, published.then_some(volume));
+        }
     }
 }
 

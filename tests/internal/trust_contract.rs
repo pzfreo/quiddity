@@ -393,3 +393,149 @@ fn mixed_shaft_publishes_outer_boss_instead_of_hole() {
         "no-analytic-direction"
     );
 }
+
+/// The file leaves out the block's whole base, so the solid has no mass. Recognition still finds
+/// what it found when it had one, whether it has its own view of the part (the faces are trimmed
+/// by the file's parameter curves) or shares it (the 3D edges are projected).
+#[test]
+fn an_open_solids_refused_mass_leaves_its_recognition_alone() {
+    use quiddity::frames::RecordFrame;
+    use quiddity::kernel::step::{decode_step_file_bytes, read_step};
+    let path = common::fixtures().join("parts/cd34a5e4c9ce13b2.step.gz");
+    let bytes = decode_step_file_bytes(&path, std::fs::read(&path).unwrap()).unwrap();
+    let stored = String::from_utf8(bytes).unwrap();
+    let projected = stored.replace(".PCURVE_S1.", ".CURVE_3D.");
+    assert_ne!(stored, projected);
+    for text in [stored, projected] {
+        let part = read_step(text.as_bytes()).unwrap();
+        assert!(part.solid_volume_refused(0));
+        assert_eq!(part.solid_mass(0), None);
+        assert_eq!(part.volume_centroid(), None);
+        assert_eq!(part.solid_inertia(0), None);
+        let budget = quiddity::RecognitionOptions {
+            integration_budget: Some(u64::MAX),
+            ..Default::default()
+        };
+        for recognised in [
+            correspondence::recognise(&part),
+            correspondence::recognise_with(&part, &budget),
+            correspondence::recognise(&read_step(text.as_bytes()).unwrap().into_recognition_part()),
+        ] {
+            let RecordFrame::Inferred(frame) = recognised.frame else {
+                panic!("{:?}", recognised.frame)
+            };
+            for (got, want) in frame.origin.iter().zip([100., -4.322420231, -0.534831453]) {
+                assert!((got - want).abs() < 1e-6, "{got} {want}");
+            }
+            let records = recognition::document(&recognised, part.faces.len()).records;
+            let types: Vec<_> = records.iter().map(|r| r.record_type.as_str()).collect();
+            let want = [
+                "CylindricalProfile",
+                "CylindricalProfile",
+                "FaceLevel",
+                "FaceLevel",
+            ];
+            assert_eq!(types, want);
+        }
+        let options = Default::default();
+        assert!(quiddity::evidence_with(&part, true, &options).is_ok());
+    }
+}
+
+/// One curved face written as a solid. It has no mass now, but the reason recognition gives for
+/// having no frame is the one it gave before: it finds no direction, not a refused volume.
+#[test]
+fn an_open_one_face_solid_keeps_its_frame_refusal() {
+    use quiddity::frames::{FrameRefusal, RecordFrame};
+    let part = read_step_file(&common::fixtures().join("bspline_kink_v_flat.step.gz")).unwrap();
+    assert!(part.solid_volume_refused(0));
+    let frame = correspondence::recognise(&part).frame;
+    let reason = FrameRefusal::NoAnalyticDirection;
+    assert_eq!(frame, RecordFrame::Refused { reason });
+}
+
+/// However a caller loads a file, the part it gets refuses an open solid's mass, before and after
+/// it has been recognised. The slot whose back wall is missing is still found.
+#[test]
+fn every_loaded_part_refuses_an_open_solids_mass() {
+    use quiddity::kernel::step::{read_step, read_step_file_placed, read_step_placed};
+    let mut at = IDENTITY;
+    at[0][3] = 12.5;
+    let check = |part: quiddity::Part, record: &str, count: usize| {
+        let refused = || {
+            assert!(part.solid_volume_refused(0));
+            assert_eq!(part.solid_mass(0), None);
+            assert_eq!(part.volume_centroid(), None);
+            assert_eq!(part.solid_inertia(0), None);
+        };
+        refused();
+        let records = recognition::document(&correspondence::recognise(&part), part.faces.len());
+        let found = records.records.iter().filter(|r| r.record_type == record);
+        assert_eq!(found.count(), count, "{record}");
+        refused();
+    };
+    let path = common::fixtures().join("slot_without_back_wall.step");
+    let bytes = std::fs::read(&path).unwrap();
+    for part in [
+        read_step(&bytes).unwrap(),
+        read_step_file(&path).unwrap(),
+        read_step_placed(&bytes, &at).unwrap(),
+        read_step_file_placed(&path, &at).unwrap(),
+    ] {
+        check(part, "Slot", 1);
+    }
+    // This one has a product, which the numbered parts are read by.
+    let path = common::fixtures().join("parts/cd34a5e4c9ce13b2.step.gz");
+    let bytes = std::fs::read(&path).unwrap();
+    let step = quiddity::kernel::step::decode_step_file_bytes(&path, bytes.clone()).unwrap();
+    let name = path.to_str().unwrap();
+    for part in [
+        serve::load_part_file(name, None).unwrap(),
+        serve::load_part_file(name, Some(0)).unwrap(),
+        serve::load_part_bytes(name, bytes, None).unwrap(),
+        serve::read_selected_part(name, &step, 0).unwrap(),
+    ] {
+        check(part, "FaceLevel", 2);
+    }
+}
+
+/// One edge of the step's terminal face stops 0.3 µm short of its corner, at a vertex of its
+/// own. The face swept through the step, to show it empty, is then an open prism. It is a probe,
+/// not a solid of the file: refusing its volume would lose the step.
+#[test]
+fn a_probe_swept_from_a_face_with_a_gap_still_answers() {
+    let path = common::fixtures().join("golden_circular_blind_step.step");
+    let step = std::fs::read_to_string(&path).unwrap();
+    let types = |step: &str| {
+        let part = quiddity::kernel::step::read_step(step.as_bytes()).unwrap();
+        let recognised = correspondence::recognise(&part);
+        let records = recognition::document(&recognised, part.faces.len()).records;
+        let types: Vec<_> = records.into_iter().map(|r| r.record_type).collect();
+        types
+    };
+    let want = ["CircularBlindStep", "FaceLevel"];
+    assert_eq!(types(&step), want);
+    // Each edge leaves #266 for the corner it now stops short of.
+    for (whole, split, short) in [
+        (
+            "#291 = EDGE_CURVE('',#266,#218,",
+            "#291 = EDGE_CURVE('',#266,#504,",
+            "-5.,14.9997,10.",
+        ),
+        (
+            "#467 = EDGE_CURVE('',#266,#367,",
+            "#467 = EDGE_CURVE('',#266,#504,",
+            "-5.,14.999787867965644,6.000212132034356",
+        ),
+    ] {
+        assert_eq!(step.matches(whole).count(), 1);
+        let vertex = format!(
+            "#503=CARTESIAN_POINT('',({short}));\n#504=VERTEX_POINT('',#503);\nENDSEC;\nEND-ISO"
+        );
+        let gapped = step
+            .replace(whole, split)
+            .replace("ENDSEC;\nEND-ISO", &vertex);
+        assert!(gapped.contains(&vertex));
+        assert_eq!(types(&gapped), want, "{split}");
+    }
+}

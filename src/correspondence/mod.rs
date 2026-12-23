@@ -284,7 +284,7 @@ fn joint_analysis(
     };
     let geometry = working.as_ref().unwrap_or(part);
     let result = features::take_inventory_with(geometry, k_factor, |ctx, mut inventory| {
-        let projection = features::project_recesses(ctx, &mut inventory);
+        let projection = features::published_recesses(ctx, &mut inventory);
         // Clone before publication: post-passes expand face claims and can revoke families.
         // The evidence API has always projected the pre-publication physical inventory.
         let recognised = features::recognise_projected(ctx, inventory.clone(), projection.clone());
