@@ -658,3 +658,7 @@ edges and a pocket from u = 1 to 1.7 and v = 0.6 to 1.5 down to tube radius 6.
 dimensions by a standard-library Python script: a quarter disc of radius 13 and height 8 whose
 top edge carries a fillet of radius 3, a torus face. Every loop is right and every face's
 `same_sense` is wrong, so the import has to repair the shell.
+
+`boss_rounded_no_seam.step` (#853) is an original Quiddity fixture under Apache-2.0, written from
+dimensions by a standard-library Python script: a boss of radius 8 and height 10 whose top edge is
+rounded at 2 by one rational B-spline patch closed in v, with two circles as rims and no seam edge.
