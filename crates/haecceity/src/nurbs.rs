@@ -1247,7 +1247,18 @@ impl Chart<'_> {
         for &(i0, i1, j0, j1, _) in g.blocks.iter().filter(|block| boxed(block.4)) {
             for (i, j) in (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))) {
                 let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
-                let [a, b, c, d] = corners.map(|(i, j)| g.points[i][j]);
+                let quad = corners.map(|(i, j)| g.points[i][j]);
+                // Most cells of a block are nowhere near, and the triangles take ten times as long.
+                // (Twice the reach, so that round-off passes none over; nor is one of no numbers.)
+                let reach = 2.0 * (seed_pad(g.deviation[i][j]) + tolerance);
+                let beyond = |k: usize| {
+                    quad.iter().all(|q| q[k] - p[k] > reach)
+                        || quad.iter().all(|q| p[k] - q[k] > reach)
+                };
+                if (0..3).any(beyond) {
+                    continue;
+                }
+                let [a, b, c, d] = quad;
                 let off = crate::mesh::triangle_distance(p, a, b, c)
                     .min(crate::mesh::triangle_distance(p, a, c, d));
                 if off.is_nan() || off <= seed_pad(g.deviation[i][j]) + tolerance {
@@ -1332,6 +1343,25 @@ impl Chart<'_> {
             }
         }
         (g.us[best.1], g.vs[best.2])
+    }
+
+    /// The full scan [`Self::starts`] must agree with: every cell's triangles measured.
+    #[cfg(test)]
+    fn starts_scan(&self, p: V3, tolerance: f64) -> Vec<(f64, f64)> {
+        let g = self.grid();
+        let mut starts = Vec::new();
+        for (i, j) in (0..g.us.len() - 1).flat_map(|i| (0..g.vs.len() - 1).map(move |j| (i, j))) {
+            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let [a, b, c, d] = corners.map(|(i, j)| g.points[i][j]);
+            let off = crate::mesh::triangle_distance(p, a, b, c)
+                .min(crate::mesh::triangle_distance(p, a, c, d));
+            if off.is_nan() || off <= seed_pad(g.deviation[i][j]) + tolerance {
+                starts.extend(corners.map(|(i, j)| (geom::dist(g.points[i][j], p), i, j)));
+            }
+        }
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        starts.dedup();
+        starts.iter().map(|&(_, i, j)| (g.us[i], g.vs[j])).collect()
     }
 
     /// Ray hits `(t, u, v)`, plus a grazing flag when any hit is near-tangent or when the ray
@@ -2297,6 +2327,54 @@ mod tests {
             5 * near_measured < near_grid,
             "{near_measured} of {near_grid} grid points measured"
         );
+    }
+
+    /// Points on, beside and far from the surfaces, the reach from nothing to a tenth of them.
+    #[test]
+    fn starts_are_those_of_a_full_scan() {
+        let mut surfaces = vec![quarter_cylinder(), thin_arc_strip()];
+        for name in ["rotated_seam_band.step", "bspline_fold_rational.step.gz"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures")
+                .join(name);
+            let part = crate::step::read_step_file(&path).unwrap();
+            surfaces.extend(
+                part.faces
+                    .into_iter()
+                    .filter_map(|face| match face.surface {
+                        geom::Surface::Freeform { surface, .. } => Some(*surface),
+                        _ => None,
+                    }),
+            );
+        }
+        let (mut found, mut none) = (0, 0);
+        for s in &surfaces {
+            let s = s.chart();
+            let (u0, u1, v0, v1) = s.domain();
+            let (lo, hi) = s.control_bounds();
+            let size = geom::dist(lo, hi);
+            for n in 0..60_u32 {
+                let at = |n: u32| f64::from(n % 11) / 10.;
+                let (u, v) = (u0 + at(n) * (u1 - u0), v0 + at(3 * n + 1) * (v1 - v0));
+                let far = [0., 1e-9, 1e-4, 0.03, 5.][n as usize % 5] * size;
+                let dir = [at(n + 2) - 0.5, at(5 * n) - 0.5, at(7 * n + 3) - 0.5];
+                let p = geom::add(s.value(u, v), geom::scale(dir, far));
+                for tolerance in [0., 1e-9, 1e-3 * size, 0.1 * size] {
+                    let starts = s.starts(p, tolerance);
+                    assert_eq!(starts, s.starts_scan(p, tolerance), "{p:?} {tolerance}");
+                    *if starts.is_empty() {
+                        &mut none
+                    } else {
+                        &mut found
+                    } += 1;
+                }
+            }
+            assert_eq!(
+                s.starts([f64::NAN; 3], 1.),
+                s.starts_scan([f64::NAN; 3], 1.)
+            );
+        }
+        assert!(found > 100 && none > 100, "{found} {none}");
     }
 
     #[test]
