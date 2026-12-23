@@ -36,7 +36,7 @@ draftwright-editor's `npm run showcase:render`.*
 [How it's built](#how-its-built) · [Who uses it](#who-uses-it) · [Contributing](#contributing) ·
 [History](#history)
 
-Status: **0.5.5** (2026-11-21). See [CHANGELOG.md](CHANGELOG.md).
+Status: **0.7.3** (2026-12-16). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Results
 
@@ -76,7 +76,7 @@ that match nothing labelled.
 |---|---|---|
 | **Python 3.11+** | `pip install quiddity`: one wheel, no other dependencies ([Python guide](docs/python.md)) | Windows x64, macOS arm64 and x86_64, Linux x86_64 and aarch64 |
 | **Command line** | `uv tool install quiddity` or `pipx install quiddity` (no Rust needed), or `cargo install quiddity` | the same five |
-| **Rust** | `quiddity = "0.5"` in `[dependencies]` ([crates and features](docs/rust.md)) | Linux, macOS |
+| **Rust** | `quiddity = "0.7"` in `[dependencies]` ([crates and features](docs/rust.md)) | Linux, macOS |
 | **Browser** | the library builds for WebAssembly (`wasm32-unknown-unknown`, see [WebAssembly](docs/rust.md#webassembly)); [draftwright's editor](https://draftwright.io) runs it | built on Linux in CI |
 
 Every [release](https://github.com/pzfreo/quiddity/releases) is published to PyPI and crates.io.
@@ -239,7 +239,8 @@ for record in document.records.iter().filter(|r| r.family == "holes") {
   unexplained.
 - Malformed solids, approximate boundaries and unsupported surfaces can give refusals or
   `unproved` records. Refusals are records too, so nothing is silently dropped.
-- Known wrong results are listed, with evidence, in [known defects](docs/known-defects.md).
+- Known wrong results are tracked in the [issues](https://github.com/pzfreo/quiddity/issues);
+  [known defects](docs/known-defects.md) lists older findings from the Python comparison.
 - How the STEP reader heals input to match OpenCascade: [notes](docs/opencascade.md).
 
 ## Packages
@@ -256,7 +257,8 @@ quiddity is written with AI coding agents (Anthropic's Claude and OpenAI's Codex
 reviewed by its maintainer. Each change starts from a written brief and must pass CI; large
 changes also get an independent review before they merge. The checks are what make its claims trustworthy, not who typed
 the code:
-- 1,406 tests and 2,703 regression snapshots;
+- more than 1,500 tests, and regression snapshots of the corpus summary, the PMI and the
+  dimension planner;
 - the measurements above, against public datasets, with their commands and raw data committed;
 - one rule throughout: tests are never loosened to make a change pass, and recognition refuses a
   feature rather than guess it.

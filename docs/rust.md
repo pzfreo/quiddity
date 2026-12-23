@@ -7,7 +7,7 @@ quiddity is two crates on crates.io:
 
 ```toml
 [dependencies]
-quiddity = "0.5"
+quiddity = "0.7"
 ```
 
 The [Rust API evolution](rust-api.md) page says which types may grow, and how to match and build them so that a minor release won't break your code.
@@ -28,7 +28,7 @@ The [Rust API evolution](rust-api.md) page says which types may grow, and how to
 Without the command line, clap stays out of your build:
 
 ```toml
-quiddity = { version = "0.5", default-features = false, features = ["presentation"] }
+quiddity = { version = "0.7", default-features = false, features = ["presentation"] }
 ```
 
 ## WebAssembly
