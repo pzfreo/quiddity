@@ -960,8 +960,8 @@ fn strayed(profile: &[Arc], width: f64, off: &[[f64; 2]], uncertainty: f64) -> P
     loosened(profile, width, off, [[0.0; 2]; 2], uncertainty)
 }
 
-/// The same with the edges' first corner `loose` by so much in x and z, at either end: the first
-/// arc's edges run from there, and its surface from where the profile starts.
+/// The same with the edges' first corner `loose` by so much in x and z, at either end: the edges
+/// meet there, and the first and the last arc's surfaces where the profile starts.
 fn loosened(
     profile: &[Arc],
     width: f64,
@@ -1030,8 +1030,10 @@ fn built(
                 s.line(vertex(i, side), vertex(j, side))
             } else {
                 let mut arc = arc.clone();
-                let [x, _, z] = vertex(i, side);
-                (arc[0][0], arc[0][1]) = (x * arc[0][2], z * arc[0][2]);
+                for (pole, i) in [(0, i), (degree, j)] {
+                    let ([x, _, z], w) = (vertex(i, side), arc[pole][2]);
+                    (arc[pole][0], arc[pole][1]) = (x * w, z * w);
+                }
                 let (points, weights) = stray(&arc, &CUTS, off[i][side], wave);
                 let points: Vec<_> = points.into_iter().map(|[x, z]| [x, y, z]).collect();
                 let mut knots = vec![(degree + 2, 0.0)];
@@ -1239,6 +1241,33 @@ fn a_foil_with_a_loose_corner_is_published() {
         check.relative(&format!("{z}"), volume, area * 200.0, 1e-6);
         let volume = part.volume_centroid().map_or(f64::NAN, |c| c.0);
         check.relative(&format!("{z}, centroid"), volume, area * 200.0, 1e-6);
+    }
+}
+
+/// Thin foils with a round trailing edge, their edges' corner 0.005 mm off the skin's: the same at
+/// both ends, where what is open cancels, and only at one, or by less at the other, where it does
+/// not. The foot stops at the skin's corner between two points of the face's walk, and the walk is
+/// not the same at both ends: the strips closed the first foil to 6e-11 of its area, not to 1e-11,
+/// and it was refused.
+#[test]
+fn a_foil_with_a_loose_corner_on_a_round_edge_is_published() {
+    let mut check = Check::default();
+    for g in [0.1, 0.2] {
+        let end = [-1.0, g];
+        let skin = [[0.0, 0.0], [40.0, -1.2], [40.0, 1.2 + g], end];
+        let k = g / 1.5 / 1f64.hypot(g);
+        let round = [end, [-1.0 - k * g, g - k], [-k * g, -k], [0.0; 2]];
+        let foil = [arc(&skin, 1.0), arc(&round, 1.0)];
+        let area = profile_area(&foil);
+        for loose in [[0.005; 2], [0.005, 0.0], [0.005, 0.003]] {
+            let what = format!("{g} thick, {loose:?} loose");
+            let loose = loose.map(|z| [0.0, z]);
+            let part = loosened(&foil, 100.0, &[[0.0; 2]; 2], loose, 1e-7);
+            let volume = part.solid_mass(0).map_or(f64::NAN, |m| m.0);
+            check.relative(&what, volume, area * 100.0, 1e-6);
+            let volume = part.volume_centroid().map_or(f64::NAN, |c| c.0);
+            check.relative(&what, volume, area * 100.0, 1e-6);
+        }
     }
 }
 

@@ -108,6 +108,50 @@ pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
 /// how wrong the volume is: thin blades 2.5% wrong are published at a worth of 1.5%.
 pub(super) const MOVED_BY_STRIPS: f64 = 0.02;
 
+/// Strips that leave more than this share of their own area open are not summed again. It limits
+/// the work, not what is right: a shell the exact sum would have closed stays as it was, and one it
+/// would not have closed is not closed by this. The first sum of the strips an exact one closes
+/// left two millionths at most, on 43,502 thin blades and foils with loose corners.
+const NEARLY_CLOSED: f64 = 1e-3;
+
+/// How often the parts of a strip summed exactly may be halved; its ends take some twenty each.
+/// This too limits the work alone: a strip that needs more is not summed, and its shell stays as
+/// it was. Both are counted, so a file always gets the same answer.
+const HALVINGS: usize = 1000;
+
+/// The part at either end of a strip summed exactly is no longer than this share of the strip.
+const SHORTEST_END: f64 = 1e-6;
+
+/// What a strip is summed to: ½∫ B × dB and ∫ dB along the copy and its length, and over the strip
+/// its moments and true area, as in [`Strip`].
+#[derive(Clone, Copy, Default)]
+struct Sums {
+    rim: V3,
+    chord: V3,
+    length: f64,
+    area: V3,
+    extent: f64,
+    first: [[f64; 3]; 3],
+    second: [[[f64; 3]; 3]; 3],
+    third: [[f64; 3]; 3],
+}
+
+impl Sums {
+    fn plus(&self, other: &Sums) -> Sums {
+        let row = |a: &[V3; 3], b: &[V3; 3]| [0, 1, 2].map(|i| geom::add(a[i], b[i]));
+        Sums {
+            rim: geom::add(self.rim, other.rim),
+            chord: geom::add(self.chord, other.chord),
+            length: self.length + other.length,
+            area: geom::add(self.area, other.area),
+            extent: self.extent + other.extent,
+            first: row(&self.first, &other.first),
+            second: [0, 1, 2].map(|i| row(&self.second[i], &other.second[i])),
+            third: row(&self.third, &other.third),
+        }
+    }
+}
+
 /// One face's strips, per loop, per edge use in the loop's order; `None` where the copy the
 /// face integrated cannot be rebuilt.
 #[derive(Debug, Default)]
@@ -122,6 +166,8 @@ struct Closing<'a> {
     closes: bool,
     left: f64,
     area: f64,
+    /// What the strips would leave open, as a share of their own area.
+    missed: f64,
 }
 
 /// The area of the strips applied to the shells, as a share of their own.
@@ -186,20 +232,20 @@ impl Strip {
     }
 
     /// The strip ruled from the copy B to the edge C, over the parameter cuts `ts` in the order
-    /// the loop walks them; `at(t)` gives (B, B', C, C') about `origin`.
+    /// the loop walks them; `at(t)` gives (B, B', C, C') about `origin`. With `still`, each part
+    /// is halved until halving it moves its area by no more than that; `None` where that takes more
+    /// than [`HALVINGS`].
     fn ruled(
         place: (usize, usize, usize),
         origin: V3,
         ts: &[f64],
+        still: Option<f64>,
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
     ) -> Option<Strip> {
-        let (mut rim, mut chord, mut width, mut length) = ([0.0; 3], [0.0; 3], 0.0f64, 0.0);
-        let (mut area, mut first) = ([0.0; 3], [[0.0; 3]; 3]);
-        let (mut second, mut third) = ([[[0.0; 3]; 3]; 3], [[0.0; 3]; 3]);
+        let mut width = 0.0f64;
         let mut reach = origin.iter().map(|x| x.abs()).fold(0.0, f64::max);
-        let mut extent = 0.0;
-        for w in ts.windows(2) {
-            let (half, centre) = (0.5 * (w[1] - w[0]), 0.5 * (w[1] + w[0]));
+        let mut add = |sums: &mut Sums, from: f64, to: f64| {
+            let (half, centre) = (0.5 * (to - from), 0.5 * (to + from));
             // The embedded 10-point Gauss rule: the strip's flux is wanted to a few digits.
             for &(x, _, wg) in kronrod_nodes().iter().filter(|n| n.2 != 0.0) {
                 let (b, db, c, dc) = at(centre + half * x)?;
@@ -207,28 +253,70 @@ impl Strip {
                 let (d, dd) = (geom::sub(c, b), geom::sub(dc, db));
                 width = width.max(geom::norm(d));
                 reach = reach.max(geom::norm(geom::add(origin, b)));
-                rim = geom::add(rim, geom::scale(geom::cross(b, db), 0.5 * weight));
-                chord = geom::add(chord, geom::scale(db, weight));
-                length += geom::norm(db) * weight.abs();
+                sums.rim = geom::add(sums.rim, geom::scale(geom::cross(b, db), 0.5 * weight));
+                sums.chord = geom::add(sums.chord, geom::scale(db, weight));
+                sums.length += geom::norm(db) * weight.abs();
                 for &(s, ws) in &ACROSS {
                     let p = geom::add(b, geom::scale(d, s));
                     let along = geom::add(db, geom::scale(dd, s));
                     let n = geom::scale(geom::cross(d, along), weight * ws);
                     let pn = geom::dot(p, n);
-                    area = geom::add(area, n);
-                    extent += geom::norm(n);
+                    sums.area = geom::add(sums.area, n);
+                    sums.extent += geom::norm(n);
                     for i in 0..3 {
                         for j in 0..3 {
-                            first[i][j] += p[i] * n[j];
-                            third[i][j] += p[i] * p[j] * pn;
-                            for k in 0..3 {
-                                second[i][j][k] += p[i] * p[j] * n[k];
+                            sums.first[i][j] += p[i] * n[j];
+                            sums.third[i][j] += p[i] * p[j] * pn;
+                            for (k, n) in n.iter().enumerate() {
+                                sums.second[i][j][k] += p[i] * p[j] * n;
                             }
                         }
                     }
                 }
             }
+            Some(())
+        };
+        let (mut sums, mut halvings) = (Sums::default(), HALVINGS);
+        for w in ts.windows(2) {
+            let Some(still) = still else {
+                add(&mut sums, w[0], w[1])?;
+                continue;
+            };
+            let mut part = |from: f64, to: f64| {
+                let mut sums = Sums::default();
+                add(&mut sums, from, to)?;
+                Some(sums)
+            };
+            let mut parts = vec![(w[0], w[1], part(w[0], w[1])?)];
+            while let Some((from, to, whole)) = parts.pop() {
+                let middle = 0.5 * (from + to);
+                let (first, second) = (part(from, middle)?, part(middle, to)?);
+                let halves = first.plus(&second);
+                let moved =
+                    geom::dist(halves.area, whole.area).max((halves.extent - whole.extent).abs());
+                // A foot leaves the surface's side as near a loose corner as that is off, between
+                // two points of a part and of its halves: the parts at the ends are cut down to it.
+                let end = from == ts[0] || Some(&to) == ts.last();
+                let long = (to - from).abs() > SHORTEST_END * (ts[ts.len() - 1] - ts[0]).abs();
+                if moved <= still && !(end && long) {
+                    sums = sums.plus(&halves);
+                } else {
+                    halvings = halvings.checked_sub(1)?;
+                    parts.push((middle, to, second));
+                    parts.push((from, middle, first));
+                }
+            }
         }
+        let Sums {
+            rim,
+            chord,
+            length,
+            area,
+            extent,
+            first,
+            second,
+            third,
+        } = sums;
         let finite = third
             .iter()
             .chain(&first)
@@ -278,10 +366,21 @@ impl Part {
     pub(super) fn face_strips(&self, face: usize) -> &FaceStrips {
         self.cache[face]
             .strips
-            .get_or_init(|| Box::new(self.compute_face_strips(face)))
+            .get_or_init(|| Box::new(self.compute_face_strips(face, None)))
     }
 
-    fn compute_face_strips(&self, face: usize) -> FaceStrips {
+    /// [`Part::face_strips`], summed until they stand still. The points of the face's walk are
+    /// where the face's integral needs them: a strip can have a bend between two of them, where a
+    /// foot leaves the surface's side, and is then summed to a millionth or so.
+    fn exact_strips(&self, face: usize) -> &FaceStrips {
+        self.cache[face].exact_strips.get_or_init(|| {
+            // A hundredth of what they may leave open of a shell.
+            let area = self.raw_face_terms(face).map_or(0.0, |m| m[0].abs());
+            Box::new(self.compute_face_strips(face, Some(1e-13 * area)))
+        })
+    }
+
+    fn compute_face_strips(&self, face: usize, still: Option<f64>) -> FaceStrips {
         let fc = &self.faces[face];
         // The copies are the ones the published mass integrated.
         if self.raw_face_terms(face).is_none() {
@@ -313,14 +412,14 @@ impl Part {
                             if let Some(paths) = certified {
                                 // The certified patch walks its one loop's pcurves in order.
                                 let (pc, a, b) = paths.get(k).filter(|_| i == 0)?;
-                                return self.certified_strip((face, i, k), e, pc, (*a, *b));
+                                return self.certified_strip((face, i, k), e, pc, (*a, *b), still);
                             }
                             let trim = boundary.and_then(|b| b.edges.get(&e));
                             let sides = self.cache[face].sides.get();
                             let walk = sides.filter(|_| trim.is_none());
                             let walk = walk.and_then(|s| s.walk((i, k)));
                             let walk = walk.map(|walk| walk.panels.as_slice());
-                            self.strip((face, i, k), trim, walk, false)
+                            self.strip((face, i, k), trim, walk, false, still)
                         })
                         .collect()
                 })
@@ -336,6 +435,7 @@ impl Part {
         trim: Option<&EdgeTrim>,
         walk: Option<&[net::WalkPanel]>,
         nearest: bool,
+        still: Option<f64>,
     ) -> Option<Strip> {
         let (face, i, k) = place;
         let (e, forward) = self.faces[face].loops[i].edges[k];
@@ -373,7 +473,9 @@ impl Part {
         if !scale.is_finite() {
             return None;
         }
-        let mut walked = walk.map(|w| w.iter().flat_map(|p| &p.nodes));
+        let mut walked = walk
+            .filter(|_| still.is_none())
+            .map(|w| w.iter().flat_map(|p| &p.nodes));
         let tolerance = world
             .chart()
             .map_or(0.0, |s| stall_tolerance(s.control_bounds()));
@@ -386,7 +488,7 @@ impl Part {
             && let Some(([a, b], _)) = self.spline_cap(face)
         {
             if matches!(curve, Curve::Nurbs(_)) {
-                return Strip::ruled(place, origin, &ts, |t| {
+                return Strip::ruled(place, origin, &ts, still, |t| {
                     let (p, d) = (curve.value(t), curve.derivative(t));
                     Some((p, d, p, d))
                 });
@@ -401,7 +503,7 @@ impl Part {
             };
             hint = Some((u, nearest));
         }
-        Strip::ruled(place, origin, &ts, |t| {
+        Strip::ruled(place, origin, &ts, still, |t| {
             if let Some(trim) = trim {
                 let (p, d) = trim.checked_uv_and_derivative(world, t)?;
                 let (u, v) = wrap_closed(&surface, spans, (p[0], p[1]));
@@ -443,7 +545,27 @@ impl Part {
                     debug_assert!(near(at, t));
                     (q, Some(motion))
                 }
-                None => (foot(&surface, spans, c, hint, None)?, None),
+                None => {
+                    // Between two of the walk's points, which are on the face's own leg, the
+                    // nearer of the feet from either: a search from one on the surface's side
+                    // stays on it.
+                    let nodes = || walk.into_iter().flatten().flat_map(|p| &p.nodes);
+                    let before = nodes().filter(|n| n.0 <= t);
+                    let after = nodes().filter(|n| n.0 > t);
+                    let sides = [
+                        before.max_by(|a, b| a.0.total_cmp(&b.0)),
+                        after.min_by(|a, b| a.0.total_cmp(&b.0)),
+                    ];
+                    let from = |n: &Met| foot(&surface, spans, c, Some(n.1), None);
+                    let off = |&(u, v): &(f64, f64)| {
+                        let (u, v) = wrap_closed(&surface, spans, (u, v));
+                        geom::dist(surface.value(u, v), c)
+                    };
+                    let feet = sides.into_iter().flatten().filter_map(from);
+                    let nearest = feet.min_by(|a, b| off(a).total_cmp(&off(b)));
+                    let found = nearest.or_else(|| foot(&surface, spans, c, hint, None));
+                    (found?, None)
+                }
             };
             let p = ed.curve.value(t);
             let at = if nearest {
@@ -481,12 +603,13 @@ impl Part {
         e: usize,
         pc: &Curve,
         (a, b): (f64, f64),
+        still: Option<f64>,
     ) -> Option<Strip> {
         let origin = self.edges[e].start;
         let surface = translated_surface(&self.faces[place.0].surface, origin)?;
         let curve = translated_curve(&self.edges[e].curve, origin);
         let ts = curve_cuts(&surface, pc, a, b)?;
-        Strip::ruled(place, origin, &ts, |t| {
+        Strip::ruled(place, origin, &ts, still, |t| {
             let q = pc.value(t);
             let dq = pc.derivative(t);
             let (bp, su, sv) = point_and_partials(&surface, q[0], q[1]);
@@ -718,7 +841,7 @@ impl Part {
         }
         let sides = self.cache[face].sides.get()?;
         let walk = sides.walk((i, k))?;
-        let near = self.strip(strip.place, None, Some(&walk.panels), true)?;
+        let near = self.strip(strip.place, None, Some(&walk.panels), true, None)?;
         let surface = &self.faces[face].surface;
         let curve = &self.edges[self.faces[face].loops[i].edges[k].0].curve;
         let tolerance = stall_tolerance(surface.chart()?.control_bounds());
@@ -769,7 +892,7 @@ impl Part {
 
     /// The strips of the shell's edges, signed outward, whether or not they close it, and the
     /// round-off in them all; `None` where the shell's structure or directions give no sign.
-    fn signed_strips(&self, faces: &[usize]) -> Option<(Closure<'_>, f64)> {
+    fn signed_strips(&self, faces: &[usize], exact: bool) -> Option<(Closure<'_>, f64)> {
         let readings = self.loop_readings();
         // Ordered by edge, so the closure sums in the same order every time.
         let mut uses: std::collections::BTreeMap<usize, Vec<(usize, usize, usize, bool)>> =
@@ -809,9 +932,17 @@ impl Part {
         let mut strips = Vec::new();
         for pair in pairs {
             let built = pair.map(|&(f, i, k, _)| {
-                let strip = self.face_strips(f).0.get(i)?.get(k)?.as_ref()?;
+                let strips = if exact {
+                    self.exact_strips(f)
+                } else {
+                    self.face_strips(f)
+                };
+                let strip = strips.0.get(i)?.get(k)?.as_ref()?;
                 Some((f, reading(f, i)?, strip))
             });
+            if exact && built.iter().any(Option::is_none) {
+                return None;
+            }
             if let [Some(a), Some(b)] = built {
                 strips.extend([a, b]);
             }
@@ -858,8 +989,21 @@ impl Part {
         Some((closure, slack))
     }
 
+    /// How the shell closes. Where its strips do not close it, they are summed once more, exactly:
+    /// what a shell has open can cancel, as at the two ends of a symmetric blade, and then its
+    /// strips must too, to far less than they are first summed to. Then they must close it to
+    /// round-off: strips that halve what is open now, and did not before, do not close it.
     fn closing(&self, faces: &[usize]) -> Option<Closing<'_>> {
-        let (strips, slack) = self.signed_strips(faces).unwrap_or_default();
+        let shell = self.closing_by(faces, false)?;
+        if shell.closes || shell.strips.is_empty() || shell.missed > NEARLY_CLOSED {
+            return Some(shell);
+        }
+        let exact = self.closing_by(faces, true)?;
+        Some(if exact.closes { exact } else { shell })
+    }
+
+    fn closing_by(&self, faces: &[usize], exact: bool) -> Option<Closing<'_>> {
+        let (strips, slack) = self.signed_strips(faces, exact).unwrap_or_default();
         // The strips must close the shell: its area vector, which a closed surface has zero,
         // at least halves, or ends within 1e-11 of the shell's area (where the faces' own
         // round-off is as large as the strips) or within the round-off the strips' world
@@ -879,12 +1023,14 @@ impl Part {
         });
         let (open, closed) = (geom::norm(open), geom::norm(closed));
         let closes = !strips.is_empty()
-            && (closed <= 0.5 * open || closed <= 1e-11 * total || closed <= slack);
+            && (closed <= 1e-11 * total || closed <= slack || !exact && closed <= 0.5 * open);
+        let extent: f64 = strips.iter().map(|(_, strip)| strip.extent).sum();
         Some(Closing {
             strips,
             closes,
             left: if closes { closed } else { open },
             area: total,
+            missed: closed / extent,
         })
     }
 }
