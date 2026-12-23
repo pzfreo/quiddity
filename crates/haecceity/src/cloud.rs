@@ -77,7 +77,7 @@ impl Part {
     }
 }
 
-/// Exact distances to one face: to its surface by Newton steps from the nearest of its grid
+/// Distances to one face: to its surface by Newton steps from the nearest of its grid
 /// samples (each with its surface parameters), and to its edges, starting with the one whose
 /// sample is nearest.
 pub struct FaceProbe<'a> {
@@ -141,9 +141,11 @@ impl<'a> FaceProbe<'a> {
         }
     }
 
-    /// The exact distance from *q* to the face: to the foot of *q* on its surface when that
-    /// lies on the face, else to the nearest point of its edges. NaN if
-    /// [`Part::edge_distance`] can't settle an edge.
+    /// The distance from *q* to the face: to the foot of *q* on its surface when that lies on the
+    /// face, or to the nearest point of its edges, whichever is nearer. The edges are measured
+    /// exactly ([`Part::edge_distance`], NaN where that can't settle one). On a B-spline or offset
+    /// surface only one foot is sought, from the nearest of a grid of samples: where the surface
+    /// has several feet, the distance can be to another than the nearest, and so too large.
     pub fn distance(&self, q: V3) -> f64 {
         let surface = &self.part.faces[self.face].surface;
         let hint = (!self.grid_at.is_empty()).then(|| self.grid_at[self.grid_tree.nearest(q).0]);
