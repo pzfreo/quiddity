@@ -28,7 +28,7 @@ const ROUND_OFF: f64 = 8.0 * f64::EPSILON;
 /// face's copy of the edge walked the way its loop lists it, kept as its moments: every flux
 /// the shell sums is a polynomial of degree at most three in the point, so these give it about
 /// any point exactly.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Strip {
     /// The face, its loop and the place in that of the edge.
     place: (usize, usize, usize),
@@ -108,17 +108,20 @@ pub(super) const WIDE_STRIPS_OF_A_SHELL: f64 = 1e-3;
 /// how wrong the volume is: thin blades 2.5% wrong are published at a worth of 1.5%.
 pub(super) const MOVED_BY_STRIPS: f64 = 0.02;
 
-/// Strips that leave more than this share of their own area open are not summed again. It limits
-/// the work, not what is right: a shell the exact sum would have closed stays as it was, and one it
-/// would not have closed is not closed by this. The first sum of the strips an exact one closes
-/// left two millionths at most, on 43,502 thin blades and foils with loose corners.
+/// Strips that leave more than this share of their own area open are not summed again. It limits the
+/// work: a shell the exact sum would have closed stays as it was. Measured on 23 December 2026 on
+/// 43,502 made-up thin solids: limits from 1e-4 to 1e-2 publish the same ones, their volumes alike
+/// to 2e-9; without one, two more were published and three were more exact.
 const NEARLY_CLOSED: f64 = 1e-3;
 
-/// How often the parts of a strip summed exactly may be halved; where its foot stops takes some
-/// twenty.
-/// This too limits the work alone: a strip that needs more is not summed, and its shell stays as
-/// it was. Both are counted, so a file always gets the same answer.
-const HALVINGS: usize = 1000;
+/// How often the parts of one strip summed exactly may be halved, and how many parts of all a
+/// solid's strips may be tried. They limit the work: a solid that needs more stays as it was. Both are
+/// counted, so a file always gets the same answer. The most that a published solid needed was 64 and
+/// 1,129, of 233 made-up ones that only the exact sums close (23 December 2026). A strip whose feet
+/// jump to and fro between two legs never stands still, and each of its points can take a search of
+/// the whole surface: at 1,000 halvings a solid of six faces took ten seconds.
+const HALVINGS_OF_A_STRIP: usize = 100;
+const PARTS_OF_A_SOLID: usize = 1_400;
 
 /// The share of a strip that the part its foot stops in is cut down to.
 const SHORTEST_PART: f64 = 1e-6;
@@ -157,6 +160,20 @@ impl Sums {
 /// face integrated cannot be rebuilt.
 #[derive(Debug, Default)]
 pub(crate) struct FaceStrips(pub(crate) Vec<Vec<Option<Strip>>>);
+
+/// One face's strips summed exactly, unless one of them could not be, and the parts tried for it.
+#[derive(Debug)]
+pub(crate) struct ExactStrips {
+    strips: Option<FaceStrips>,
+    parts: usize,
+}
+
+/// To what a strip's parts are to stand still, and how many more its face may try.
+#[derive(Clone, Copy)]
+struct Exact<'a> {
+    still: f64,
+    left: &'a std::cell::Cell<usize>,
+}
 
 /// A shell's closing strips, each with the sign that orients it outward.
 pub(super) type Closure<'a> = Vec<(f64, &'a Strip)>;
@@ -233,14 +250,14 @@ impl Strip {
     }
 
     /// The strip ruled from the copy B to the edge C, over the parameter cuts `ts` in the order
-    /// the loop walks them; `at(t)` gives (B, B', C, C') about `origin`. With `still`, each part
-    /// is halved until halving it moves its area by no more than that; `None` where that takes more
-    /// than [`HALVINGS`].
+    /// the loop walks them; `at(t)` gives (B, B', C, C') about `origin`. With `exact`, each part
+    /// is halved until that moves its area by no more than it says; `None` where that takes more
+    /// work than is allowed.
     fn ruled(
         place: (usize, usize, usize),
         origin: V3,
         ts: &[f64],
-        still: Option<f64>,
+        exact: Option<Exact<'_>>,
         mut at: impl FnMut(f64) -> Option<(V3, V3, V3, V3)>,
     ) -> Option<Strip> {
         let mut width = 0.0f64;
@@ -277,13 +294,13 @@ impl Strip {
             }
             // Whether the foot stands still at either end, while the edge runs on.
             Some([from, to].map(|t| {
-                still.is_some()
+                exact.is_some()
                     && at(t).is_some_and(|(_, db, _, dc)| geom::norm(db) <= 1e-6 * geom::norm(dc))
             }))
         };
-        let (mut sums, mut halvings) = (Sums::default(), HALVINGS);
+        let (mut sums, mut halvings) = (Sums::default(), HALVINGS_OF_A_STRIP);
         for w in ts.windows(2) {
-            let Some(still) = still else {
+            let Some(Exact { still, left }) = exact else {
                 add(&mut sums, w[0], w[1])?;
                 continue;
             };
@@ -294,6 +311,7 @@ impl Strip {
             };
             let mut parts = vec![(w[0], w[1], part(w[0], w[1])?)];
             while let Some((from, to, (whole, stands))) = parts.pop() {
+                left.set(left.get().checked_sub(1)?);
                 let middle = 0.5 * (from + to);
                 let (first, second) = (part(from, middle)?, part(middle, to)?);
                 let halves = first.0.plus(&second.0);
@@ -371,26 +389,50 @@ impl Part {
     pub(super) fn face_strips(&self, face: usize) -> &FaceStrips {
         self.cache[face]
             .strips
-            .get_or_init(|| Box::new(self.compute_face_strips(face, None)))
+            .get_or_init(|| Box::new(self.compute_face_strips(face, None).unwrap_or_default()))
     }
 
     /// [`Part::face_strips`], summed until they stand still. The points of the face's walk are
     /// where the face's integral needs them: a strip can have a bend between two of them, where a
     /// foot leaves the surface's side, and is then summed to a millionth or so.
-    fn exact_strips(&self, face: usize) -> &FaceStrips {
+    fn exact_strips(&self, face: usize) -> &ExactStrips {
         self.cache[face].exact_strips.get_or_init(|| {
             // A hundredth of what they may leave open of a shell.
             let area = self.raw_face_terms(face).map_or(0.0, |m| m[0].abs());
-            Box::new(self.compute_face_strips(face, Some(1e-13 * area)))
+            let left = std::cell::Cell::new(PARTS_OF_A_SOLID);
+            let exact = Exact {
+                still: 1e-13 * area,
+                left: &left,
+            };
+            Box::new(ExactStrips {
+                strips: self.compute_face_strips(face, Some(exact)),
+                parts: PARTS_OF_A_SOLID - left.get(),
+            })
         })
     }
 
-    fn compute_face_strips(&self, face: usize, still: Option<f64>) -> FaceStrips {
+    /// Whether the strips of `faces` are summed exactly: only if all the solid's can be, with no
+    /// more than [`PARTS_OF_A_SOLID`] tried, whichever of its shells is asked for. So the answer depends
+    /// neither on what was asked before nor on the order of faces and edges, which only decides how
+    /// soon a refusal is seen.
+    fn sums_exactly(&self, faces: &[usize]) -> bool {
+        let solid = faces.first().and_then(|&f| self.faces[f].solid);
+        let whole = solid
+            .filter(|_| faces.iter().all(|&f| self.faces[f].solid == solid))
+            .map_or(faces, |s| &self.solids[s].faces);
+        let mut left = PARTS_OF_A_SOLID;
+        whole.iter().all(|&f| {
+            let exact = self.exact_strips(f);
+            let rest = left.checked_sub(exact.parts);
+            left = rest.unwrap_or(0);
+            rest.is_some() && exact.strips.is_some()
+        })
+    }
+
+    fn compute_face_strips(&self, face: usize, exact: Option<Exact<'_>>) -> Option<FaceStrips> {
         let fc = &self.faces[face];
         // The copies are the ones the published mass integrated.
-        if self.raw_face_terms(face).is_none() {
-            return FaceStrips::default();
-        }
+        self.raw_face_terms(face)?;
         let method = self.cache[face].mass.get().map(|m| m.method);
         let boundary = match method {
             Some(BoundaryMethod::Declared) => self.declared_boundary(face),
@@ -400,36 +442,48 @@ impl Part {
             Some(BoundaryMethod::CertifiedPatch) => self.certified_paths(face),
             _ => None,
         };
-        FaceStrips(
-            fc.loops
-                .iter()
-                .enumerate()
-                .map(|(i, lp)| {
-                    lp.edges
-                        .iter()
-                        .enumerate()
-                        .map(|(k, &(e, forward))| {
-                            // A seam is paired with itself. Shell closure never
-                            // reads its strips, which each build an inversion grid.
-                            if lp.edges.len() <= 4 && lp.edges.contains(&(e, !forward)) {
-                                return None;
-                            }
-                            if let Some(paths) = certified {
-                                // The certified patch walks its one loop's pcurves in order.
-                                let (pc, a, b) = paths.get(k).filter(|_| i == 0)?;
-                                return self.certified_strip((face, i, k), e, pc, (*a, *b), still);
-                            }
-                            let trim = boundary.and_then(|b| b.edges.get(&e));
-                            let sides = self.cache[face].sides.get();
-                            let walk = sides.filter(|_| trim.is_none());
-                            let walk = walk.and_then(|s| s.walk((i, k)));
-                            let walk = walk.map(|walk| walk.panels.as_slice());
-                            self.strip((face, i, k), trim, walk, false, still)
-                        })
-                        .collect()
-                })
-                .collect(),
-        )
+        let mut strips = Vec::with_capacity(fc.loops.len());
+        for (i, lp) in fc.loops.iter().enumerate() {
+            let mut own = Vec::with_capacity(lp.edges.len());
+            for (k, &(e, forward)) in lp.edges.iter().enumerate() {
+                // A seam is paired with itself. Shell closure never
+                // reads its strips, which each build an inversion grid.
+                let seam = lp.edges.contains(&(e, !forward));
+                if seam && (exact.is_some() || lp.edges.len() <= 4) {
+                    own.push(None);
+                    continue;
+                }
+                // An edge that lies on its face to round-off has nothing to be summed exactly.
+                if exact.is_some() {
+                    let first = self.face_strips(face).0.get(i)?.get(k)?.as_ref()?;
+                    if first.negligible {
+                        own.push(Some(first.clone()));
+                        continue;
+                    }
+                }
+                let strip = if let Some(paths) = certified {
+                    // The certified patch walks its one loop's pcurves in order.
+                    let path = paths.get(k).filter(|_| i == 0);
+                    path.and_then(|(pc, a, b)| {
+                        self.certified_strip((face, i, k), e, pc, (*a, *b), exact)
+                    })
+                } else {
+                    let trim = boundary.and_then(|b| b.edges.get(&e));
+                    let sides = self.cache[face].sides.get();
+                    let walk = sides.filter(|_| trim.is_none());
+                    let walk = walk.and_then(|s| s.walk((i, k)));
+                    let walk = walk.map(|walk| walk.panels.as_slice());
+                    self.strip((face, i, k), trim, walk, false, exact)
+                };
+                // Summed exactly they count all together or not at all.
+                if exact.is_some() && strip.is_none() {
+                    return None;
+                }
+                own.push(strip);
+            }
+            strips.push(own);
+        }
+        Some(FaceStrips(strips))
     }
 
     /// The strip of the edge at `place`, whose copy is `trim` lifted onto the face's surface, or
@@ -440,7 +494,7 @@ impl Part {
         trim: Option<&EdgeTrim>,
         walk: Option<&[net::WalkPanel]>,
         nearest: bool,
-        still: Option<f64>,
+        exact: Option<Exact<'_>>,
     ) -> Option<Strip> {
         let (face, i, k) = place;
         let (e, forward) = self.faces[face].loops[i].edges[k];
@@ -479,7 +533,7 @@ impl Part {
             return None;
         }
         let mut walked = walk
-            .filter(|_| still.is_none())
+            .filter(|_| exact.is_none())
             .map(|w| w.iter().flat_map(|p| &p.nodes));
         let tolerance = world
             .chart()
@@ -493,7 +547,7 @@ impl Part {
             && let Some(([a, b], _)) = self.spline_cap(face)
         {
             if matches!(curve, Curve::Nurbs(_)) {
-                return Strip::ruled(place, origin, &ts, still, |t| {
+                return Strip::ruled(place, origin, &ts, exact, |t| {
                     let (p, d) = (curve.value(t), curve.derivative(t));
                     Some((p, d, p, d))
                 });
@@ -508,7 +562,7 @@ impl Part {
             };
             hint = Some((u, nearest));
         }
-        Strip::ruled(place, origin, &ts, still, |t| {
+        Strip::ruled(place, origin, &ts, exact, |t| {
             if let Some(trim) = trim {
                 let (p, d) = trim.checked_uv_and_derivative(world, t)?;
                 let (u, v) = wrap_closed(&surface, spans, (p[0], p[1]));
@@ -608,13 +662,13 @@ impl Part {
         e: usize,
         pc: &Curve,
         (a, b): (f64, f64),
-        still: Option<f64>,
+        exact: Option<Exact<'_>>,
     ) -> Option<Strip> {
         let origin = self.edges[e].start;
         let surface = translated_surface(&self.faces[place.0].surface, origin)?;
         let curve = translated_curve(&self.edges[e].curve, origin);
         let ts = curve_cuts(&surface, pc, a, b)?;
-        Strip::ruled(place, origin, &ts, still, |t| {
+        Strip::ruled(place, origin, &ts, exact, |t| {
             let q = pc.value(t);
             let dq = pc.derivative(t);
             let (bp, su, sv) = point_and_partials(&surface, q[0], q[1]);
@@ -938,7 +992,7 @@ impl Part {
         for pair in pairs {
             let built = pair.map(|&(f, i, k, _)| {
                 let strips = if exact {
-                    self.exact_strips(f)
+                    self.exact_strips(f).strips.as_ref()?
                 } else {
                     self.face_strips(f)
                 };
@@ -1000,7 +1054,11 @@ impl Part {
     /// round-off: strips that halve what is open now, and did not before, do not close it.
     fn closing(&self, faces: &[usize]) -> Option<Closing<'_>> {
         let shell = self.closing_by(faces, false)?;
-        if shell.closes || shell.strips.is_empty() || shell.missed > NEARLY_CLOSED {
+        if shell.closes
+            || shell.strips.is_empty()
+            || shell.missed > NEARLY_CLOSED
+            || !self.sums_exactly(faces)
+        {
             return Some(shell);
         }
         let exact = self.closing_by(faces, true)?;

@@ -36,7 +36,7 @@ pub(super) use declared::{
 pub use inertia::SolidInertia;
 pub(super) use inertia::SolidInertiaCache;
 pub(super) use preferred::PreferredPaths;
-pub(super) use ribbon::FaceStrips;
+pub(super) use ribbon::{ExactStrips, FaceStrips};
 pub(super) use sphere::SpherePatch;
 
 use std::cell::{Cell, RefCell};

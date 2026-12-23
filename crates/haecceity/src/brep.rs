@@ -411,7 +411,7 @@ pub(super) struct FaceCache {
     /// The strips closing the face's copies of its edges onto their 3D curves (#670).
     pub(super) strips: OnceLock<Box<super::mass::FaceStrips>>,
     /// The same, summed exactly: only where those do not close a shell.
-    pub(super) exact_strips: OnceLock<Box<super::mass::FaceStrips>>,
+    pub(super) exact_strips: OnceLock<Box<super::mass::ExactStrips>>,
     pub(super) moments: OnceLock<Option<super::mass::FaceMoments>>,
     pub(super) raw_moments: OnceLock<super::mass::RawMoments>,
     pub(super) file_integrals_carried: OnceLock<()>,
