@@ -784,8 +784,8 @@ machining operation. Native cylindrical surfaces are eligible in any direction,
 convex or concave, with strictly positive angular coverage of at most half a turn. An
 exact half turn counts: each lip may stand past the diameter by 1e-6 mm, so that rounding
 does not decide (#879). The round end of a pocket or slot is a profile unless that
-record states its radius, as an obround one does. Faces outside every solid of a part
-with solids, such as datum targets, are not eligible.
+record states its radius, as an obround one does. An exact half turn that belongs to no
+solid of a part with solids is left out: datum targets are drawn as two such halves.
 There is no frame-axis gate. Connected, coaxial, equal-radius patches of the same
 oriented surface and solid form one record. Their sweep is the union of their angular
 intervals, so axial splits count once. The complete connected surface must be at most

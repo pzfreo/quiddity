@@ -200,11 +200,16 @@ fn sweep(patches: &[Patch]) -> f64 {
     total
 }
 
+/// How far each lip of an arc stands past the diameter, in mm; negative below half a turn.
+fn past_half_turn(sweep: f64, radius: f64) -> f64 {
+    0.5 * (sweep - PI) * radius
+}
+
 /// Whether an arc is no more than half a turn, so a groove or a rounded edge and not a bore or
 /// a boss. An exact half turn counts, whichever way its last digit fell: each lip may stand past
 /// the diameter by the coordinate floor.
 fn at_most_half_turn(sweep: f64, radius: f64) -> bool {
-    0.5 * (sweep - PI) * radius <= COORD_FLOOR
+    past_half_turn(sweep, radius) <= COORD_FLOOR
 }
 
 internal_entry! {
@@ -216,8 +221,6 @@ pub fn discover(ctx: &Context<'_>, claimed: &BTreeSet<usize>) -> Vec<Occurrence<
     let concave_min = 2_f64.min(0.05 * smallest);
     let patches: Vec<_> = part.faces.iter().enumerate().filter_map(|(face, f)| {
         let Surface::Cylinder { frame, radius } = f.surface else { return None; };
-        // Construction faces beside the solids, such as datum targets, are not the part's.
-        if f.solid.is_none() && !part.solids.is_empty() { return None; }
         let uv = part.uv_bounds(face)?;
         (radius.is_finite() && radius > 0. && uv.1 > uv.0).then_some(Patch {
             face, frame, radius, uv, convex: part.frame_points_outward(face)?,
@@ -235,7 +238,11 @@ pub fn discover(ctx: &Context<'_>, claimed: &BTreeSet<usize>) -> Vec<Occurrence<
     for surface in components(part, &patches) {
         // Check the entire connected surface before filtering claims: splitting a bore
         // into sub-180-degree patches must never turn it into a profile.
-        if !at_most_half_turn(sweep(&surface), surface[0].radius) { continue; }
+        let (turn, radius) = (sweep(&surface), surface[0].radius);
+        if !at_most_half_turn(turn, radius) { continue; }
+        // Beside the solids, two loose halves can be one full cylinder, as datum targets are drawn.
+        let loose = part.faces[surface[0].face].solid.is_none() && !part.solids.is_empty();
+        if loose && past_half_turn(turn, radius) >= -COORD_FLOOR { continue; }
         let eligible: Vec<_> = surface.into_iter().filter(|p| {
             !claimed.contains(&p.face) && !rounds.contains(&p.face)
                 && (p.convex || p.radius >= concave_min)
@@ -510,18 +517,18 @@ mod tests {
     }
 
     #[test]
-    fn construction_faces_beside_a_solid_are_no_profile() {
+    fn a_half_turn_beside_a_solid_is_no_profile_but_a_smaller_arc_is() {
         use crate::kernel::brep::Solid;
         let (mut faces, mut edges) = (Vec::new(), Vec::new());
-        for x in [0., 40.] {
-            let uv = (0., PI, 0., 20.);
+        for (x, turn) in [(0., PI), (40., PI), (80., 1.)] {
+            let uv = (0., turn, 0., 20.);
             patch(&mut faces, &mut edges, frame([x, 0., 0.]), 10., uv, false);
         }
         faces[0].solid = Some(0);
         let part = Part::new(faces, edges, vec![Solid::new(vec![0])]);
         let found = profiles(&part);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].defining, vec![0]);
+        let found: Vec<_> = found.into_iter().map(|o| o.defining).collect();
+        assert_eq!(found, [vec![0], vec![2]]);
     }
 
     #[test]
