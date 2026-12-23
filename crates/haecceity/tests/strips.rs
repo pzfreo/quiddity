@@ -1490,3 +1490,24 @@ fn a_blade_closed_from_its_second_leg_is_right_or_refused() {
         }
     }
 }
+
+/// The edges of a small blade leave its corner, 0.005 mm to the side. Its strips hold what those
+/// from the nearest points would. The face does not: 5.3e-4 of the volume is missing.
+#[test]
+fn a_blade_whose_face_alone_is_wrong_is_right_or_refused() {
+    let (l, g, short) = (15.54173245427132, 0.1464103259696916, 0.6616009265404552);
+    let [x, z] = [0.0036191487282856705, -0.0032201165440304005];
+    let width = 2.1543438395182553;
+    let profile = hairpin(l, g, short, 3.0);
+    let part = loosened(&profile, width, &[[0.0; 2]; 2], [[x, z]; 2], 1e-7);
+    // The mouth's plane goes with the corner, and takes a triangle off.
+    let volume = (profile_area(&profile) + 0.5 * (short * z - g * x)) * width;
+    let (inside, _) = part.solid_mass_open_ok(0).expect("a volume");
+    println!("{:.3e} off", inside / volume - 1.0);
+    let mut check = Check::default();
+    let mass = part.solid_mass(0).map(|m| m.0);
+    let centroid = part.volume_centroid().map(|c| c.0);
+    for published in [mass, centroid].into_iter().flatten() {
+        check.relative("small blade", published, volume, 1e-4);
+    }
+}

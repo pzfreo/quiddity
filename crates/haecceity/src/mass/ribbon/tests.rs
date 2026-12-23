@@ -822,6 +822,16 @@ fn thin_sheets_closed_from_the_other_leg_are_right_or_refused() {
     }
 }
 
+/// A made-up thin wave, right as it is. With the nearest points its strips would hold 3.4e-4 of the
+/// volume less, and its faces 3.2e-4 more: they share the false feet, and nothing would move.
+#[test]
+fn false_feet_that_a_face_and_its_strip_share_refuse_nothing() {
+    let step = include_bytes!("../../../tests/fixtures/thin_wave_shared_feet.step");
+    let part = crate::step::read_step(step).unwrap();
+    // The integral over the wave's section, times its width.
+    answered(&part, 54.8808925304, 1e-5);
+}
+
 #[test]
 fn a_solids_verdict_is_worked_out_once() {
     let step = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");

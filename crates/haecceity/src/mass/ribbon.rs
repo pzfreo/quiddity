@@ -77,7 +77,9 @@ const LEFT_BY_STRIPS: f64 = 0.03;
 /// other than with those from the nearest feet. A walk that found the other leg close by closes a
 /// thin sheet by it, on its wrong side: 1.4% off with edges within 1.2e-7 mm. This costs right
 /// volumes where an edge strays more than half the way to the other leg, for there the nearest
-/// foot is the wrong one.
+/// foot is the wrong one. It does not see a thin feature on a thick body, which dilutes what its
+/// strips are worth (a made-up rib with exact edges was 7.1e-5 of the volume off), nor strips that
+/// cancel (a thin blade was 1.5e-3 off, its strips worth 7e-7 with their signs).
 pub(super) const REJECTED_STRIPS: f64 = 1e-4;
 /// Rejected strips that are worth more by the feet the faces' walks found are excused where those
 /// from the nearest feet, with what the false ones cost the faces, are not, and where the volume
@@ -636,7 +638,8 @@ impl Part {
             .filter(|(_, shell)| shell.closes);
         let change = applied.map(|(faces, shell)| {
             let centre = self.vertex_use_mean(faces.as_ref());
-            // A false foot that the face and its strip share moves nothing: the signs count.
+            // A false foot that the face and its strip share moves nothing, and one that only the
+            // face has is not seen in its strip: what the face would change by counts, signed.
             let changes = shell.strips.iter().filter_map(|&(sign, strip)| {
                 let (near, lost) = self.nearest_flux(strip, centre)?;
                 Some(sign * (near - strip.flux(centre)) + lost)
