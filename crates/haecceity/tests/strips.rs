@@ -1252,7 +1252,7 @@ fn a_foil_with_a_loose_corner_is_published() {
 #[test]
 fn a_foil_with_a_loose_corner_on_a_round_edge_is_published() {
     let mut check = Check::default();
-    for g in [0.1, 0.2] {
+    for g in [0.1, 0.2, 1.0] {
         let end = [-1.0, g];
         let skin = [[0.0, 0.0], [40.0, -1.2], [40.0, 1.2 + g], end];
         let k = g / 1.5 / 1f64.hypot(g);

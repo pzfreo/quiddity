@@ -114,13 +114,14 @@ pub(super) const MOVED_BY_STRIPS: f64 = 0.02;
 /// left two millionths at most, on 43,502 thin blades and foils with loose corners.
 const NEARLY_CLOSED: f64 = 1e-3;
 
-/// How often the parts of a strip summed exactly may be halved; its ends take some twenty each.
+/// How often the parts of a strip summed exactly may be halved; where its foot stops takes some
+/// twenty.
 /// This too limits the work alone: a strip that needs more is not summed, and its shell stays as
 /// it was. Both are counted, so a file always gets the same answer.
 const HALVINGS: usize = 1000;
 
-/// The part at either end of a strip summed exactly is no longer than this share of the strip.
-const SHORTEST_END: f64 = 1e-6;
+/// The share of a strip that the part its foot stops in is cut down to.
+const SHORTEST_PART: f64 = 1e-6;
 
 /// What a strip is summed to: ½∫ B × dB and ∫ dB along the copy and its length, and over the strip
 /// its moments and true area, as in [`Strip`].
@@ -274,7 +275,11 @@ impl Strip {
                     }
                 }
             }
-            Some(())
+            // Whether the foot stands still at either end, while the edge runs on.
+            Some([from, to].map(|t| {
+                still.is_some()
+                    && at(t).is_some_and(|(_, db, _, dc)| geom::norm(db) <= 1e-6 * geom::norm(dc))
+            }))
         };
         let (mut sums, mut halvings) = (Sums::default(), HALVINGS);
         for w in ts.windows(2) {
@@ -284,21 +289,21 @@ impl Strip {
             };
             let mut part = |from: f64, to: f64| {
                 let mut sums = Sums::default();
-                add(&mut sums, from, to)?;
-                Some(sums)
+                let stands = add(&mut sums, from, to)?;
+                Some((sums, stands))
             };
             let mut parts = vec![(w[0], w[1], part(w[0], w[1])?)];
-            while let Some((from, to, whole)) = parts.pop() {
+            while let Some((from, to, (whole, stands))) = parts.pop() {
                 let middle = 0.5 * (from + to);
                 let (first, second) = (part(from, middle)?, part(middle, to)?);
-                let halves = first.plus(&second);
+                let halves = first.0.plus(&second.0);
                 let moved =
                     geom::dist(halves.area, whole.area).max((halves.extent - whole.extent).abs());
-                // A foot leaves the surface's side as near a loose corner as that is off, between
-                // two points of a part and of its halves: the parts at the ends are cut down to it.
-                let end = from == ts[0] || Some(&to) == ts.last();
-                let long = (to - from).abs() > SHORTEST_END * (ts[ts.len() - 1] - ts[0]).abs();
-                if moved <= still && !(end && long) {
+                // Where the foot stops at a corner of the surface, a part and its halves can all
+                // have their points on one side of that: it is cut down to it.
+                let stops = stands[0] != stands[1]
+                    && (to - from).abs() > SHORTEST_PART * (ts[ts.len() - 1] - ts[0]).abs();
+                if moved <= still && !stops {
                     sums = sums.plus(&halves);
                 } else {
                     halvings = halvings.checked_sub(1)?;
