@@ -176,6 +176,48 @@ fn frames_are_equivariant() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// An open strip of three planes given as a solid has 16/9 mm³ about its vertices wherever it
+/// lies, but the volume about its centre depends on round-off, sign included. Where that isn't
+/// positive there is no centre, and no frame.
+#[test]
+fn an_open_strip_without_a_centre_has_no_frame() {
+    use quiddity::kernel::brep::{Edge, Face, Loop, Solid};
+    use quiddity::kernel::geom::{Curve, Frame, Surface, cross, sub, unit};
+    let strip = |turn: &Placement| {
+        let (mut faces, mut edges) = (Vec::new(), Vec::new());
+        let profile = [[0.0, 0.0], [3.0, 0.0], [4.0, 2.0], [9.0, 2.0]];
+        for side in profile.windows(2) {
+            let [[a, c], [b, d]] = [side[0], side[1]];
+            let corners = [[a, 0.0, c], [b, 0.0, d], [b, 2.0, d], [a, 2.0, c]];
+            let p = corners.map(|p| apply(turn, p, true));
+            let first = edges.len();
+            for i in 0..4 {
+                let (start, end) = (p[i], p[(i + 1) % 4]);
+                let dir = unit(sub(end, start)).unwrap();
+                let line = Curve::Line { origin: start, dir };
+                let ends = (first + i, first + (i + 1) % 4);
+                edges.push(Edge::new(line, start, end, ends, true, vec![start, end]));
+            }
+            let x = unit(sub(p[1], p[0])).unwrap();
+            let y = unit(sub(p[3], p[0])).unwrap();
+            let frame = Frame::new(p[0], x, y, cross(x, y));
+            let boundary = Loop::new((first..first + 4).map(|e| (e, true)).collect());
+            faces.push(Face::new(Surface::Plane { frame }, vec![boundary]));
+        }
+        quiddity::Part::new(faces, edges, vec![Solid::new(vec![0, 1, 2])])
+    };
+    let mut without = 0;
+    for turn in 0..72 {
+        let part = strip(&motion([1.0, 2.0, 3.0], 5.0 * f64::from(turn), [0.0; 3]));
+        assert!((part.solid_mass(0).unwrap().0 - 16.0 / 9.0).abs() < 1e-9);
+        if part.volume_centroid().unwrap().0 <= 0.0 {
+            without += 1;
+            assert_eq!(infer_part_frame(&part), Err(FrameRefusal::NoMaterial));
+        }
+    }
+    assert!(without > 0);
+}
+
 /// A frame's point transforms are inverse.
 #[test]
 fn frame_point_transforms_are_inverse() {
