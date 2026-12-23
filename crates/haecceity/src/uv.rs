@@ -83,6 +83,13 @@ impl FaceDomain {
         )
     }
 
+    /// Whether [`Self::contains`] reads this domain's ends and holes. It does not yet on a face
+    /// closed in v but open in u, where every pair reads as on the face (#858).
+    pub(crate) fn trims(&self) -> bool {
+        let full = self.v_range.1 - self.v_range.0 >= TAU - 1e-9;
+        self.whole || !(full && self.periodic.1 && !self.periodic.0)
+    }
+
     /// Whether (u, v) lies on the face, by the parity of a parameter-space ray.
     ///
     /// The ray runs in +v. A periodic v needs a finite end outside the face's v range; a
