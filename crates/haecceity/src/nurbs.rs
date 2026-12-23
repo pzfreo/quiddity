@@ -183,6 +183,45 @@ impl std::ops::Deref for Bezier {
 }
 
 impl Bezier {
+    /// A quadratic piece from its homogeneous control points.
+    pub(crate) fn quadratic(ctrl: [[f64; 4]; 3]) -> Bezier {
+        let mut points = [[0.0; 4]; MAX_DEGREE + 1];
+        points[..3].copy_from_slice(&ctrl);
+        Bezier { points, len: 3 }
+    }
+
+    /// The piece seen from *q*, which becomes the origin.
+    fn seen_from(&self, q: V3) -> Bezier {
+        let mut out = *self;
+        for h in &mut out.points[..self.len] {
+            for k in 0..3 {
+                h[k] -= q[k] * h[3];
+            }
+        }
+        out
+    }
+
+    /// Whether the piece is proven to stay at least *bound* from the origin: with P/w its points,
+    /// |P|² - bound² w² is a polynomial, at least 0 where its Bernstein coefficients are.
+    fn stays_off(&self, bound: f64) -> bool {
+        let p = self.len - 1;
+        let mut binomial = [1.0; MAX_DEGREE + 1];
+        for i in 1..=p {
+            binomial[i] = binomial[i - 1] * (p + 1 - i) as f64 / i as f64;
+        }
+        (0..=2 * p).all(|k| {
+            // The coefficient times the binomial of 2p over k, which is positive.
+            let coefficient: f64 = (k.saturating_sub(p)..=k.min(p))
+                .map(|i| {
+                    let (a, b) = (self[i], self[k - i]);
+                    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                    binomial[i] * binomial[k - i] * (dot - bound * bound * a[3] * b[3])
+                })
+                .sum();
+            coefficient >= 0.0
+        })
+    }
+
     /// The two halves of the piece, by de Casteljau at its parameter midpoint.
     pub(crate) fn halves(&self) -> (Bezier, Bezier) {
         let n = self.len;
@@ -199,6 +238,35 @@ impl Bezier {
         }
         (left, right)
     }
+}
+
+/// The least distance from *q* to a curve given in rational Bézier pieces of positive weights,
+/// where *best* is the distance to one of its points. Every piece is halved until it holds a
+/// nearer point, or is proven to hold none nearer by more than 1e-12 of the distance from *q* to
+/// the farthest control point, so no minimum can be missed. NaN if a piece can't be settled.
+pub(crate) fn nearest_of(pieces: &[Bezier], q: V3, mut best: f64) -> f64 {
+    // A halving also halves the control polygon, once the weights are even: about 45 reach the
+    // tolerance, and the rest are for strongly weighted pieces.
+    const MAX_HALVINGS: usize = 200;
+    let off = |h: &[f64; 4]| geom::norm([h[0], h[1], h[2]]) / h[3];
+    let mut open: Vec<(Bezier, usize)> = pieces.iter().map(|b| (b.seen_from(q), 0)).collect();
+    let far = open
+        .iter()
+        .flat_map(|(b, _)| b.iter().map(off))
+        .fold(0.0, f64::max);
+    let tolerance = 1e-12 * far;
+    while let Some((piece, halvings)) = open.pop() {
+        best = best.min(off(&piece[0])).min(off(&piece[piece.len() - 1]));
+        if best <= tolerance || piece.stays_off(best - tolerance) {
+            continue;
+        }
+        if halvings == MAX_HALVINGS {
+            return f64::NAN;
+        }
+        let (left, right) = piece.halves();
+        open.extend([(left, halvings + 1), (right, halvings + 1)]);
+    }
+    best
 }
 
 /// A rational B-spline curve in world coordinates.

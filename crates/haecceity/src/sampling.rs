@@ -152,9 +152,15 @@ fn spline_within(n: &NurbsCurve, breaks: &[f64], lo: (f64, V3), hi: (f64, V3)) -
         .chain(inner)
         .chain(std::iter::once(t1))
         .collect();
+    bezier_pieces(n, &cuts).all(|piece| hull_within(&piece, lo.1, hi.1, 0))
+}
+
+/// The B-spline between each two neighbours of `cuts` (ascending, no knot strictly between two)
+/// as a Bézier piece.
+fn bezier_pieces<'a>(n: &'a NurbsCurve, cuts: &'a [f64]) -> impl Iterator<Item = Bezier> + 'a {
     let (d0, d1) = n.domain();
     let period = d1 - d0;
-    cuts.windows(2).all(|w| {
+    cuts.windows(2).map(move |w| {
         // A closed curve's edge may run past the domain; read each piece on its own turn.
         let shift = if n.is_closed() {
             ((0.5 * (w[0] + w[1]) - d0) / period).floor() * period
@@ -162,8 +168,48 @@ fn spline_within(n: &NurbsCurve, breaks: &[f64], lo: (f64, V3), hi: (f64, V3)) -
             0.0
         };
         let (a, b) = ((w[0] - shift).clamp(d0, d1), (w[1] - shift).clamp(d0, d1));
-        hull_within(&n.bezier_on(a, b), lo.1, hi.1, 0)
+        n.bezier_on(a, b)
     })
+}
+
+/// The curve over `interval` as rational Bézier pieces of positive weights.
+pub(crate) fn rational_pieces(curve: &Curve, (a, b): (f64, f64)) -> Vec<Bezier> {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let centre = match curve {
+        Curve::Line { .. } => {
+            let (p, q) = (curve.value(lo), curve.value(hi));
+            let middle = geom::scale(geom::add(p, q), 0.5);
+            return vec![Bezier::quadratic(
+                [p, middle, q].map(|[x, y, z]| [x, y, z, 1.0]),
+            )];
+        }
+        Curve::Circle { frame, .. } | Curve::Ellipse { frame, .. } => frame.origin,
+        Curve::Nurbs(n) => {
+            let mut cuts = interior_breaks(curve, (lo, hi));
+            cuts.insert(0, lo);
+            cuts.push(hi);
+            return bezier_pieces(n, &cuts).collect();
+        }
+    };
+    // Arcs of a quarter turn at most. The middle pole is where the end tangents meet, weighted by
+    // the cosine of half the turn; an ellipse is a circle under an affine map, which keeps both.
+    let n = ((hi - lo) / (0.25 * TAU)).ceil().max(1.0) as usize;
+    let at = |i: usize| lo + (hi - lo) * i as f64 / n as f64;
+    (0..n)
+        .map(|i| {
+            let w = (0.5 * (hi - lo) / n as f64).cos();
+            let (p, q) = (curve.value(at(i)), curve.value(at(i + 1)));
+            let middle: V3 = std::array::from_fn(|k| {
+                let c = centre[k];
+                c * w + (0.5 * (p[k] - c) + 0.5 * (q[k] - c)) / w
+            });
+            Bezier::quadratic([
+                [p[0], p[1], p[2], 1.0],
+                [middle[0], middle[1], middle[2], w],
+                [q[0], q[1], q[2], 1.0],
+            ])
+        })
+        .collect()
 }
 
 /// Whether a rational Bézier piece (homogeneous control points) lies within the tolerance of the

@@ -7,8 +7,9 @@
 //! depends only on a face's own geometry and parameters, so congruent copies sample congruently.
 
 use super::brep::Part;
-use super::geom::{self, Surface, V3};
-use super::sampling::edge_interval;
+use super::geom::{self, Bounds, Curve, Surface, V3};
+use super::nurbs;
+use super::sampling::rational_pieces;
 
 /// The angle between neighbouring samples' directions, as `tessellate`'s angular tolerance.
 const ANGULAR_DEFLECTION: f64 = 0.1;
@@ -76,14 +77,17 @@ impl Part {
     }
 }
 
-/// Exact distances to one face: from the nearest of its edge samples (each with its edge and
-/// curve parameter) and grid samples (each with its surface parameters), refined onto the exact
-/// curve and surface by Newton steps from there.
+/// Exact distances to one face: to its surface by Newton steps from the nearest of its grid
+/// samples (each with its surface parameters), and to its edges, starting with the one whose
+/// sample is nearest.
 pub struct FaceProbe<'a> {
     part: &'a Part,
     face: usize,
     edge_tree: KdTree,
+    /// Each edge sample's place in `edges` and its curve parameter.
     edge_at: Vec<(usize, f64)>,
+    /// Each edge, where its curve starts and a box that holds it.
+    edges: Vec<(usize, f64, Bounds)>,
     grid_tree: KdTree,
     grid_at: Vec<(f64, f64)>,
 }
@@ -92,15 +96,23 @@ impl<'a> FaceProbe<'a> {
     pub fn new(part: &'a Part, face: usize) -> Self {
         const PER_EDGE: usize = 64;
         let (mut points, mut edge_at) = (Vec::new(), Vec::new());
+        let mut edges = Vec::new();
         for e in part.face_edges(face) {
-            let ed = &part.edges[e];
-            let (t0, t1) =
-                edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+            let curve = &part.edges[e].curve;
+            let (t0, t1) = part.edge_interval(e);
             for k in 0..=PER_EDGE {
                 let t = t0 + (t1 - t0) * k as f64 / PER_EDGE as f64;
-                points.push(ed.curve.value(t));
-                edge_at.push((e, t));
+                points.push(curve.value(t));
+                edge_at.push((edges.len(), t));
             }
+            // With positive weights a piece lies in the hull of its control points.
+            let mut bounds = Bounds::empty();
+            for piece in rational_pieces(curve, (t0, t1)) {
+                for h in piece.iter() {
+                    bounds.add([h[0] / h[3], h[1] / h[3], h[2] / h[3]]);
+                }
+            }
+            edges.push((e, t0, bounds));
         }
         let edge_tree = KdTree::new(&points);
         let (mut points, mut grid_at) = (Vec::new(), Vec::new());
@@ -123,13 +135,15 @@ impl<'a> FaceProbe<'a> {
             face,
             edge_tree,
             edge_at,
+            edges,
             grid_tree: KdTree::new(&points),
             grid_at,
         }
     }
 
     /// The exact distance from *q* to the face: to the foot of *q* on its surface when that
-    /// lies on the face, else to the nearest point of its edges.
+    /// lies on the face, else to the nearest point of its edges. NaN if
+    /// [`Part::edge_distance`] can't settle an edge.
     pub fn distance(&self, q: V3) -> f64 {
         let surface = &self.part.faces[self.face].surface;
         let hint = (!self.grid_at.is_empty()).then(|| self.grid_at[self.grid_tree.nearest(q).0]);
@@ -139,38 +153,61 @@ impl<'a> FaceProbe<'a> {
                 .contains(u, v)
                 .then(|| geom::dist(q, surface.value(u, v)))
         });
-        let to_edge = if self.edge_at.is_empty() {
-            f64::INFINITY
-        } else {
-            let (e, t) = self.edge_at[self.edge_tree.nearest(q).0];
-            self.part.edge_distance(e, q, t)
-        };
-        on_surface.map_or(to_edge, |d| d.min(to_edge))
+        let mut best = on_surface.unwrap_or(f64::INFINITY);
+        if self.edges.is_empty() {
+            return best;
+        }
+        // The nearest sample can lie on another edge than the nearest point: two edges share
+        // their corner's sample, and a long edge's samples are far apart. So it only says where
+        // to start, and every edge whose box is nearer than the best so far is measured.
+        let (first, t) = self.edge_at[self.edge_tree.nearest(q).0];
+        let others = (0..self.edges.len()).filter(|&i| i != first);
+        for (i, t) in std::iter::once((first, t)).chain(others.map(|i| (i, self.edges[i].1))) {
+            let (e, _, bounds) = &self.edges[i];
+            if geom::dist(q, clamped(q, bounds)) < best {
+                let d = self.part.edge_distance(*e, q, t);
+                if d.is_nan() || d < best {
+                    best = d;
+                }
+            }
+        }
+        best
     }
 }
 
 impl Part {
-    /// The exact distance from *q* to the edge (its curve between its ends), by Newton steps
-    /// from parameter *t*.
-    pub fn edge_distance(&self, edge: usize, q: V3, mut t: f64) -> f64 {
-        let ed = &self.edges[edge];
-        let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
-        let (lo, hi) = (t0.min(t1), t0.max(t1));
-        for _ in 0..20 {
-            let d = ed.curve.derivative(t);
-            let dd = geom::dot(d, d);
-            if dd < 1e-300 {
-                break;
+    /// The exact distance from *q* to the edge: its curve between the parameters of its ends. In
+    /// closed form for a line or a circle; for any other curve no more than 1e-12 of the distance
+    /// to its farthest control point too large, or NaN if the search can't settle that.
+    ///
+    /// *t* is any parameter of the curve, best one near the answer: the search on an ellipse or
+    /// B-spline starts from the point there. It saves work and does not decide which of several
+    /// minima is found.
+    pub fn edge_distance(&self, edge: usize, q: V3, t: f64) -> f64 {
+        let curve = &self.edges[edge].curve;
+        let (a, b) = self.edge_interval(edge);
+        let (lo, hi) = (a.min(b), a.max(b));
+        let to = |t: f64| geom::dist(q, curve.value(t));
+        match curve {
+            Curve::Line { .. } | Curve::Circle { .. } => {
+                let foot = curve.parameter(q);
+                let foot = curve
+                    .period()
+                    .map_or(foot, |period| lo + (foot - lo).rem_euclid(period));
+                if (lo..=hi).contains(&foot) {
+                    to(foot)
+                } else {
+                    to(lo).min(to(hi))
+                }
             }
-            let next = (t + geom::dot(geom::sub(q, ed.curve.value(t)), d) / dd).clamp(lo, hi);
-            let settled = (next - t).abs() <= 1e-14 * (1.0 + t.abs());
-            t = next;
-            if settled {
-                break;
-            }
+            _ => nurbs::nearest_of(&rational_pieces(curve, (lo, hi)), q, to(t.clamp(lo, hi))),
         }
-        geom::dist(q, ed.curve.value(t))
     }
+}
+
+/// The point of the box nearest *q*.
+fn clamped(q: V3, b: &Bounds) -> V3 {
+    std::array::from_fn(|k| q[k].max(b.min[k]).min(b.max[k]))
 }
 
 /// The angle between the directions a→m and m→b (zero if either is degenerate: shorter than
