@@ -19,6 +19,7 @@
 
 mod closed;
 mod declared;
+mod fold;
 mod inertia;
 mod net;
 mod patch;

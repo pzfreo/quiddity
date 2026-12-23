@@ -3249,3 +3249,155 @@ fn a_narrow_end_span_may_continue_a_curved_profile() {
         }
     }
 }
+
+/// A whole patch with its own four boundary curves for edges.
+fn whole_patch(s: haecceity::nurbs::NurbsSurface) -> haecceity::Part {
+    use haecceity::nurbs::NurbsCurve;
+    let curve = |points: Vec<geom::V3>, p: usize, knots: &[f64], forward| {
+        let weights = vec![1.; points.len()];
+        let c = NurbsCurve::new(p, points, weights, knots.to_vec()).unwrap();
+        (geom::Curve::Nurbs(c), forward)
+    };
+    let net = &s.control_points;
+    let along_u = |j: usize| net.iter().map(|r| r[j]).collect::<Vec<_>>();
+    let last = net[0].len() - 1;
+    let edges = vec![
+        curve(along_u(0), s.degree_u, &s.knots_u, true),
+        curve(net[net.len() - 1].clone(), s.degree_v, &s.knots_v, true),
+        curve(along_u(last), s.degree_u, &s.knots_u, false),
+        curve(net[0].clone(), s.degree_v, &s.knots_v, false),
+    ];
+    spline_with_edges(s, edges)
+}
+
+/// #815. The area counts every layer where a sheet runs back over itself.
+/// Two planar sheets fold a little way in from one side. In the first
+/// x = u²/2 - a (1 + v) u and y = v, so the area is the mean over v of
+/// b² / 2 + (1 - b)² / 2 with b = a (1 + v): 1/2 - 3a/2 + 7a²/3. In the
+/// second x = u + v and y = u² from u = -a to 1: area 1 + a², and neither
+/// partial derivative vanishes anywhere. Both rules used to miss the fold
+/// between the side and the first node. The layers' fluxes cancel: with
+/// z = 1 what remains is the signed area, 1/2 - 3a/2 and a² - 1.
+#[test]
+fn a_fold_close_to_a_side_is_measured() {
+    use haecceity::nurbs::NurbsSurface;
+    let knots = [0., 0., 0., 0.25, 1., 1., 1.];
+    for a in [3, 10, 11, 12, 19].map(|k| 0.5_f64.powi(k)) {
+        let first = |s: f64, t: f64, v: f64| [s * t / 2. - a * (1. + v) * (s + t) / 2., v, 1.];
+        let second = |s: f64, t: f64, v: f64| {
+            let (s, t) = ((1. + a) * s - a, (1. + a) * t - a);
+            [(s + t) / 2. + v, s * t, 1.]
+        };
+        let net = |f: &dyn Fn(f64, f64, f64) -> geom::V3| -> Vec<Vec<geom::V3>> {
+            (0..4)
+                .map(|i| [0., 1.].map(|v| f(knots[i + 1], knots[i + 2], v)).to_vec())
+                .collect()
+        };
+        for (net, area, flux) in [
+            (net(&first), 0.5 - 1.5 * a + 7. * a * a / 3., 0.5 - 1.5 * a),
+            (net(&second), 1. + a * a, a * a - 1.),
+        ] {
+            for reversed in [false, true] {
+                let (mut net, mut k) = (net.clone(), knots.to_vec());
+                if reversed {
+                    net.reverse();
+                    k = k.iter().rev().map(|x| 1. - x).collect();
+                }
+                let across = (0..2)
+                    .map(|j| net.iter().map(|r| r[j]).collect())
+                    .collect::<Vec<Vec<_>>>();
+                let line = vec![0., 0., 1., 1.];
+                // Each reversal and each exchange of u and v turns the normal.
+                let flux = if reversed { -flux } else { flux };
+                for (s, flux) in [
+                    (
+                        NurbsSurface::new(2, 1, net, vec![vec![1.; 2]; 4], k.clone(), line.clone()),
+                        flux,
+                    ),
+                    (
+                        NurbsSurface::new(1, 2, across, vec![vec![1.; 4]; 2], line, k),
+                        -flux,
+                    ),
+                ] {
+                    let part = whole_patch(s.unwrap());
+                    // The first sheet's fold is slanted. At a = 1/8 it is long
+                    // too, and the bound on what may be missed is still too
+                    // large after all the splits: refused today, never wrong.
+                    let may_refuse = a == 0.125;
+                    match part.face_mass(0) {
+                        Some([got, signed]) => {
+                            relative(got, area, 1e-13);
+                            relative(signed, flux, 1e-13);
+                        }
+                        None => assert!(may_refuse, "a = {a}"),
+                    }
+                    match part.face_moments(0) {
+                        Some(got) => relative(got.area, area, 1e-13),
+                        None => assert!(may_refuse, "a = {a}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// #815. A straight fold where no difference between rules shows it. On a
+/// dyadic line it also bounds the parts that a panel is checked in, and each
+/// has normals of a single direction. Just past the first node of the finer
+/// rule, the last case, one node sees the layer beyond but hardly counts it. The quadratic is (u + v, u²/2 - au, 1),
+/// of area (a² + (1 - a)²) / 2; the bilinear bow-tie is (u, v (1 - u/a), 1),
+/// of area a/2 + (1 - a)² / 2a.
+#[test]
+fn a_straight_fold_that_the_rules_miss_is_measured() {
+    use haecceity::nurbs::NurbsSurface;
+    let knots_v = [0., 0., 0.25, 1., 1.];
+    let sheet = |degree: usize, at: &dyn Fn(usize, f64) -> geom::V3| {
+        let net = (0..=degree).map(|i| [0., 0.25, 1.].map(|v| at(i, v)).to_vec());
+        let knots_u = [vec![0.; degree + 1], vec![1.; degree + 1]].concat();
+        let weights = vec![vec![1.; 3]; degree + 1];
+        whole_patch(
+            NurbsSurface::new(degree, 1, net.collect(), weights, knots_u, knots_v.to_vec())
+                .unwrap(),
+        )
+    };
+    let dyadic = [32., 64., 128., 256., 2048.].map(|x: f64| x.recip());
+    let node = 0.005_442_835_463_485_75 + 1e-12;
+    for a in dyadic.into_iter().chain([node]) {
+        let quadratic = sheet(2, &|i, v| {
+            let y = [0., -a / 2., 0.5 - a][i];
+            [i as f64 / 2. + v, y, 1.]
+        });
+        let bow_tie = sheet(1, &|i, v| [i as f64, v * (1. - i as f64 / a), 1.]);
+        for (part, area, flux) in [
+            (quadratic, (a * a + (1. - a) * (1. - a)) / 2., a - 0.5),
+            (
+                bow_tie,
+                a / 2. + (1. - a) * (1. - a) / (2. * a),
+                1. - 1. / (2. * a),
+            ),
+        ] {
+            let [got, signed] = part.face_mass(0).unwrap();
+            // A fold has a budget of 1e-9. The bow-tie at the node takes 2e-12.
+            relative(got, area, if a == node { 1e-9 } else { 1e-12 });
+            relative(signed, flux, 1e-12);
+        }
+    }
+}
+
+/// The nose's surface runs back over itself by about 1e-10 mm along two
+/// sides, where its normal swings round without passing through zero. The
+/// kink's error, spread over thousands of panels, used to refuse it.
+#[test]
+fn a_bull_nose_with_a_minute_fold_along_two_sides() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/nb-bull-nose.step.gz");
+    let part = read_step_file(&path).unwrap();
+    // De Boor in double precision on lines of constant v, each split where
+    // the normal reverses, with 16 Gauss nodes a piece; the same to all
+    // digits with every knot span cut in three. The flux is from there too.
+    let [area, flux] = part.face_mass(13).unwrap();
+    relative(area, 191.991165447593, 1e-13);
+    relative(flux, 403.262180480669, 1e-13);
+    // Within 6e-10 of the reference in brep-bench 53325bee.
+    relative(part.solid_mass(0).unwrap().0, 10507.586414, 1e-9);
+}
