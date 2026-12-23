@@ -984,6 +984,7 @@ fn waved(
     built(profile, width, off, [[0.0; 2]; 2], wave, at, uncertainty)
 }
 
+/// Without a `wave` the edges are the profile's arcs as they are, moved to the loose corner.
 fn built(
     profile: &[Arc],
     width: f64,
@@ -1033,6 +1034,15 @@ fn built(
                 for (pole, i) in [(0, i), (degree, j)] {
                     let ([x, _, z], w) = (vertex(i, side), arc[pole][2]);
                     (arc[pole][0], arc[pole][1]) = (x * w, z * w);
+                }
+                if wave.is_empty() {
+                    let points: Vec<_> =
+                        arc.iter().map(|p| [p[0] / p[2], y, p[1] / p[2]]).collect();
+                    let weights: Vec<_> = arc.iter().map(|p| p[2]).collect();
+                    let knots = [(degree + 1, 0.0), (degree + 1, 1.0)];
+                    let curve = s.spline(degree, &points, &weights, &knots);
+                    caps[side].push(s.edge(&vertices[side][i], &vertices[side][j], &curve));
+                    continue;
                 }
                 let (points, weights) = stray(&arc, &CUTS, off[i][side], wave);
                 let points: Vec<_> = points.into_iter().map(|[x, z]| [x, y, z]).collect();
@@ -1268,6 +1278,53 @@ fn a_foil_with_a_loose_corner_on_a_round_edge_is_published() {
             let volume = part.volume_centroid().map_or(f64::NAN, |c| c.0);
             check.relative(&what, volume, area * 100.0, 1e-6);
         }
+    }
+}
+
+/// Two parabolic skins, 5 by 300, whose edges meet 0.01 mm short of the skins' corner. Their feet stop
+/// there next to a cut of the walk, where neither a part of the strip nor its halves have a point: an
+/// exact sum that is not cut down to that place settles on a wrong value, and the solid was refused.
+#[test]
+fn a_lens_whose_feet_stop_beside_a_cut_is_published() {
+    let mut check = Check::default();
+    let half = |z: f64, x: [f64; 2]| arc(&[[x[0], 0.0], [2.5, z], [x[1], 0.0]], 1.0);
+    let lens = [half(-0.5, [0.0, 5.0]), half(0.5, [5.0, 0.0])];
+    // The edges are the arcs themselves, with no knots of their own.
+    let loose = [[-0.01, 0.0]; 2];
+    let part = built(&lens, 300.0, &[[0.0; 2]; 2], loose, &[], None, 1e-7);
+    let volume = part.solid_mass(0).map_or(f64::NAN, |m| m.0);
+    check.relative("volume", volume, 500.0, 1e-6);
+    let (volume, centre) = part.volume_centroid().unwrap_or((f64::NAN, [f64::NAN; 3]));
+    check.relative("centroid's", volume, 500.0, 1e-6);
+    assert!(geom::dist(centre, [2.5, 150.0, 0.0]) < 1e-3, "{centre:?}");
+}
+
+/// A foil that only the exact sums close, turned and up to 10 m away: the same volume and centre in the
+/// part, to what the first sums are right to. They can close it elsewhere, for the walk is cut otherwise.
+#[test]
+fn exact_strips_go_with_the_part() {
+    let end = [-1.0, 0.1];
+    let skin = [[0.0, 0.0], [40.0, -1.2], [40.0, 1.3], end];
+    let k = 0.1 / 1.5 / 1f64.hypot(0.1);
+    let round = [end, [-1.0 - 0.1 * k, 0.1 - k], [-0.1 * k, -k], [0.0; 2]];
+    let foil = [arc(&skin, 1.0), arc(&round, 1.0)];
+    let at = |place: Option<Placement>| {
+        let loose = [[0.0, 0.005]; 2];
+        built(&foil, 100.0, &[[0.0; 2]; 2], loose, &[1.0], place, 1e-7)
+    };
+    let (volume, centre) = at(None).volume_centroid().expect("closed by exact sums");
+    let (s, c) = 0.7f64.sin_cos();
+    let (t, d) = 0.4f64.sin_cos();
+    for far in [0.0, 1e3, 1e4] {
+        let place: Placement = [
+            [c, -s * d, s * t, far],
+            [s, c * d, -c * t, -0.3 * far],
+            [0.0, t, d, 0.2 * far],
+        ];
+        let (v, p) = at(Some(place)).volume_centroid().expect("the same, moved");
+        assert!((v / volume - 1.0).abs() < 1e-7, "{far}: {v} {volume}");
+        let want = place.map(|[a, b, c, o]| geom::dot([a, b, c], centre) + o);
+        assert!(geom::dist(p, want) < 1e-6, "{far}: {p:?} {want:?}");
     }
 }
 
