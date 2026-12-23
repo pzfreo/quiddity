@@ -398,13 +398,17 @@ impl Part {
     /// A small physical gap may cover a large parameter interval. Split
     /// its straight UV connector at knot lines before testing its length.
     /// A loose file uncertainty can exceed a whole turn of a small closed
-    /// face. Such a gap leaves out a rim, so it must run along a pole.
+    /// face, and a gap of a whole turn beside a rim takes that rim back. So
+    /// it must run along a pole, or join two edges that don't go `round`: then
+    /// it closes a tip, and leaves out a hole of circumference `length`, at
+    /// most 1e-7 of the squared size of the carrier.
     pub(super) fn check_trim_gap(
         &self,
         surface: &crate::nurbs::NurbsSurface,
         spans: (f64, f64),
         from: V3,
         delta: V3,
+        round: bool,
     ) -> Option<()> {
         let noise = self
             .file_uncertainty()
@@ -429,7 +433,7 @@ impl Part {
         let turn = delta[0].abs() > 0.5 * spans.0 || delta[1].abs() > 0.5 * spans.1;
         let limit = if turn {
             let (lo, hi) = surface.control_bounds();
-            noise.min(1e-9 * geom::dist(lo, hi))
+            noise.min(if round { 1e-9 } else { 1e-3 } * geom::dist(lo, hi))
         } else {
             noise
         };
@@ -468,7 +472,7 @@ impl Part {
             if delta == [0.; 3] {
                 continue;
             }
-            self.check_trim_gap(surface, self.face_closed_spans(face), from, delta)?;
+            self.check_trim_gap(surface, self.face_closed_spans(face), from, delta, true)?;
             paths.push((
                 Curve::Line {
                     origin: from,

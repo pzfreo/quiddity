@@ -641,3 +641,9 @@ Apache-2.0, written from dimensions by a standard-library Python script. A whole
 radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; the face is its
 inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
 circle's reference direction is turned 200 degrees from the lower pole.
+
+`lemon-rims-from-tips.step` is an original synthetic fixture under Apache-2.0, written from
+dimensions by a standard-library Python script. A square sheet runs from a tip of half-width
+1e-10 to half-width 1 and back over a height of 2, on one degree-1 spline patch closed in v.
+Both rims start at a tip and swing out over the walls; the seam between them is one edge with
+two parameter curves.

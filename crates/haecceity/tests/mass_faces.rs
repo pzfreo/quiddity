@@ -2165,6 +2165,13 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
         1e-12,
     );
     assert_eq!(mass(&loose(&same)), None);
+
+    // Both rims start at a tip, so the wrong pairing leaves no gap either:
+    // it was given 1.987 mm². Each wall is integrated between the two rims.
+    let lemon = include_str!("fixtures/lemon-rims-from-tips.step");
+    relative(mass(lemon).unwrap()[0], 9.326_235_699_410, 1e-12);
+    let same = edit(lemon, "(#122,#128),.PCURVE_S1.", "(#122,#122),.PCURVE_S1.");
+    assert_eq!(mass(&same), None);
 }
 
 /// The same face, turned and moved by a metre in the file. The angle at

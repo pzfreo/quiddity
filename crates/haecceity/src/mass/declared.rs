@@ -234,6 +234,8 @@ pub(crate) struct DeclaredBoundary {
     pub(crate) edges: BTreeMap<usize, EdgeTrim>,
     /// The use of a seam edge that follows the edge's other pcurve, a period away.
     seams: BTreeMap<(usize, bool), EdgeTrim>,
+    /// A seam's two uses could not be told apart: no walk that keeps periods.
+    pub(super) seam_unread: bool,
     pub(crate) loops: OnceLock<Option<Vec<UvLoop>>>,
     pub(crate) domain: OnceLock<Option<crate::uv::FaceDomain>>,
 }
@@ -506,6 +508,30 @@ impl EdgeTrim {
         });
         (bounds.iter().chain(&uv).all(|x| x.is_finite()))
             .then(|| bounds.into_iter().fold(1_f64, f64::max))
+    }
+
+    /// Whether the two ends lie apart in a direction in which the carrier closes.
+    pub(super) fn goes_round(&self) -> bool {
+        let (p, q) = (
+            self.curve.value(self.interval.0),
+            self.curve.value(self.interval.1),
+        );
+        (p[0] - q[0]).abs() > 1e-9 * self.spans.0 || (p[1] - q[1]).abs() > 1e-9 * self.spans.1
+    }
+
+    /// Whether the two ends lie on one side of the domain at which the carrier closes.
+    fn along_seam(&self, (u0, u1, v0, v1): (f64, f64, f64, f64)) -> bool {
+        let (a, b) = self.interval;
+        let (p, q) = (self.curve.value(a), self.curve.value(b));
+        [(0, u0, u1, self.spans.0), (1, v0, v1, self.spans.1)]
+            .into_iter()
+            .any(|(k, lo, hi, span)| {
+                let near = |x: f64, side: f64| (x - side).abs() <= 1e-9 * span;
+                span.is_finite()
+                    && [lo, hi]
+                        .iter()
+                        .any(|&side| near(p[k], side) && near(q[k], side))
+            })
     }
 
     /// A straight pcurve has no end of its own, so an angle that rounds to
@@ -849,6 +875,7 @@ impl DeclaredBoundary {
             edges: self.edges.iter().map(|(&e, t)| (e, place(t))).collect(),
             seams: self.seams.iter().map(|(&u, t)| (u, place(t))).collect(),
             stalled: self.stalled,
+            seam_unread: self.seam_unread,
             ..DeclaredBoundary::default()
         }
     }
@@ -1147,16 +1174,17 @@ impl Part {
 
     /// On a closed spline a seam has two pcurves, a period apart, and one of
     /// them is the master. The file does not say which use of the edge follows
-    /// which. Try both, and keep the choice only if it is the single one that
-    /// leaves no gap of physical length in any loop. The second curve must
-    /// lift onto the first at the same parameters.
+    /// which. Of the choices that leave no gap in any loop, take the one with
+    /// the fewest whole turns made up at a pole, if it is the only one. The
+    /// second curve must lift onto the first at the same parameters.
+    /// `Some(None)` where there is a seam and no such choice.
     fn seam_uses(
         &self,
         face: usize,
         boundary: &DeclaredBoundary,
         tolerance: f64,
         curve: impl Fn(&RawCurve2d) -> Option<ParamCurve>,
-    ) -> Option<BTreeMap<(usize, bool), EdgeTrim>> {
+    ) -> Option<Option<BTreeMap<(usize, bool), EdgeTrim>>> {
         let fc = &self.faces[face];
         let Surface::Freeform {
             surface: s,
@@ -1170,7 +1198,7 @@ impl Part {
             return None;
         }
         let uses: Vec<_> = fc.loops.iter().flat_map(|lp| &lp.edges).collect();
-        let mut seams = Vec::new();
+        let mut edges = Vec::new();
         for &&(e, forward) in &uses {
             let master = boundary.edges.get(&e)?;
             master.native_curve()?;
@@ -1178,8 +1206,37 @@ impl Part {
             if count == 1 || !forward {
                 continue;
             }
-            // A surface closes in at most two directions.
-            if count != 2 || !uses.contains(&&(e, false)) || seams.len() == 2 {
+            if master.along_seam(s.domain()) {
+                edges.push((e, master, count));
+            }
+        }
+        if edges.is_empty() {
+            return None;
+        }
+        Some(self.pair_seams(face, boundary, tolerance, &edges, curve))
+    }
+
+    fn pair_seams(
+        &self,
+        face: usize,
+        boundary: &DeclaredBoundary,
+        tolerance: f64,
+        edges: &[(usize, &EdgeTrim, usize)],
+        curve: impl Fn(&RawCurve2d) -> Option<ParamCurve>,
+    ) -> Option<BTreeMap<(usize, bool), EdgeTrim>> {
+        let fc = &self.faces[face];
+        let spans = self.face_closed_spans(face);
+        let Surface::Freeform { surface: s, .. } = &fc.surface else {
+            return None;
+        };
+        // One or two seams, each perhaps split once.
+        if edges.len() > 4 {
+            return None;
+        }
+        let mut seams = Vec::new();
+        for &(e, master, count) in edges {
+            let back = fc.loops.iter().any(|lp| lp.edges.contains(&(e, false)));
+            if count != 2 || !back {
                 return None;
             }
             let (a, b) = master.interval;
@@ -1218,12 +1275,11 @@ impl Part {
             }
             seams.push((e, other));
         }
-        if seams.is_empty() {
-            return None;
-        }
         // In choice k, bit i gives the second curve of seam i to its forward use.
-        let closes = |k: usize| {
-            fc.loops.iter().all(|lp| {
+        // The whole turns it makes up at a pole, or `None` if a gap stays open.
+        let turns = |k: usize| {
+            let mut turns = 0;
+            for lp in &fc.loops {
                 let ends = |&(e, forward): &(usize, bool)| {
                     let trim = match seams.iter().position(|x| x.0 == e) {
                         Some(i) if forward == (k >> i & 1 == 1) => &seams[i].1,
@@ -1231,21 +1287,31 @@ impl Part {
                     };
                     let (a, b) = trim.interval;
                     let (a, b) = (trim.curve.value(a), trim.curve.value(b));
-                    if forward { (a, b) } else { (b, a) }
+                    let round = trim.goes_round();
+                    if forward {
+                        (a, b, round)
+                    } else {
+                        (b, a, round)
+                    }
                 };
-                (0..lp.edges.len()).all(|i| {
-                    let from = ends(&lp.edges[i]).1;
-                    let to = ends(&lp.edges[(i + 1) % lp.edges.len()]).0;
-                    from == to
-                        || self
-                            .check_trim_gap(s, spans, from, geom::sub(to, from))
-                            .is_some()
-                })
-            })
+                for i in 0..lp.edges.len() {
+                    let (_, from, before) = ends(&lp.edges[i]);
+                    let (to, _, after) = ends(&lp.edges[(i + 1) % lp.edges.len()]);
+                    if from != to {
+                        let gap = geom::sub(to, from);
+                        self.check_trim_gap(s, spans, from, gap, before || after)?;
+                        let turn = gap[0].abs() > 0.5 * spans.0 || gap[1].abs() > 0.5 * spans.1;
+                        turns += usize::from(turn);
+                    }
+                }
+            }
+            Some(turns)
         };
-        let mut choices = (0..1 << seams.len()).filter(|&k| closes(k));
-        let k = choices.next()?;
-        if choices.next().is_some() {
+        let choices: Vec<_> = (0..1 << seams.len())
+            .filter_map(|k| Some((turns(k)?, k)))
+            .collect();
+        let &(fewest, k) = choices.iter().min()?;
+        if choices.iter().filter(|c| c.0 == fewest).count() > 1 {
             return None;
         }
         let uses = seams.into_iter().enumerate();
@@ -1451,7 +1517,8 @@ impl Part {
             if let Some(seams) = self.seam_uses(face, &result, tolerance, |raw| {
                 make_curve(raw, surface, Some(face), None)
             }) {
-                result.seams = seams;
+                result.seam_unread = seams.is_none();
+                result.seams = seams.unwrap_or_default();
             }
             self.loops_on(face, Some(&result))?;
         }
