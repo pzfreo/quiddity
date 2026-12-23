@@ -313,7 +313,8 @@ impl Part {
         // The boundary walk takes a layer beyond a fold with the wrong sign.
         // On closed sides it is kept unless there is one.
         let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true))?;
-        folded(s).then_some(dir)
+        let folded = *self.cache[face].folded.get_or_init(|| folded(s));
+        folded.then_some(dir)
     }
 
     /// Uniform spans can still have singular inverses. Keep clamping as a

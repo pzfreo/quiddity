@@ -401,6 +401,8 @@ pub(super) struct FaceCache {
     pub(super) candidate_overlap: [OnceLock<Option<bool>>; 2],
     pub(super) overlap: OnceLock<bool>,
     pub(super) offset_gap: OnceLock<bool>,
+    /// Whether a spline face's normal was seen to reverse (#815).
+    pub(super) folded: OnceLock<bool>,
     /// The loop directions the integration publishing `mass` applied (#591).
     pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
