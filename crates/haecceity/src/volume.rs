@@ -1215,11 +1215,26 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
         }
         let within = (0..3)
             .all(|k| pb.min[k] >= sb.min[k] - COORD_FLOOR && pb.max[k] <= sb.max[k] + COORD_FLOOR);
-        return (0..3).find_map(|turn| match pass(inset, turn)? {
+        let measured = |turn| match pass(inset, turn)? {
             [0., _] => Some(0.),
             [_, 0.] if within => Some(whole),
             _ => Some(pass(0., turn)?[0]),
-        });
+        };
+        // Every turning height is known here, so a pass would do, but for edges that lie off
+        // their faces: lines at the height of such a crack miss a wall. So two passes along
+        // different axes must agree. None and all of the probe count only if both find exactly
+        // that.
+        let end = |v: f64| v == 0. || v == whole;
+        let mut seen: Vec<f64> = Vec::new();
+        for v in (0..3).filter_map(measured) {
+            let agrees =
+                |&&w: &&f64| v == w || !end(v) && !end(w) && (v - w).abs() <= AGREEMENT * whole;
+            if let Some(&w) = seen.iter().find(agrees) {
+                return Some(w);
+            }
+            seen.push(v);
+        }
+        return None;
     }
     // Both passes could miss the same turn of a face of the probe's own.
     let turns = |r: &RayCaster<'_>| {
@@ -3736,6 +3751,27 @@ pub(crate) mod tests {
         // The lip holds 0.005 x 6 x 5.64, to a twentieth.
         assert!(common_volume(&body, &mouth).is_none_or(|v| (v / 0.1692 - 1.).abs() < 0.05));
         assert!(!fills_at_most(&body, &mouth, 0.));
+    }
+
+    #[test]
+    fn an_opening_under_a_face_off_its_edges_reads_no_volume() {
+        // A 14 x 8 opening right through the block, whose curved face lies 0.008 or 0.002 mm off
+        // its own edges, 0.01 declared. Lines along one axis alone found 0.9 mm³ and 0.1 mm³.
+        let opening = Probe::Box(Bounds {
+            min: [13., 6., -5.],
+            max: [27., 14., 25.],
+        });
+        for name in [
+            "arch_face_off_its_edges_8.step",
+            "arch_face_off_its_edges_2.step",
+        ] {
+            let part = fixture(name);
+            let body = Classifier::for_solid(&part, 0);
+            assert!(
+                common_volume(&body, &opening).is_none_or(|v| v == 0.),
+                "{name}"
+            );
+        }
     }
 
     #[test]

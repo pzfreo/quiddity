@@ -664,3 +664,5 @@ degree.
 `arch_rim_off_the_face.step` is the block with the 12 x 6 mm pocket, the pocket's rim lying up to
 0.00999 mm above the curved face; `arch_lip_in_the_mouth.step` has instead a lip 0.005 mm wide along
 one side of the pocket from z = 8 up. Both declare an uncertainty of 0.01 mm.
+`arch_face_off_its_edges_8.step` and `arch_face_off_its_edges_2.step` have a 14 x 8 mm opening right
+through instead, and their curved face lies 0.008 and 0.002 mm above its own edges.
