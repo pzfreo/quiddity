@@ -58,6 +58,8 @@ pub(in crate::mass) struct Grid {
     columns: Option<Vec<Vec<V3>>>,
     transpose: bool,
     rim: Option<rim::Rim>,
+    // What the whole-turn gaps of the loops walked so far may leave out.
+    hidden: std::cell::Cell<f64>,
 }
 
 pub(super) fn greville(k: &[f64], p: usize, i: usize) -> f64 {
@@ -164,7 +166,7 @@ pub(super) fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid>
                     plane: None,
                     columns: Some(columns),
                     transpose,
-                    rim: None,
+                    ..Grid::default()
                 });
             }
         }
@@ -807,9 +809,13 @@ impl Grid {
             }
             return Some(result);
         }
+        if boundary.is_some_and(|b| b.seam_unread) {
+            return None;
+        }
         let mut previous = None;
         let mut first = None;
-        let connect = |start: V3, end: V3| {
+        let spans = part.face_closed_spans(face);
+        let connect = |start: V3, end: V3, round: bool| {
             let d = (end[0] - start[0]).hypot(end[1] - start[1]);
             if d > 1e-6
                 && let Surface::Freeform { surface: s, .. } = &fc.surface
@@ -821,41 +827,46 @@ impl Grid {
                 }
                 let native = |q: V3| [u0 + (u1 - u0) * q[0], v0 + (v1 - v0) * q[1], 0.];
                 let from = native(start);
-                part.check_trim_gap(s, from, geom::sub(native(end), from))?;
+                let hidden =
+                    part.check_trim_gap(s, spans, from, geom::sub(native(end), from), round)?;
+                self.hidden.set(self.hidden.get() + hidden);
             }
             d.is_finite().then(|| Piece::line(start, end))
         };
         for &(e, fwd) in &fc.loops[i].edges {
             let order = |(a, b)| if fwd { (a, b) } else { (b, a) };
-            let (segments, spatial) = if let Some(trim) = boundary.and_then(|d| d.edges.get(&e)) {
-                let (a, b) = order(trim.interval);
-                (pieces(trim.native_curve()?, a, b, uv)?, false)
-            } else {
-                let chart = self.projection?;
-                let edge = &part.edges[e];
-                let (a, b) = order(edge_interval(
-                    &edge.curve,
-                    edge.start,
-                    edge.end,
-                    edge.same_sense,
-                    edge.is_closed(),
-                ));
-                (pieces(&edge.curve, a, b, |q| chart.project(q))?, true)
-            };
+            let (segments, spatial, round) =
+                if let Some(trim) = boundary.and_then(|d| d.of_use(e, fwd)) {
+                    let (a, b) = order(trim.interval);
+                    let round = trim.goes_round();
+                    (pieces(trim.native_curve()?, a, b, uv)?, false, round)
+                } else {
+                    let chart = self.projection?;
+                    let edge = &part.edges[e];
+                    let (a, b) = order(edge_interval(
+                        &edge.curve,
+                        edge.start,
+                        edge.end,
+                        edge.same_sense,
+                        edge.is_closed(),
+                    ));
+                    (pieces(&edge.curve, a, b, |q| chart.project(q))?, true, true)
+                };
             for seg in segments {
                 let start = seg.first();
-                first.get_or_insert(start);
-                if let Some(p) = previous
+                first.get_or_insert((start, round));
+                if let Some((p, before)) = previous
                     && p != start
                 {
-                    result.push((connect(p, start)?, false));
+                    result.push((connect(p, start, before || round)?, false));
                 }
-                previous = Some(seg.last());
+                previous = Some((seg.last(), round));
                 result.push((seg, spatial));
             }
         }
-        if previous != first {
-            result.push((connect(previous?, first?)?, false));
+        let ((end, before), (start, after)) = (previous?, first?);
+        if end != start {
+            result.push((connect(end, start, before || after)?, false));
         }
         Some(result)
     }
@@ -947,6 +958,7 @@ impl Grid {
             scale,
             f,
         };
+        self.hidden.set(0.);
         let mut loops = Vec::new();
         for i in 0..fc.loops.len() {
             let mut sum = LoopSum {
@@ -985,6 +997,7 @@ impl Grid {
         }
         (self.rim.as_ref().is_none_or(|r| r.agrees(total[0]))
             && total.iter().all(|v| v.is_finite())
+            && self.hidden.get() <= 1e-7 * total[0].abs()
             && strips.error + f64::EPSILON * strips.swept_area <= 1e-11 * total[0].abs())
         .then_some(total)
     }

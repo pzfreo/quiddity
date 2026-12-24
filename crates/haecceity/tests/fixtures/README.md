@@ -642,6 +642,17 @@ radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; t
 inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
 circle's reference direction is turned 200 degrees from the lower pole.
 
+`lemon-rims-from-tips.step` is an original synthetic fixture under Apache-2.0, written from
+dimensions by a standard-library Python script. A square sheet runs from a tip of half-width
+1e-10 to half-width 1 and back over a height of 2, on one degree-1 spline patch closed in v.
+Both rims start at a tip and swing out over the walls; the seam between them is one edge with
+two parameter curves.
+
+`hollow-spike-with-an-open-tip.step` is an original synthetic fixture under Apache-2.0, written
+from dimensions by a Python script. A square spike of half-width 3 and height 60 has a wall 0.01
+thick. Its outer face stops at a half-width of 0.0012, so its tip is open by 0.0096 mm around,
+within the file's uncertainty; the inner face ends in an exact apex.
+
 Made for this repository, by the scripts of the review of #815:
 
 - `dome_hole_reversed.step.gz`, `vase_side_loop_reversed.step.gz` — build123d solids written by Open CASCADE 7.8, one face bound's flag turned.
