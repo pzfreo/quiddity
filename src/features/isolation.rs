@@ -36,6 +36,10 @@ thread_local! {
     static GUARDED: Cell<usize> = const { Cell::new(0) };
     #[cfg(test)]
     pub(super) static INJECT: Cell<Option<(&'static str, &'static str)>> = const { Cell::new(None) };
+    /// A face taken for unmeasured. (A budget takes the part's frame as well, and no fixture has
+    /// a recess pattern then.)
+    #[cfg(test)]
+    pub(super) static UNMEASURED: Cell<Option<usize>> = const { Cell::new(None) };
     #[cfg(test)]
     static TRACE: RefCell<Option<Vec<(&'static str, &'static str)>>> = const { RefCell::new(None) };
 }
@@ -245,6 +249,41 @@ mod tests {
         INJECT.set(Some((family, stage)));
         let _reset = Reset;
         f()
+    }
+
+    /// Patterns name recesses by index, so they go when a recess does. With the first of six
+    /// refused the pattern named a sixth that was not there, and there was no document; with
+    /// the third refused it named the wrong ones.
+    #[test]
+    fn a_refused_recess_takes_the_patterns_with_it() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                UNMEASURED.set(None);
+            }
+        }
+        let _reset = Reset;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/parts/7efc94f6bcc54066.step.gz");
+        let records = |refused: Option<usize>, family: &str| {
+            UNMEASURED.set(refused);
+            let options = crate::RecognitionOptions::default();
+            let found = crate::serve::recognise_file_with(path.to_str().unwrap(), &options);
+            let records = found.unwrap().0.document.records.into_iter();
+            let records = records.filter(|r| r.family == family).map(|r| r.faces);
+            records.collect::<Vec<_>>()
+        };
+        let whole = records(None, "section_recesses");
+        assert_eq!(whole.len(), 6);
+        assert_eq!(records(None, "section_recess_patterns").len(), 1);
+        for wall in [6, 14] {
+            let mut rest = whole.clone();
+            rest.retain(|faces| !faces.contains(&wall));
+            assert_eq!(rest.len(), 5);
+            assert_eq!(records(Some(wall), "section_recesses"), rest);
+            let patterns = records(Some(wall), "section_recess_patterns");
+            assert!(patterns.is_empty(), "{wall}: {patterns:?}");
+        }
     }
 
     fn failed<'a>(failures: &'a [FamilyFailure], family: &str) -> &'a FamilyFailure {

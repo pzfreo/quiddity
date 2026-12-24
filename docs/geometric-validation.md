@@ -72,9 +72,11 @@ Solid inertia requires the original mass and centroid integrations to succeed
 for the solid and uses their accepted face regions. The `brep --inertia` report
 labels centroid-reference volumes `solid_inertia_volumes`. These are the
 parallel-axis volumes. The vertex-use-reference `solid_volumes` can differ on
-shells with gaps because their net area vector is nonzero. For example, the
-two volumes differ by 7.9% in `cd34a5e4c9ce13b2` and 1.2% in
-`db61869547bced0b`, relative to `solid_volumes`. The second moments add
+shells with small gaps because their net area vector is nonzero. A shell too
+far open has neither volume nor inertia. In `cd34a5e4c9ce13b2` the file leaves
+out the whole 1,200 mm² base, and in `db61869547bced0b` the 200 mm² back wall
+of a slot. These are missing faces, not gaps, and both solids are refused.
+The second moments add
 the boundary integral ⅕∯ dᵢ dⱼ (d·n) dA, with d measured from the centroid.
 
 For a shallow spherical carrier whose radius exceeds four times the solid's

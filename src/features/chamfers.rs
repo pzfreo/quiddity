@@ -100,6 +100,49 @@ fn chamfer(
     }
 }
 
+/// The planar bevels between axis-aligned walls, before `oriented_chamfers` has its say.
+fn planar_bevels(ctx: &Context<'_>, tol: f64, max_leg: f64) -> Vec<Occurrence<Chamfer>> {
+    let part = ctx.part;
+    let mut out = (0..part.faces.len())
+        .filter_map(|f| {
+            planar(ctx, f, tol, max_leg).or_else(|| rolled_planar(ctx, f, tol, max_leg))
+        })
+        .collect();
+    prune_polygon_sides(part, &mut out);
+    out
+}
+
+/// The faces read as planar bevels whose box legs are exact, with the axis each runs along: both
+/// walls lie on principal planes to `SMOOTH_ARC_GAP`. The bevels themselves allow walls up to
+/// about 8 degrees off, where the box is no longer the size (#676).
+pub(super) fn exact_planar_runs(ctx: &Context<'_>) -> Vec<(usize, usize)> {
+    let part = ctx.part;
+    let max_leg = ChamferOptions::default().max_leg_frac * ctx.bounds().max_extent();
+    planar_bevels(ctx, 0., max_leg)
+        .iter()
+        .map(|o| {
+            let axis = match o.record.axis {
+                'x' => 0,
+                'y' => 1,
+                _ => 2,
+            };
+            (o.defining[0], axis)
+        })
+        .filter(|&(face, axis)| {
+            let mut run = [0.; 3];
+            run[axis] = 1.;
+            let sides: Option<Vec<usize>> = lateral_planes(part, face, run)
+                .into_iter()
+                .map(|wall| {
+                    let normal = super::planes::unit_plane_normal(part, wall)?;
+                    (0..3).find(|&i| normal[i].abs() >= 1. - geom::SMOOTH_ARC_GAP)
+                })
+                .collect();
+            matches!(sides.as_deref(), Some(&[a, b]) if a != b)
+        })
+        .collect()
+}
+
 internal_entry! {
 pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Chamfer>> {
     let part = ctx.part;
@@ -107,11 +150,8 @@ pub fn discover(ctx: &Context<'_>, opts: &ChamferOptions) -> Vec<Occurrence<Cham
     let max_leg = opts.max_leg_frac * ctx.bounds().max_extent();
     let mut out = Vec::new();
     if opts.include_planar {
-        out.extend((0..part.faces.len()).filter_map(|f| {
-            planar(ctx, f, tol, max_leg).or_else(|| rolled_planar(ctx, f, tol, max_leg))
-        }));
+        out = planar_bevels(ctx, tol, max_leg);
     }
-    prune_polygon_sides(part, &mut out);
     // A bevel whose run is tilted off its axis letter is measured by `oriented_chamfers` on its
     // actual supports; the box legs here would be wrong, and it would be reported twice (#664).
     let oriented: Vec<usize> = ctx

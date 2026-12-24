@@ -29,10 +29,15 @@ fn motion() -> Placement {
     ]
 }
 
+/// A rigid motion of ten metres along no axis, turned about z.
+fn ten_metres() -> Placement {
+    let (s, c) = 0.7f64.sin_cos();
+    [[c, -s, 0., 3600.], [s, c, 0., 4800.], [0., 0., 1., 8000.]]
+}
+
 /// #769. On (u, v, z(u)), z' = P8(2u-1) P16(2u-1) vanishes at every
 /// 16-point Gauss node, so the sampled area density looks constant.
-#[test]
-fn projected_spline_cannot_hide_slope_at_gauss_nodes() {
+fn hidden_slope(width: f64) -> haecceity::Part {
     use haecceity::brep::{Edge, Face, Loop};
     use haecceity::geom::{Curve, Surface};
     use haecceity::nurbs::{NurbsCurve, NurbsSurface};
@@ -59,7 +64,7 @@ fn projected_spline_cannot_hide_slope_at_gauss_nodes() {
         half.into_iter()
             .chain(half.into_iter().rev().map(|z| -z))
             .enumerate()
-            .map(|(i, z)| [i as f64 / 25., v, z / 6128925.])
+            .map(|(i, z)| [width * i as f64 / 25., v, width * z / 6128925.])
             .collect::<Vec<_>>()
     };
     let knots = [vec![0.; 26], vec![1.; 26]].concat();
@@ -83,7 +88,7 @@ fn projected_spline_cannot_hide_slope_at_gauss_nodes() {
     };
     let side = |v| Curve::Nurbs(NurbsCurve::new(25, row(v), vec![1.; 26], knots.clone()).unwrap());
     let line = |u| Curve::Line {
-        origin: [u, 0., 0.],
+        origin: [width * u, 0., 0.],
         dir: [0., 1., 0.],
     };
     let edges = [
@@ -101,43 +106,188 @@ fn projected_spline_cannot_hide_slope_at_gauss_nodes() {
     })
     .collect();
     let boundary = Loop::new(vec![(0, true), (1, true), (2, false), (3, false)]);
-    let part = haecceity::Part::new(vec![Face::new(surface, vec![boundary])], edges, vec![]);
+    haecceity::Part::new(vec![Face::new(surface, vec![boundary])], edges, vec![])
+}
+
+#[test]
+fn projected_spline_cannot_hide_slope_at_gauss_nodes() {
     // Independent high-precision integration of sqrt(1 + z'²).
-    if let Some([area, _]) = part.face_mass(0) {
-        assert!((area - 1.001908614809).abs() < 1e-11, "{area}");
+    let exact = 1.001908614809;
+    if let Some([area, _]) = hidden_slope(1.).face_mass(0) {
+        assert!((area - exact).abs() < 1e-11, "{area}");
+    }
+    // Ten metres out a narrow strip needs the translated retry. This guards the half-panel check
+    // there, not the retry itself: a refusal passes, a value that misses the slope does not.
+    let far = hidden_slope(0.02).transformed(&ten_metres()).unwrap();
+    if let Some([area, _]) = far.face_mass(0) {
+        assert!((area / 0.02 - exact).abs() < 1e-9, "{area}");
     }
 }
 
-/// A solid whose faces do not quite close (as most files' do not: edges stray from their
-/// surfaces within tolerance) has the same volume wherever it is placed. The cylinder's top cap
-/// is tilted by 0.01 rad off its rim circle, so the cap's area is the rim's foot points' ellipse
-/// and the outward area vectors leave a residue of about 3 mm²: measured from the origin, a
-/// translation by 1000 would move the volume by about a thousand.
-#[test]
-fn volume_ignores_placement_when_faces_do_not_close() {
-    let text = std::fs::read_to_string(common::fixtures().join("rejected_cylinder.step")).unwrap();
-    let tilted = "#46 = DIRECTION('',(0.0099998333,0.,0.99995));";
-    let text = text.replace("#46 = DIRECTION('',(0.,0.,1.));", tilted);
-    assert!(text.contains(tilted));
-    let volume = |placement: &Placement| {
-        let part = haecceity::step::read_step_placed(text.as_bytes(), placement).unwrap();
-        part.solid_mass(0).unwrap().0
+/// A graph strip over (width·u, v, height(u)) with evenly spaced Bézier `heights`, from v = 0 to
+/// `length` at u = 0 and to `end` at u = 1.
+fn strip(width: f64, heights: &[f64], length: f64, end: f64) -> haecceity::Part {
+    use haecceity::brep::{Edge, Face, Loop};
+    use haecceity::geom::{Curve, Surface};
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let degree = heights.len() - 1;
+    let row = |v0: f64, v1: f64| -> Vec<[f64; 3]> {
+        (heights.iter().enumerate())
+            .map(|(i, &z)| {
+                let u = i as f64 / degree as f64;
+                [width * u, v0 + (v1 - v0) * u, z]
+            })
+            .collect()
     };
+    let knots = [vec![0.; degree + 1], vec![1.; degree + 1]].concat();
+    let net = row(0., 0.).into_iter().zip(row(length, length));
+    let surface = NurbsSurface::new(
+        degree,
+        1,
+        net.map(|(a, b)| vec![a, b]).collect(),
+        vec![vec![1.; 2]; degree + 1],
+        knots.clone(),
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let across = |v0, v1| {
+        let poles = row(v0, v1);
+        Curve::Nurbs(NurbsCurve::new(degree, poles, vec![1.; degree + 1], knots.clone()).unwrap())
+    };
+    let along = |origin: [f64; 3]| Curve::Line {
+        origin,
+        dir: [0., 1., 0.],
+    };
+    let edges = [
+        (across(0., 0.), 1., (0, 1)),
+        (along([width, 0., heights[degree]]), end, (1, 2)),
+        (across(length, end), 1., (3, 2)),
+        (along([0., 0., heights[0]]), length, (0, 3)),
+    ]
+    .into_iter()
+    .map(|(curve, last, vertices)| {
+        let samples: Vec<_> = (0..=32)
+            .map(|i| curve.value(last * i as f64 / 32.))
+            .collect();
+        Edge::new(curve, samples[0], samples[32], vertices, true, samples)
+    })
+    .collect();
+    let boundary = Loop::new(vec![(0, true), (1, true), (2, false), (3, false)]);
+    let surface = Surface::Freeform {
+        kind: "BSPLINE",
+        surface: Box::new(surface),
+    };
+    haecceity::Part::new(vec![Face::new(surface, vec![boundary])], edges, vec![])
+}
+
+/// #878. A strip 0.02 mm wide and 10 mm long, z = 0.01·c·u², cut obliquely at one end. In world
+/// coordinates ten metres out, round-off in the partials alone exceeded the half-panel check's
+/// allowance, in the first pass and in the retry.
+#[test]
+fn a_narrow_spline_strip_keeps_its_area_ten_metres_out() {
+    let (width, length, c) = (0.02, 10., 1.5);
+    let part = strip(width, &[0., 0., 0.5 * c * width], length, 8.);
+    // width · ∫ (10 − 2u) √(1 + c²u²) du
+    let root = (1. + c * c).sqrt();
+    let exact =
+        width * (length * 0.5 * (root + c.asinh() / c) - 2. * (root.powi(3) - 1.) / (3. * c * c));
+    let home = part.face_mass(0).unwrap()[0];
+    assert!((home / exact - 1.).abs() < 1e-12, "{home} {exact}");
+    let far = part.transformed(&ten_metres()).unwrap();
+    let far = far.face_mass(0).expect("ten metres out")[0];
+    assert!((far / exact - 1.).abs() < 1e-9, "{far} {exact}");
+}
+
+/// A strip with one steep hump and few samples on its edges. The end edge's feet slid onto the
+/// hump's other side, within the 0.05 mm a hinted search accepts. With #878's retry but without
+/// the refusals of misplaced feet (#815), the strip measured 0.012 instead of 2.45, at home and
+/// ten metres out. The whole strip or a refusal will do.
+#[test]
+fn a_steep_hump_is_not_measured_from_its_other_side() {
+    let (width, length) = (0.02, 10.);
+    // Independent high-precision integration of width · length · sqrt(1 + (height' / width)²).
+    let exact = 2.44966659190035;
+    let mut heights = [0.; 13];
+    heights[2] = 20. * width;
+    let part = strip(width, &heights, length, length);
+    let far = part.transformed(&ten_metres()).unwrap();
+    for part in [part, far] {
+        if let Some([area, _]) = part.face_mass(0) {
+            assert!((area / exact - 1.).abs() < 1e-9, "{area}");
+        }
+    }
+}
+
+/// The motions a solid's volume must ignore.
+fn placements() -> [Placement; 2] {
     let mut shifted = IDENTITY;
     shifted[0][3] = 1000.0;
     shifted[1][3] = -700.0;
-    let unmoved = volume(&IDENTITY);
-    // πr²h, to within what the residue makes of a reference point about 10 from the axis.
+    [shifted, motion()]
+}
+
+/// A solid whose faces do not quite close (as most files' do not) has the same volume wherever
+/// it is placed. This quarter cylinder's edges stop short of its corners, where no strip can
+/// close it, so its outward area vectors leave a residue of 1.4e-6 mm². It is a sixtieth of what
+/// is refused, and yet measured from the origin these motions would move the volume by more than
+/// 1e-7 of it, where 1e-12 is allowed.
+#[test]
+fn volume_ignores_placement_when_faces_do_not_close() {
+    let text = common::fixtures().join("quarter_cylinder_short_edges.step");
+    let text = std::fs::read(text).unwrap();
+    // The volume, and what it would be about the origin.
+    let volume = |placement: &Placement| {
+        let part = haecceity::step::read_step_placed(&text, placement).unwrap();
+        let flux = (0..part.faces.len()).map(|f| {
+            let sense = if part.faces[f].reversed { -1.0 } else { 1.0 };
+            sense * part.face_mass(f).unwrap()[1]
+        });
+        (part.solid_mass(0).unwrap().0, flux.sum::<f64>() / 3.0)
+    };
+    let (unmoved, about_origin) = volume(&IDENTITY);
+    // πr²h/4, less what the corners lack.
     assert!(
-        (unmoved - std::f64::consts::PI * 2000.0).abs() < 20.0,
+        (unmoved - 0.5 * std::f64::consts::PI).abs() < 1e-5,
         "{unmoved}"
     );
-    for placement in [shifted, motion()] {
-        let moved = volume(&placement);
+    for placement in placements() {
+        let (moved, moved_about_origin) = volume(&placement);
         assert!(
             (moved - unmoved).abs() <= 1e-12 * unmoved,
             "{unmoved} moved {moved}"
         );
+        assert!((moved_about_origin - about_origin).abs() > 1e-7 * unmoved);
+    }
+}
+
+/// A cylinder's top cap tilted off its rim circle, up to 0.1 mm at 0.01 rad. Strips close it, but
+/// at 0.01 rad they are 1/471 of its area, just over the 1/500 they may be, and the volume is
+/// refused wherever the solid is placed, as at 0.02 rad, 1/236; at 0.009 and 0.002 rad they are
+/// 1/523 and 1/2,356, and it is published.
+#[test]
+fn a_tilted_cap_is_refused_alike_in_every_placement() {
+    let text = std::fs::read_to_string(common::fixtures().join("rejected_cylinder.step")).unwrap();
+    for (tilted, published) in [
+        ("#46 = DIRECTION('',(0.0199986667,0.,0.9998000067));", false),
+        ("#46 = DIRECTION('',(0.0099998333,0.,0.99995));", false),
+        ("#46 = DIRECTION('',(0.0089998785,0.,0.9999595003));", true),
+        ("#46 = DIRECTION('',(0.0019999987,0.,0.999998));", true),
+    ] {
+        let text = text.replace("#46 = DIRECTION('',(0.,0.,1.));", tilted);
+        assert!(text.contains(tilted));
+        let part = |placement: &Placement| {
+            haecceity::step::read_step_placed(text.as_bytes(), placement).unwrap()
+        };
+        // πr²h, published or not.
+        let want = std::f64::consts::PI * 2000.0;
+        for placement in [&[IDENTITY][..], &placements()].concat() {
+            let part = part(&placement);
+            let (volume, _) = part.solid_mass_open_ok(0).unwrap();
+            assert!((volume - want).abs() <= 1e-12 * want, "{volume}");
+            let answer = part.solid_mass(0).map(|m| m.0);
+            assert_eq!(answer, published.then_some(volume));
+        }
     }
 }
 

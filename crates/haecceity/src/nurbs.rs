@@ -183,6 +183,46 @@ impl std::ops::Deref for Bezier {
 }
 
 impl Bezier {
+    /// A quadratic piece from its homogeneous control points.
+    pub(crate) fn quadratic(ctrl: [[f64; 4]; 3]) -> Bezier {
+        let mut points = [[0.0; 4]; MAX_DEGREE + 1];
+        points[..3].copy_from_slice(&ctrl);
+        Bezier { points, len: 3 }
+    }
+
+    /// The piece seen from *q*, which becomes the origin, its largest weight 1: products of two
+    /// tiny weights would vanish.
+    fn seen_from(&self, q: V3) -> Bezier {
+        let heaviest = self.iter().map(|h| h[3]).fold(0.0, f64::max);
+        let mut out = *self;
+        for h in &mut out.points[..self.len] {
+            let w = h[3] / heaviest;
+            *h = std::array::from_fn(|k| h[k] / heaviest - q.get(k).map_or(0.0, |x| x * w));
+        }
+        out
+    }
+
+    /// Whether the piece is proven to stay at least *bound* from the origin: with P/w its points,
+    /// |P|² - bound² w² is a polynomial, at least 0 where its Bernstein coefficients are.
+    fn stays_off(&self, bound: f64) -> bool {
+        let p = self.len - 1;
+        let mut binomial = [1.0; MAX_DEGREE + 1];
+        for i in 1..=p {
+            binomial[i] = binomial[i - 1] * (p + 1 - i) as f64 / i as f64;
+        }
+        (0..=2 * p).all(|k| {
+            // The coefficient times the binomial of 2p over k, which is positive.
+            let coefficient: f64 = (k.saturating_sub(p)..=k.min(p))
+                .map(|i| {
+                    let (a, b) = (self[i], self[k - i]);
+                    let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+                    binomial[i] * binomial[k - i] * (dot - bound * bound * a[3] * b[3])
+                })
+                .sum();
+            coefficient >= 0.0
+        })
+    }
+
     /// The two halves of the piece, by de Casteljau at its parameter midpoint.
     pub(crate) fn halves(&self) -> (Bezier, Bezier) {
         let n = self.len;
@@ -199,6 +239,46 @@ impl Bezier {
         }
         (left, right)
     }
+}
+
+/// The least distance from *q* to rational Bézier pieces of positive weights, or *best* if none
+/// is nearer. Every piece is halved until it holds a
+/// nearer point, or is proven to hold none nearer by more than 1e-12 of the distance from *q* to
+/// the farthest control point, so no minimum can be missed. NaN if a piece can't be settled, or has
+/// a weight that isn't positive, whose control points bound nothing.
+pub(crate) fn nearest_of<'a>(
+    pieces: impl Iterator<Item = &'a Bezier>,
+    q: V3,
+    mut best: f64,
+) -> f64 {
+    // A halving also halves the control polygon, once the weights are even: about 45 reach the
+    // tolerance, and the rest are for strongly weighted pieces.
+    const MAX_HALVINGS: usize = 200;
+    let off = |h: &[f64; 4]| geom::norm([h[0], h[1], h[2]]) / h[3];
+    let mut open: Vec<(Bezier, usize)> = Vec::new();
+    for piece in pieces {
+        if !piece.iter().all(|h| h[3] > 0.0) {
+            return f64::NAN;
+        }
+        open.push((piece.seen_from(q), 0));
+    }
+    let far = open
+        .iter()
+        .flat_map(|(b, _)| b.iter().map(off))
+        .fold(0.0, f64::max);
+    let tolerance = 1e-12 * far;
+    while let Some((piece, halvings)) = open.pop() {
+        best = best.min(off(&piece[0])).min(off(&piece[piece.len() - 1]));
+        if best <= tolerance || piece.stays_off(best - tolerance) {
+            continue;
+        }
+        if halvings == MAX_HALVINGS {
+            return f64::NAN;
+        }
+        let (left, right) = piece.halves();
+        open.extend([(left, halvings + 1), (right, halvings + 1)]);
+    }
+    best
 }
 
 /// A rational B-spline curve in world coordinates.
@@ -1109,6 +1189,134 @@ impl NurbsSurface {
     }
 }
 
+/// A knot span of a surface: its sides in u and in v, and the box of its control points.
+pub(crate) type KnotSpan = ([f64; 2], [f64; 2], [V3; 2]);
+
+impl NurbsSurface {
+    /// The surface's knot spans of any size, for [`Self::distance_by_span`].
+    pub(crate) fn knot_spans(&self) -> Vec<KnotSpan> {
+        let along = |knots: &[f64], degree: usize| -> Vec<(usize, [f64; 2])> {
+            (degree..knots.len() - degree - 1)
+                .filter(|&k| knots[k] < knots[k + 1])
+                .map(|k| (k, [knots[k], knots[k + 1]]))
+                .collect()
+        };
+        let across = along(&self.knots_v, self.degree_v);
+        let mut spans = Vec::new();
+        for (i, u) in along(&self.knots_u, self.degree_u) {
+            for &(j, v) in &across {
+                let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for row in &self.control_points[i - self.degree_u..=i] {
+                    for c in &row[j - self.degree_v..=j] {
+                        for k in 0..3 {
+                            (lo[k], hi[k]) = (lo[k].min(c[k]), hi[k].max(c[k]));
+                        }
+                    }
+                }
+                spans.push((u, v, [lo, hi]));
+            }
+        }
+        spans
+    }
+
+    /// The distance from *p* to the surface, if it is less than `best`, sought in each of its
+    /// `spans` by itself: across a sharp fold a search that starts on one leg does not come over to
+    /// the other. A span is passed over where its control points' box is no nearer than what is
+    /// found, and the rest once that is no more than `enough`.
+    pub(crate) fn distance_by_span(
+        &self,
+        spans: &[KnotSpan],
+        p: V3,
+        mut best: f64,
+        enough: f64,
+    ) -> f64 {
+        let boxed = |[lo, hi]: &[V3; 2]| {
+            geom::norm([0, 1, 2].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0)))
+        };
+        let mut near: Vec<_> = spans.iter().map(|span| (boxed(&span.2), span)).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (least, &(u, v, _)) in near {
+            if best <= enough || least >= best {
+                break;
+            }
+            best = best.min(self.distance_in(p, u, v));
+        }
+        best
+    }
+
+    /// The distance from *p* to the surface within one knot span, by Newton's method held within the
+    /// span's sides. One start is not enough: a search can stop at a side far from the nearest place.
+    /// So from the six nearest of a few places.
+    fn distance_in(&self, p: V3, u: [f64; 2], v: [f64; 2]) -> f64 {
+        // (At its upper end a span's partials are those of the next.)
+        let [u, v] = [u, v].map(|[a, b]| [a, b - 1e-12 * (b - a)]);
+        let along = |[a, b]: [f64; 2]| [0.02, 0.25, 0.5, 0.75, 0.98].map(|x| a + (b - a) * x);
+        let mut starts: Vec<_> = (along(u).into_iter())
+            .flat_map(|x| along(v).map(|y| (geom::dist(self.value(x, y), p), x, y)))
+            .collect();
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ends = starts
+            .iter()
+            .take(6)
+            .map(|&start| self.descend(p, start, u, v));
+        ends.fold(f64::INFINITY, f64::min)
+    }
+
+    /// The least distance from *p* that the way down from one start ends at, within the sides.
+    fn descend(
+        &self,
+        p: V3,
+        (mut best, mut u, mut v): (f64, f64, f64),
+        [u0, u1]: [f64; 2],
+        [v0, v1]: [f64; 2],
+    ) -> f64 {
+        let off = |u: f64, v: f64| geom::dist(self.value(u, v), p);
+        for _ in 0..50 {
+            let ((s, su, sv), [suu, suv, svv]) = self.partials::<true>(u, v);
+            let r = geom::sub(p, s);
+            let (gu, gv) = (geom::dot(su, r), geom::dot(sv, r));
+            // How the distance curves, or the metric alone where it curves away from a least one.
+            let metric = [geom::dot(su, su), geom::dot(su, sv), geom::dot(sv, sv)];
+            let [a, b, c] =
+                [(0, suu), (1, suv), (2, svv)].map(|(k, d)| metric[k] - geom::dot(r, d));
+            let whole = a > 0.0 && c > 0.0 && a * c - b * b > 1e-14 * a * c;
+            let [a, b, c] = if whole { [a, b, c] } else { metric };
+            let step = |g: f64, d: f64| if d > 0.0 { g / d } else { 0.0 };
+            // A side that the point pulls beyond holds its parameter; the other moves on along it.
+            let held =
+                |x: f64, g: f64, lo: f64, hi: f64| x <= lo && g <= 0.0 || x >= hi && g >= 0.0;
+            let det = a * c - b * b;
+            let (du, dv) = match (held(u, gu, u0, u1), held(v, gv, v0, v1)) {
+                (true, true) => break,
+                (true, false) => (0.0, step(gv, c)),
+                (false, true) => (step(gu, a), 0.0),
+                _ if det > 1e-14 * a * c => ((c * gu - b * gv) / det, (a * gv - b * gu) / det),
+                _ if a >= c => (step(gu, a), 0.0),
+                _ => (0.0, step(gv, c)),
+            };
+            // Half the step while it leads no nearer: at a tight bend it can be far too long.
+            let mut part = 1.0;
+            let moved = loop {
+                let (x, y) = ((u + part * du).clamp(u0, u1), (v + part * dv).clamp(v0, v1));
+                let there = off(x, y);
+                if there < best {
+                    let moved = (x - u).abs() / (u1 - u0) + (y - v).abs() / (v1 - v0);
+                    (best, u, v) = (there, x, y);
+                    break moved;
+                }
+                part *= 0.5;
+                if part * (du.abs() / (u1 - u0) + dv.abs() / (v1 - v0)) < 1e-12 {
+                    break 0.0;
+                }
+            };
+            if moved < 1e-12 {
+                break;
+            }
+        }
+        best
+    }
+}
+
 impl Chart<'_> {
     pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
         self.invert_with(p, hint, &mut |u, v| self.value_and_partials(u, v))
@@ -1231,6 +1439,68 @@ impl Chart<'_> {
         ((g.us[best.1], g.vs[best.2]), measured)
     }
 
+    /// Where to seek a point of the surface within `tolerance` of *p*: the corners of every grid
+    /// cell that can hold one, nearest first. A sheet bent back on itself has such cells on
+    /// either leg. A cell can hold only what lies within its pad of its two triangles, as for
+    /// the rays ([`seed_pad`]).
+    pub(crate) fn starts(&self, p: V3, tolerance: f64) -> Vec<(f64, f64)> {
+        let g = self.grid();
+        // (Written so that a box, or a cell, of no finite points is not passed over.)
+        let boxed = |[lo, hi]: [V3; 2]| {
+            let off = [0, 1, 2].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
+            let off = geom::norm(off);
+            off.is_nan() || off <= tolerance
+        };
+        let mut starts = Vec::new();
+        for &(i0, i1, j0, j1, _) in g.blocks.iter().filter(|block| boxed(block.4)) {
+            for (i, j) in (i0..i1).flat_map(|i| (j0..j1).map(move |j| (i, j))) {
+                let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+                let quad = corners.map(|(i, j)| g.points[i][j]);
+                // Most cells of a block are nowhere near, and the triangles take ten times as long.
+                // (Twice the reach, so that round-off passes none over; nor is one of no numbers.)
+                let reach = 2.0 * (seed_pad(g.deviation[i][j]) + tolerance);
+                let beyond = |k: usize| {
+                    quad.iter().all(|q| q[k] - p[k] > reach)
+                        || quad.iter().all(|q| p[k] - q[k] > reach)
+                };
+                if (0..3).any(beyond) {
+                    continue;
+                }
+                let [a, b, c, d] = quad;
+                let off = crate::mesh::triangle_distance(p, a, b, c)
+                    .min(crate::mesh::triangle_distance(p, a, c, d));
+                if off.is_nan() || off <= seed_pad(g.deviation[i][j]) + tolerance {
+                    starts.extend(corners.map(|(i, j)| (geom::dist(g.points[i][j], p), i, j)));
+                }
+            }
+        }
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        starts.dedup();
+        starts.iter().map(|&(_, i, j)| (g.us[i], g.vs[j])).collect()
+    }
+
+    /// Whether *p*, off the surface at its foot *q*, seems to lie on it nowhere: every grid cell
+    /// that can hold it ([`Self::starts`]) is beside *q*'s, its normals within 60 degrees of
+    /// *q*'s. That piece is a graph over the plane across *q*'s normal, on which *p* lies, and
+    /// meets that line at *q* only. No proof: a cell's pad is an estimate, and on wavy sheets
+    /// with legs a few thousandths of a millimetre apart the cell that holds *p* can be missed.
+    pub(crate) fn sole_foot(&self, p: V3, (u, v): (f64, f64), tolerance: f64) -> bool {
+        let (at, su, sv) = self.value_and_partials(u, v);
+        let (n, off, g) = (geom::cross(su, sv), geom::sub(p, at), self.grid());
+        let cos = |a: V3| geom::dot(a, n) / (geom::norm(a) * geom::norm(n));
+        let beside = |xs: &[f64], a: f64, b: f64| {
+            let cell = |x: f64| xs.partition_point(|&y| y < x);
+            cell(a).abs_diff(cell(b)) <= 2
+        };
+        // (A foot is within 0.01 degrees of the normal, a point held at a side or a corner not.)
+        geom::norm(off) > tolerance
+            && cos(off).abs() > 0.9998
+            && self.starts(p, tolerance).iter().all(|&(a, b)| {
+                let (_, su, sv) = self.value_and_partials(a, b);
+                beside(&g.us, u, a) && beside(&g.vs, v, b) && cos(geom::cross(su, sv)) > 0.5
+            })
+    }
+
     /// The parameters of the grid point nearest *p* that lies on no collapsed line: one whose
     /// neighbours along u, and along v, are not all the very same point (a pole's row).
     fn nearest_uncollapsed_grid(&self, p: V3) -> Option<(f64, f64)> {
@@ -1281,6 +1551,25 @@ impl Chart<'_> {
             }
         }
         (g.us[best.1], g.vs[best.2])
+    }
+
+    /// The full scan [`Self::starts`] must agree with: every cell's triangles measured.
+    #[cfg(test)]
+    fn starts_scan(&self, p: V3, tolerance: f64) -> Vec<(f64, f64)> {
+        let g = self.grid();
+        let mut starts = Vec::new();
+        for (i, j) in (0..g.us.len() - 1).flat_map(|i| (0..g.vs.len() - 1).map(move |j| (i, j))) {
+            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let [a, b, c, d] = corners.map(|(i, j)| g.points[i][j]);
+            let off = crate::mesh::triangle_distance(p, a, b, c)
+                .min(crate::mesh::triangle_distance(p, a, c, d));
+            if off.is_nan() || off <= seed_pad(g.deviation[i][j]) + tolerance {
+                starts.extend(corners.map(|(i, j)| (geom::dist(g.points[i][j], p), i, j)));
+            }
+        }
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+        starts.dedup();
+        starts.iter().map(|&(_, i, j)| (g.us[i], g.vs[j])).collect()
     }
 
     /// Ray hits `(t, u, v)`, plus a grazing flag when any hit is near-tangent or when the ray
@@ -2246,6 +2535,54 @@ mod tests {
             5 * near_measured < near_grid,
             "{near_measured} of {near_grid} grid points measured"
         );
+    }
+
+    /// Points on, beside and far from the surfaces, the reach from nothing to a tenth of them.
+    #[test]
+    fn starts_are_those_of_a_full_scan() {
+        let mut surfaces = vec![quarter_cylinder(), thin_arc_strip()];
+        for name in ["rotated_seam_band.step", "bspline_fold_rational.step.gz"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures")
+                .join(name);
+            let part = crate::step::read_step_file(&path).unwrap();
+            surfaces.extend(
+                part.faces
+                    .into_iter()
+                    .filter_map(|face| match face.surface {
+                        geom::Surface::Freeform { surface, .. } => Some(*surface),
+                        _ => None,
+                    }),
+            );
+        }
+        let (mut found, mut none) = (0, 0);
+        for s in &surfaces {
+            let s = s.chart();
+            let (u0, u1, v0, v1) = s.domain();
+            let (lo, hi) = s.control_bounds();
+            let size = geom::dist(lo, hi);
+            for n in 0..60_u32 {
+                let at = |n: u32| f64::from(n % 11) / 10.;
+                let (u, v) = (u0 + at(n) * (u1 - u0), v0 + at(3 * n + 1) * (v1 - v0));
+                let far = [0., 1e-9, 1e-4, 0.03, 5.][n as usize % 5] * size;
+                let dir = [at(n + 2) - 0.5, at(5 * n) - 0.5, at(7 * n + 3) - 0.5];
+                let p = geom::add(s.value(u, v), geom::scale(dir, far));
+                for tolerance in [0., 1e-9, 1e-3 * size, 0.1 * size] {
+                    let starts = s.starts(p, tolerance);
+                    assert_eq!(starts, s.starts_scan(p, tolerance), "{p:?} {tolerance}");
+                    *if starts.is_empty() {
+                        &mut none
+                    } else {
+                        &mut found
+                    } += 1;
+                }
+            }
+            assert_eq!(
+                s.starts([f64::NAN; 3], 1.),
+                s.starts_scan([f64::NAN; 3], 1.)
+            );
+        }
+        assert!(found > 100 && none > 100, "{found} {none}");
     }
 
     #[test]

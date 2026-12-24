@@ -3788,7 +3788,7 @@ fn distance_on_segment(p: V3, a: V3, ab: V3, len2: f64) -> f64 {
 /// The distance from `p` to the triangle `a b c` (to the plane where `p` projects inside it,
 /// else to the nearest side): how far the surface strays from the triangle near its centroid.
 /// Not the plane's distance alone, which a sliver's unsteady plane would inflate.
-fn triangle_distance(p: V3, a: V3, b: V3, c: V3) -> f64 {
+pub(crate) fn triangle_distance(p: V3, a: V3, b: V3, c: V3) -> f64 {
     let sides = || {
         segment_distance(p, a, b)
             .min(segment_distance(p, b, c))

@@ -196,7 +196,7 @@ fn body_pairs(ctx: &Context<'_>, solid: usize) -> Option<BodyPairs> {
         .map(|&f| part.face_mass(f).map(|m| m[0]))
         .collect::<Option<_>>()?;
     let total_area = py::fsum(areas.iter().copied());
-    let (volume, _) = part.solid_mass(solid)?;
+    let (volume, _) = part.solid_mass_open_ok(solid)?;
     if total_area <= 0.0 || 2.0 * volume / total_area > 0.2 * span {
         return None;
     }
