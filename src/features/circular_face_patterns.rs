@@ -444,7 +444,7 @@ fn recognise_solid(
     if faces.len() < MIN_COUNT * 2 || faces.len() > MAX_FACES {
         return None;
     }
-    let mut adjacent = adjacency(part, faces);
+    let adjacent = adjacency(part, faces);
     let limit = sector_limit(&adjacent);
     if limit < MIN_COUNT {
         return None;
@@ -456,30 +456,21 @@ fn recognise_solid(
     }
     let deflection = part_scale * MESH_DEFLECTION_FRAC;
     let tolerance = deflection * MATCH_DEFLECTIONS;
-    // A face whose area cannot be integrated leaves the solid unread (not read as area 0). One
-    // whose centre is not known has no sector, and is left out alone.
-    let mut facts: Vec<FaceFact> = Vec::new();
-    for &face in faces {
-        let area = part.face_mass(face)?[0];
-        if let Some(centre) = part.face_centre(face) {
-            facts.push(FaceFact {
+    // A face whose area or centre is not known leaves the solid unread (not read as area 0).
+    let mut facts: Vec<FaceFact> = faces
+        .iter()
+        .map(|&face| {
+            let area = part.face_mass(face)?[0];
+            Some(FaceFact {
                 face,
-                centre,
+                centre: part.face_centre(face)?,
                 area,
                 kind: kind_name(&part.faces[face].surface),
                 axis: face_axis(part, face, area),
-            });
-        }
-    }
-    let whole = facts.len() == faces.len();
-    if !whole {
-        adjacent = adjacency(part, &facts.iter().map(|f| f.face).collect::<Vec<_>>());
-    }
+            })
+        })
+        .collect::<Option<_>>()?;
     if facts.iter().all(|f| f.axis.is_none()) {
-        // The centroid below is the solid's only with every face in it.
-        if !whole {
-            return None;
-        }
         // Planar fallback trials pass through the surface-area centroid, which moves with
         // this solid. A plane's STEP parameter origin need not sit on a symmetry axis.
         let area = py::fsum(facts.iter().map(|f| f.area));
