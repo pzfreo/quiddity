@@ -47,6 +47,8 @@ pub(crate) struct Strip {
     /// Whether the copy's greatest distance from the edge's 3D curve is within the round-off of
     /// the strip's world coordinates: the copy is the edge, and its strip is noise.
     negligible: bool,
+    /// The copy's greatest distance from the edge's 3D curve, of the points it is ruled through.
+    width: f64,
     /// Its true area: `area` can cancel, as it does round a circular rim.
     extent: f64,
     /// The round-off its world coordinates leave in its area vector: their round-off times the
@@ -239,6 +241,31 @@ struct Closing<'a> {
     missed: f64,
 }
 
+/// An edge's uses by some faces: the face, its loop, the place in that, and which way.
+type EdgeUses = std::collections::BTreeMap<usize, Vec<(usize, usize, usize, bool)>>;
+
+/// What the strips of some faces' edges say of the gaps there, whether or not they close a shell.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct EdgeGaps {
+    /// The widest strip from the nearest places on its face, 0 where all are round-off; `None`
+    /// where no edge has its two.
+    pub(super) widest: Option<f64>,
+    /// The edges that are not used by two faces, or by one twice, or lack a strip.
+    pub(super) unmeasured: usize,
+}
+
+/// By how much of their area strips may differ from those of the nearest feet and still tell the gaps'
+/// share. Measured on 1,634 files: where there is a volume, they differ by at most 0.46%, or by 25%
+/// and more.
+const FALSE_STRIPS: f64 = 0.01;
+
+/// Whether the shells are left open by too large a share of their area, the strips applied.
+fn left_open(shells: &[Closing<'_>]) -> bool {
+    let left: f64 = shells.iter().map(|shell| shell.left).sum();
+    let area: f64 = shells.iter().map(|shell| shell.area).sum();
+    left > OPEN_SHELL * area
+}
+
 /// The area of the strips applied to the shells, as a share of their own.
 fn applied_share(shells: &[Closing<'_>]) -> f64 {
     let applied = shells.iter().filter(|shell| shell.closes);
@@ -410,6 +437,7 @@ impl Strip {
             second,
             third,
             negligible: width <= ROUND_OFF * reach,
+            width,
             extent,
             slack: ROUND_OFF * reach * length,
         })
@@ -832,6 +860,87 @@ impl Part {
         Some(format!("solid {solid} has no volume: {why}"))
     }
 
+    /// The share of the solid's area that [`WIDE_STRIPS`] is a limit to, the larger where it is
+    /// judged in two ways, by all its faces and by the shells it declares; `None` where there is
+    /// none to compare in one of them.
+    pub(super) fn compared_share(&self, solid: usize) -> Option<f64> {
+        let faces = &self.solids[solid].faces;
+        let whole = self.share_of(&[faces], faces)?;
+        let declared = self.declared_void_shells(solid) != 0;
+        let Some((outer, voids)) = declared.then(|| self.volume_shells(solid)).flatten() else {
+            return Some(whole);
+        };
+        let shells: Vec<_> = std::iter::once(&outer).chain(&voids).collect();
+        Some(whole.max(self.share_of(&shells, faces)?))
+    }
+
+    /// The share of the area of `shells` that the strips applied take. `None` where it is not
+    /// compared, or not the gaps': a face has no area or is missing, or a shell's edges are off their
+    /// faces, or not measured, and no strips are applied to it, or the shells are left open by more
+    /// than [`OPEN_SHELL`], with strips or without, or the strips applied run from false feet.
+    fn share_of<S: AsRef<[usize]>>(&self, shells: &[S], faces: &[usize]) -> Option<f64> {
+        let closings = self.closings(shells)?;
+        let told = shells.iter().zip(&closings).all(|(faces, shell)| {
+            shell.closes || {
+                let gaps = self.edge_gaps(faces.as_ref());
+                gaps.widest.is_none_or(|w| w == 0.0) && gaps.unmeasured == 0
+            }
+        });
+        (told
+            && !left_open(&closings)
+            && self.lone_edges(shells, &closings, faces).is_none()
+            && !self.strips_are_false(&closings))
+        .then(|| applied_share(&closings))
+    }
+
+    /// Whether the strips applied would have another area by more than [`FALSE_STRIPS`] of it if
+    /// they ran from the nearest places on their faces.
+    fn strips_are_false(&self, shells: &[Closing<'_>]) -> bool {
+        let applied = shells.iter().filter(|shell| shell.closes);
+        let (mut extent, mut change) = (0.0, 0.0);
+        for (_, strip) in applied.flat_map(|shell| &shell.strips) {
+            extent += strip.extent;
+            if let Some(near) = self.nearest_strip(strip, &NearestFeet::default()) {
+                change += (near.extent - strip.extent).abs();
+            }
+        }
+        change > FALSE_STRIPS * extent
+    }
+
+    /// The strip from the nearest places on its face, which are left in `feet`; `None` where that has
+    /// a curve of its own for the edge.
+    fn nearest_strip(&self, strip: &Strip, feet: &NearestFeet) -> Option<Strip> {
+        let (face, i, k) = strip.place;
+        if self.cache[face].mass.get()?.method != BoundaryMethod::Projected {
+            return None;
+        }
+        let walk = self.cache[face].sides.get()?.walk((i, k))?;
+        self.strip(strip.place, None, Some(&walk.panels), Some(feet), None)
+    }
+
+    fn closings<S: AsRef<[usize]>>(&self, shells: &[S]) -> Option<Vec<Closing<'_>>> {
+        let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
+        closings.collect()
+    }
+
+    /// Whether a face is missing beside the edges that `faces` use once ([`Part::lacks_a_face`]).
+    /// There, strips that were not applied count as the cracks between two such edges do.
+    fn lone_edges<S: AsRef<[usize]>>(
+        &self,
+        shells: &[S],
+        closings: &[Closing<'_>],
+        faces: &[usize],
+    ) -> Option<String> {
+        self.lacks_a_face(faces, |nearest| {
+            let shells = shells
+                .iter()
+                .zip(closings)
+                .filter(|(_, shell)| !shell.closes);
+            let doubts = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
+            doubts.map(|(worth, _)| worth).sum::<f64>()
+        })
+    }
+
     /// What `shells` leave open that is too much for the volume of `faces`, all of them, in words.
     fn opening<S: AsRef<[usize]>>(
         &self,
@@ -839,24 +948,12 @@ impl Part {
         faces: &[usize],
         wide: f64,
     ) -> Option<String> {
-        let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
-        let closings = closings.collect::<Option<Vec<_>>>()?;
-        // Beside an edge with one face, strips that were not applied count as its cracks do.
-        let rejected = |nearest| {
-            let shells = shells
-                .iter()
-                .zip(&closings)
-                .filter(|(_, shell)| !shell.closes);
-            let doubts = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
-            doubts.map(|(worth, _)| worth).sum::<f64>()
-        };
-        let lone = self.lacks_a_face(faces, rejected);
+        let closings = self.closings(shells)?;
+        let lone = self.lone_edges(shells, &closings, faces);
         if lone.is_some() {
             return lone;
         }
-        let area: f64 = closings.iter().map(|shell| shell.area).sum();
-        let left: f64 = closings.iter().map(|shell| shell.left).sum();
-        if left > OPEN_SHELL * area {
+        if left_open(&closings) {
             return Some(OPEN.into());
         }
         let share = applied_share(&closings);
@@ -997,14 +1094,10 @@ impl Part {
     /// face nothing where the edge runs along the surface's own lines, and else can cost all of it.
     fn nearest_flux(&self, strip: &Strip, centre: V3) -> Option<(f64, f64)> {
         let (face, i, k) = strip.place;
-        let method = self.cache[face].mass.get()?.method;
-        if method != BoundaryMethod::Projected {
-            return None;
-        }
+        let feet = NearestFeet::default();
+        let near = self.nearest_strip(strip, &feet)?;
         let sides = self.cache[face].sides.get()?;
         let walk = sides.walk((i, k))?;
-        let feet = NearestFeet::default();
-        let near = self.strip(strip.place, None, Some(&walk.panels), Some(&feet), None)?;
         // The strip runs over the walk's own nodes, and has sought each of them.
         let mut feet = feet.into_inner().into_iter();
         let surface = &self.faces[face].surface;
@@ -1056,13 +1149,9 @@ impl Part {
         Some((near.flux(centre), out * sides.direction(i)? * cost))
     }
 
-    /// The strips of the shell's edges, signed outward, whether or not they close it, and the
-    /// round-off in them all; `None` where the shell's structure or directions give no sign.
-    fn signed_strips(&self, faces: &[usize], exact: bool) -> Option<(Closure<'_>, f64)> {
-        let readings = self.loop_readings();
-        // Ordered by edge, so the closure sums in the same order every time.
-        let mut uses: std::collections::BTreeMap<usize, Vec<(usize, usize, usize, bool)>> =
-            std::collections::BTreeMap::new();
+    /// Ordered by edge, so that what is summed over them is summed in the same order every time.
+    fn edge_uses(&self, faces: &[usize]) -> EdgeUses {
+        let mut uses = EdgeUses::new();
         for &f in faces {
             for (i, lp) in self.faces[f].loops.iter().enumerate() {
                 if lp.vertex.is_some() {
@@ -1073,6 +1162,99 @@ impl Part {
                 }
             }
         }
+        uses
+    }
+
+    /// The gaps along the edges of `faces`. Unlike [`Part::closing`] it needs no shell: a face may
+    /// be missing, or have no area.
+    pub(super) fn edge_gaps(&self, faces: &[usize]) -> EdgeGaps {
+        let mut gaps = EdgeGaps::default();
+        let mut off = Vec::new();
+        for uses in self.edge_uses(faces).values() {
+            let strips = match uses.as_slice() {
+                // A seam: its two copies are one curve.
+                [a, b] if a.0 == b.0 => continue,
+                [a, b] => {
+                    [a, b].map(|&(f, i, k, _)| self.face_strips(f).0.get(i)?.get(k)?.as_ref())
+                }
+                _ => [None, None],
+            };
+            let [Some(a), Some(b)] = strips else {
+                gaps.unmeasured += 1;
+                continue;
+            };
+            gaps.widest = Some(0.0);
+            off.extend([a, b].into_iter().filter(|strip| !strip.negligible));
+        }
+        // A strip can run from another leg of a bent sheet, so it is an upper limit to the gap. The
+        // nearest place takes a search of the whole surface: from the widest strip down, until none
+        // is left that could be wider.
+        off.sort_by(|a, b| b.width.total_cmp(&a.width));
+        for strip in off {
+            let widest = gaps.widest.unwrap_or(0.0);
+            if strip.width <= widest {
+                break;
+            }
+            let gap = self.gap_beyond(strip, widest).unwrap_or(strip.width);
+            gaps.widest = Some(widest.max(gap.min(strip.width)));
+        }
+        gaps
+    }
+
+    /// How far the edge of `strip` lies from the nearest place on its face, or `widest` where that is
+    /// no less; `None` where the face has a curve of its own for the edge. A spline surface is
+    /// searched in two ways, and the nearer place counts: [`nearest_foot`] can miss the nearest one
+    /// past a sharp fold, and the search knot span by knot span past a tight bend within a span.
+    /// (The first stays as it is: whether there is a volume hangs on it.)
+    fn gap_beyond(&self, strip: &Strip, widest: f64) -> Option<f64> {
+        let near = |strip: &Strip| self.nearest_strip(strip, &NearestFeet::default());
+        let (face, i, k) = strip.place;
+        let surface = &self.faces[face].surface;
+        let Surface::Freeform { surface: s, .. } = surface else {
+            return Some(near(strip)?.width);
+        };
+        if self.cache[face].mass.get()?.method != BoundaryMethod::Projected {
+            return None;
+        }
+        let walk = self.cache[face].sides.get()?.walk((i, k))?;
+        let curve = &self.edges[self.faces[face].loops[i].edges[k].0].curve;
+        let (turns, spans) = (closed_spans(surface), s.knot_spans());
+        let tolerance = stall_tolerance(s.control_bounds());
+        let nodes = walk.panels.iter().flat_map(|panel| &panel.nodes);
+        Some(nodes.fold(widest, |widest, &(t, foot, _)| {
+            let p = curve.value(t);
+            let off = |q| {
+                let (u, v) = wrap_closed(surface, turns, q);
+                geom::dist(s.value(u, v), p)
+            };
+            let near = s.distance_by_span(&spans, p, off(foot), widest);
+            if near <= widest {
+                return widest;
+            }
+            near.min(off(nearest_foot(surface, turns, p, foot, tolerance)))
+                .max(widest)
+        }))
+    }
+
+    /// The furthest a vertex of the edges of `faces` lies from the curve of an edge that ends at
+    /// it; `None` where there is no edge, or one whose distance is no number.
+    pub(super) fn corner_gap(&self, faces: &[usize]) -> Option<f64> {
+        let uses = self.edge_uses(faces);
+        let ends = uses.keys().flat_map(|&e| {
+            let edge = &self.edges[e];
+            [edge.start, edge.end].map(|p| {
+                let nearest = edge.curve.value(edge.curve.parameter(p));
+                Some(geom::dist(nearest, p)).filter(|gap| gap.is_finite())
+            })
+        });
+        ends.reduce(|a, b| Some(a?.max(b?))).flatten()
+    }
+
+    /// The strips of the shell's edges, signed outward, whether or not they close it, and the
+    /// round-off in them all; `None` where the shell's structure or directions give no sign.
+    fn signed_strips(&self, faces: &[usize], exact: bool) -> Option<(Closure<'_>, f64)> {
+        let readings = self.loop_readings();
+        let uses = self.edge_uses(faces);
         let reading = |f: usize, i: usize| match readings.get(f)?.get(i)? {
             LoopReading::AsWritten => Some(1.0),
             LoopReading::Reversed => Some(-1.0),

@@ -648,8 +648,10 @@ fn riser_proposals(
         let other = u + v - axis;
         let (flo, fhi) = (fb.min[other], fb.max[other]);
         // A step crosses its whole body on the other in-plane axis; a pad's or a blind
-        // pocket's walls are bounded.
-        let full_span = flo <= bb.min[other] + tol && fhi >= bb.max[other] - tol;
+        // pocket's walls are bounded. A face ending exactly *tol* short of the body's edge
+        // reaches it, by a margin of round-off, so it reads so wherever the part sits.
+        let full_span =
+            flo <= bb.min[other] + tol + COORD_FLOOR && fhi >= bb.max[other] - tol - COORD_FLOOR;
         let interior = |i: usize, p: f64| {
             p - bb.min[i] > tol + COORD_FLOOR && bb.max[i] - p > tol + COORD_FLOOR
         };
@@ -688,7 +690,9 @@ fn riser_proposals(
         let Some([area, _]) = part.face_mass(f) else {
             continue;
         };
-        if cross <= 0.0 || area < area_floor {
+        // Below the floor by more than round-off: a riser exactly on it is one wherever the part
+        // sits.
+        if cross <= 0.0 || clears_threshold(area_floor, area) {
             continue;
         }
         let at_envelope = |z: f64| (z - bb.min[h]).abs() < tol || (z - bb.max[h]).abs() < tol;

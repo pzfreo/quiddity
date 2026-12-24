@@ -341,6 +341,16 @@ fn material_origin(part: &Part) -> Result<(f64, V3), FrameRefusal> {
 /// An axial part retains its explicit roll gauge; no unsupported second material axis is added.
 pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let part = part.recognition_part();
+    match frame_of(part) {
+        Err(FrameRefusal::UnmeasuredFace) => {
+            let copy = part.for_frame().ok_or(FrameRefusal::UnmeasuredFace)?;
+            frame_of(&copy)
+        }
+        frame => frame,
+    }
+}
+
+fn frame_of(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let (mass, origin) = material_origin(part)?;
     let frame = frame_about(part, origin)?;
     // An open shell can have a volume and still no centre: about this one there is none.
