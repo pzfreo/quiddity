@@ -352,7 +352,17 @@ pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
 /// A pass stopped short has not met every line, and a line unresolved further on would have
 /// left the volume unanswered:
 /// the first pass is finished before an at-most answer stands on it.
+///
+/// With *limit* 0 several solids are first asked one by one: their union leaves the probe empty
+/// exactly if each of them does, and one solid can be measured beside curved faces where a
+/// union cannot. Where one gives no answer, or has a face lines cannot meet, the union is asked.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
+    if limit == 0.0
+        && let Some(members) = solid.members.as_deref().filter(|m| !m.is_empty())
+        && (members.iter()).all(|m| m.rays().intersectable && fills_at_most(m, probe, 0.0))
+    {
+        return true;
+    }
     if let Some(pair) = curved::BallSector::of(solid, probe) {
         return pair
             .volume()
@@ -3774,6 +3784,44 @@ pub(crate) mod tests {
                 common_volume(&body, &opening).is_none_or(|v| v == 0.),
                 "{name}"
             );
+        }
+    }
+
+    fn corner_wedge() -> crate::Part {
+        flat_prism_part(&[[3.2, 3.2], [4., 3.2], [3.2, 4.]], 3.2, 4.)
+    }
+
+    #[test]
+    fn a_wedge_beside_a_ball_is_empty_whatever_lies_far_away() {
+        // Every point of the wedge is more than 5.5 from the centre of the radius 5 ball.
+        let wedge = corner_wedge();
+        let probe = Probe::Solid(RayCaster::for_solid(&wedge, 0));
+        let far = box_part([100.; 3], [101.; 3]);
+        let mut part = compound([test_ball([0.; 3], 5.), far]);
+        let all = |p: &crate::Part| fills_at_most(&Classifier::new(p), &probe, 0.);
+        assert!(all(&part));
+        // Lines cannot meet a face of the far block: that solid is not proved to stay out.
+        part.faces[1].surface = Surface::Other { kind: "TEST" };
+        assert!(!all(&part));
+    }
+
+    #[test]
+    fn a_wedge_that_solids_share_is_not_empty() {
+        let wedge = corner_wedge();
+        let probe = Probe::Solid(RayCaster::for_solid(&wedge, 0));
+        let block = |x0, x1| box_part([x0, 3., 3.], [x1, 5., 5.]);
+        for parts in [
+            // The same block twice, blocks that overlap or meet inside the wedge, and one that
+            // is the wedge itself.
+            [block(3., 5.), block(3., 5.)],
+            [block(3., 3.5), block(3.3, 5.)],
+            [block(3., 3.5), block(3.5, 5.)],
+            [corner_wedge(), corner_wedge()],
+            [test_ball([0.; 3], 7.), test_ball([0.; 3], 7.)],
+            [test_ball([0.; 3], 5.6), block(20., 21.)],
+        ] {
+            let part = compound(parts);
+            assert!(!fills_at_most(&Classifier::new(&part), &probe, 0.));
         }
     }
 
