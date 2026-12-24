@@ -229,3 +229,119 @@ fn evidence_step_levels_and_risers_match_the_documents() {
         parts.len()
     );
 }
+
+/// Faces 7 and 10 of this part cover exactly the 15% of the cross-section a full-width riser
+/// needs, in the part's own frame. Rounding must not decide: they are risers wherever it sits.
+#[test]
+fn a_riser_exactly_on_its_area_floor_is_one_in_every_position() {
+    let p = part("parts/passages/bda5cdaafd5da2cf.step.gz");
+    let frame = quiddity::frames::infer_part_frame(&p).unwrap();
+    let p = p.transformed(&frame.normalisation()).unwrap();
+    let risers = |p: &quiddity::Part| -> BTreeSet<Vec<usize>> {
+        let found = quiddity::features::recognise(p);
+        found.defining["risers"].iter().cloned().collect()
+    };
+    let expected = risers(&p);
+    for face in [7, 10] {
+        assert!(expected.contains(&vec![face]), "{expected:?}");
+    }
+    let mut seed = 0.417_f64;
+    let mut random = || {
+        seed = (seed * 997.13 + 0.317).fract();
+        2. * seed - 1.
+    };
+    for size in [1e-9, 1e-7, 1e-3, 1., 1_000.] {
+        for _ in 0..8 {
+            let to = [random(), random(), random()].map(|r| size * r);
+            let moved = p.transformed(&[
+                [1., 0., 0., to[0]],
+                [0., 1., 0., to[1]],
+                [0., 0., 1., to[2]],
+            ]);
+            assert_eq!(risers(&moved.unwrap()), expected, "{to:?}");
+        }
+    }
+}
+
+/// A block 40 x 32.25 x 20 with a step 10 high on x < 20, whose top stops *gap* short of the
+/// block's y = 32.25 side. Faces: 0 bottom, 1 step top, 2 lower top, 3 the riser (x = 20),
+/// 4 the step's y side, 5 x = 40, 6 y = 32.25, 7 y = 0, 8 x = 0.
+fn step_short_of_a_side(gap: f64) -> quiddity::Part {
+    let (e, w) = (32.25, 32.25 - gap);
+    let points = [
+        [0., 0., 0.],
+        [40., 0., 0.],
+        [40., e, 0.],
+        [0., e, 0.],
+        [40., 0., 10.],
+        [40., e, 10.],
+        [0., e, 10.],
+        [20., 0., 10.],
+        [20., w, 10.],
+        [0., w, 10.],
+        [0., 0., 20.],
+        [20., 0., 20.],
+        [20., w, 20.],
+        [0., w, 20.],
+    ];
+    let faces = [
+        vec![0, 3, 2, 1],
+        vec![10, 11, 12, 13],
+        vec![7, 4, 5, 6, 9, 8],
+        vec![7, 8, 12, 11],
+        vec![8, 9, 13, 12],
+        vec![1, 2, 5, 4],
+        vec![2, 3, 6, 5],
+        vec![0, 1, 4, 7, 11, 10],
+        vec![10, 13, 9, 6, 3, 0],
+    ];
+    quiddity::features::support_patches::polygon_part(&points, &faces, true).unwrap()
+}
+
+/// A step wall is a riser only when it crosses its whole body, to within 0.5 mm. Ending 0.499
+/// or exactly 0.5 mm short of a side (31.75 against 32.25) it does, 0.51 short it does not,
+/// wherever the part sits: rounding must not decide. The wall covers about 49% of the
+/// cross-section, so the 15% area floor plays no part. 31.75 and 32.25 lie either side of 32,
+/// so a shift of 1e-10 rounds them differently.
+#[test]
+fn a_riser_ending_exactly_its_margin_short_of_a_side_is_one_in_every_position() {
+    let risers = |p: &quiddity::Part| -> Vec<Vec<usize>> {
+        levels::risers_with_faces(p, &levels::RiserOptions::default())
+            .into_iter()
+            .map(|r| r.faces)
+            .collect()
+    };
+    let mut shifts: Vec<[f64; 3]> = vec![[0.; 3]];
+    for d in [
+        [1., 0., 0.],
+        [0., 1., 0.],
+        [0., 0., 1.],
+        [1., 1., 1.],
+        [1., -1., 0.],
+        [0., 1., -1.],
+    ] {
+        for size in [1e-10, -1e-10] {
+            shifts.push(d.map(|c| c * size));
+        }
+    }
+    shifts.extend([
+        [1e-3, -2e-3, 3e-3],
+        [1.25, -3.5, 0.75],
+        [-750.3, 412.9, 96.1],
+        [1000., 1000., 1000.],
+    ]);
+    for (gap, counts) in [(0.499, true), (0.5, true), (0.51, false)] {
+        let p = step_short_of_a_side(gap);
+        let want: Vec<Vec<usize>> = if counts { vec![vec![3]] } else { vec![] };
+        for to in &shifts {
+            let moved = p
+                .transformed(&[
+                    [1., 0., 0., to[0]],
+                    [0., 1., 0., to[1]],
+                    [0., 0., 1., to[2]],
+                ])
+                .unwrap();
+            assert_eq!(risers(&moved), want, "gap {gap}, moved by {to:?}");
+        }
+    }
+}

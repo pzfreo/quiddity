@@ -2257,6 +2257,26 @@ impl Part {
         {
             return false;
         }
+        // A whole ball closes by itself. With no seam written, its bounds are only points. They
+        // must lie on the sphere, as nearly as the file states and round-off at that distance
+        // from the origin allows.
+        if let &[f] = faces
+            && let Surface::Sphere { frame, radius } = self.faces[f].surface
+            && !self.faces[f].loops.is_empty()
+            && self.faces[f].loops.iter().all(|lp| lp.edges.is_empty())
+        {
+            let stated = self
+                .file_uncertainty
+                .filter(|x| x.is_finite() && *x >= 0.)
+                .unwrap_or(0.);
+            return self.faces[f].loops.iter().all(|lp| {
+                lp.vertex.is_some_and(|p| {
+                    let roundoff = 16. * f64::EPSILON * geom::norm(p).max(geom::norm(frame.origin));
+                    (geom::dist(p, frame.origin) - radius).abs()
+                        <= stated + geom::COORD_FLOOR + roundoff
+                })
+            });
+        }
         let mut uses: std::collections::BTreeMap<usize, Vec<(usize, bool)>> = Default::default();
         for &f in faces {
             for lp in &self.faces[f].loops {

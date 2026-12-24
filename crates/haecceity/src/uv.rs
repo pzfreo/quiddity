@@ -523,95 +523,24 @@ impl Part {
         Some((outer, shifts))
     }
 
-    /// ∮ (x dy − y dx)/2, ∮ x² dy/2 and −∮ y² dx/2 along one edge in the plane of *frame*, by
-    /// Gauss–Legendre quadrature on short pieces of the exact curve.
-    fn edge_moments(
-        &self,
-        edge: usize,
-        forward: bool,
-        frame: &crate::geom::Frame,
-    ) -> (f64, f64, f64) {
-        const NODES: [(f64, f64); 8] = [
-            (-0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
-            (-0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
-            (-0.525_532_409_916_329, 0.313_706_645_877_887_3),
-            (-0.183_434_642_495_649_8, 0.362_683_783_378_362),
-            (0.183_434_642_495_649_8, 0.362_683_783_378_362),
-            (0.525_532_409_916_329, 0.313_706_645_877_887_3),
-            (0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
-            (0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
-        ];
-        let ed = &self.edges[edge];
-        let (mut t0, mut t1) = crate::sampling::edge_interval(
-            &ed.curve,
-            ed.start,
-            ed.end,
-            ed.same_sense,
-            ed.is_closed(),
-        );
-        if !forward {
-            std::mem::swap(&mut t0, &mut t1);
+    /// build123d's `Face.center()`: the area centroid of a planar face, `None` where
+    /// [`Part::face_moments`] is; otherwise the surface point at the middle of the face's
+    /// parameter range.
+    pub fn face_centre(&self, face: usize) -> Option<V3> {
+        let surface = &self.faces[face].surface;
+        if matches!(surface, Surface::Plane { .. }) {
+            return self.face_moments(face).map(|m| m.centroid);
         }
-        let pieces = match ed.curve {
-            crate::geom::Curve::Line { .. } => 1,
-            _ => 32,
-        };
-        let local = |t: f64| {
-            let l = frame.to_local(ed.curve.value(t));
-            (l[0], l[1])
-        };
-        let (mut a, mut mx, mut my) = (0.0, 0.0, 0.0);
-        for k in 0..pieces {
-            let (lo, hi) = (
-                t0 + (t1 - t0) * k as f64 / pieces as f64,
-                t0 + (t1 - t0) * (k + 1) as f64 / pieces as f64,
-            );
-            let (half, centre) = (0.5 * (hi - lo), 0.5 * (hi + lo));
-            let h = 1e-6 * half.abs().max(1e-12);
-            for (x, w) in NODES {
-                let t = centre + half * x;
-                let (px, py) = local(t);
-                let (p1, p0) = (local(t + h), local(t - h));
-                let (dx, dy) = ((p1.0 - p0.0) / (2.0 * h), (p1.1 - p0.1) / (2.0 * h));
-                let weight = w * half;
-                a += weight * 0.5 * (px * dy - py * dx);
-                mx += weight * 0.5 * px * px * dy;
-                my -= weight * 0.5 * py * py * dx;
-            }
-        }
-        (a, mx, my)
+        let (u0, u1, v0, v1) = self.uv_bounds(face)?;
+        Some(surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)))
     }
 
-    /// build123d's `Face.center()`: the area centroid of a planar face, otherwise the surface
-    /// point at the middle of the face's parameter range.
-    pub fn face_centre(&self, face: usize) -> Option<V3> {
-        let f = &self.faces[face];
-        let Surface::Plane { frame } = f.surface else {
-            let (u0, u1, v0, v1) = self.uv_bounds(face)?;
-            return Some(f.surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)));
-        };
-        // Green's theorem along each loop's exact edge curves, in plane coordinates; the largest
-        // loop is the outer boundary and the rest are holes in it (loop orientation is not
-        // relied on). Polyline shoelaces would carry the samples' chord error.
-        let mut loops: Vec<(f64, f64, f64)> = f
-            .loops
-            .iter()
-            .filter(|lp| !lp.edges.is_empty())
-            .map(|lp| {
-                let (mut a, mut mx, mut my) = (0.0, 0.0, 0.0);
-                for &(e, forward) in &lp.edges {
-                    let (da, dmx, dmy) = self.edge_moments(e, forward, &frame);
-                    (a, mx, my) = (a + da, mx + dmx, my + dmy);
-                }
-                (a.abs(), mx / a, my / a)
-            })
-            .collect();
-        loops.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let (outer, holes) = loops.split_first()?;
-        let area = outer.0 - holes.iter().map(|h| h.0).sum::<f64>();
-        let cx = (outer.0 * outer.1 - holes.iter().map(|h| h.0 * h.1).sum::<f64>()) / area;
-        let cy = (outer.0 * outer.2 - holes.iter().map(|h| h.0 * h.2).sum::<f64>()) / area;
-        Some(frame.to_world([cx, cy, 0.0]))
+    /// A point to look for the face at: its centre, or where holes that overlap leave a flat face
+    /// without one, the centre recognition reads. That one is not a measurement: only for
+    /// callers that check the point is on the face.
+    pub(crate) fn centre_to_try(&self, face: usize) -> Option<V3> {
+        self.face_centre(face)
+            .or_else(|| self.recognition_part().face_centre(face))
     }
 
     /// The face's trimmed region in parameter space.
