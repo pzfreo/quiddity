@@ -1224,8 +1224,9 @@ impl Part {
         let Surface::Freeform { surface: s, .. } = &fc.surface else {
             return None;
         };
-        // One or two seams, each perhaps split once.
-        if seams.len() > 4 {
+        // One or two seams, each perhaps split once. A slit has no twins, and
+        // leaves nothing to choose.
+        if seams.iter().filter(|seam| seam.1.is_some()).count() > 4 {
             return None;
         }
         // A file that allows more than this contradicts itself here.

@@ -2195,16 +2195,19 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
         for file in [edit(&file, start, &moved), edit(&file, line, &bent)] {
             // Its own uncertainty is 2e-5 mm. A looser one allows 0.01 mm.
             for (file, limit) in [(loose(&file), 1e-3), (file, 1e-5)] {
+                let strays = order != pair && limit == 1e-5 && off.abs() >= limit;
                 match mass(&file) {
                     Some([area, _]) if off.abs() < limit => {
                         relative(area, 72.288_343_595_896, 1e-12);
                     }
-                    None if off.abs() >= limit => {}
+                    None if off.abs() >= limit && !strays => {}
                     // One case only: the preferred curve itself strays from the
                     // 3D edge by more than the file allows. Then no pcurve
                     // bounds the face, and its 3D edges are projected, as in
                     // 0.7.3: 72.288337923 for 72.288343596, 7.8e-8 low.
-                    Some([area, _]) => relative(area, 72.288_343_595_896, 1e-7),
+                    Some([area, _]) if strays => {
+                        relative(area, 72.288_343_595_896, 1e-7);
+                    }
                     got => panic!("{off} off gives {got:?}"),
                 }
             }
@@ -2224,6 +2227,93 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
         off = edit(&off, &point("0."), &point("1.E-07"));
     }
     relative(mass(&off).unwrap()[0], 9.326_235_699_410, 1e-12);
+}
+
+/// A slit is walked out and back like a seam, but has one pcurve. It counts
+/// for nothing, however many edges it has: five were once too many.
+#[test]
+fn a_slit_of_five_edges_leaves_a_closed_spline_its_area() {
+    let head = include_str!("fixtures/lemon-rims-from-tips.step");
+    let mut file = head[..head.find("#21=").unwrap()].to_owned();
+    let mut next = 100;
+    let mut add = |entity: String| {
+        next += 1;
+        file += &format!("#{next}={entity};\n");
+        next
+    };
+    let ids = |ids: &[usize]| {
+        let ids: Vec<_> = ids.iter().map(|id| format!("#{id}")).collect();
+        ids.join(",")
+    };
+    // A square tube of side 2, its knots uneven along the axis: on the wall
+    // x = 1 and for u over 0.1, y = 2v - 1 and z = 1 + (u - 0.1) / 1.9.
+    let mut rows = Vec::new();
+    for z in [0., 1., 2.] {
+        let row = [(1., -1.), (1., 1.), (-1., 1.), (-1., -1.), (1., -1.)]
+            .map(|(x, y)| add(format!("CARTESIAN_POINT('',({x:?},{y:?},{z:?}))")));
+        rows.push(format!("({})", ids(&row)));
+    }
+    let tube = add(format!(
+        "B_SPLINE_SURFACE_WITH_KNOTS('',1,1,({}),.UNSPECIFIED.,.F.,.T.,.F.,\
+         (2,1,2),(2,1,1,1,2),(0.,0.1,2.),(0.,1.,2.,3.,4.),.UNSPECIFIED.)",
+        rows.join(",")
+    ));
+    // The outline of 1.6 in u by 0.6 in v, and the slit into it from P.
+    let uv: [(f64, f64); 10] = [
+        (0.2, 0.2),
+        (0.2, 0.5),
+        (0.5, 0.5),
+        (0.7, 0.5),
+        (0.9, 0.5),
+        (1.1, 0.5),
+        (1.3, 0.5),
+        (0.2, 0.8),
+        (1.8, 0.8),
+        (1.8, 0.2),
+    ];
+    let lift = |(u, v): (f64, f64)| [1., 2. * v - 1., 1. + (u - 0.1) / 1.9];
+    let points = uv.map(|p| {
+        let [x, y, z] = lift(p);
+        add(format!("CARTESIAN_POINT('',({x:?},{y:?},{z:?}))"))
+    });
+    let vertices = points.map(|p| add(format!("VERTEX_POINT('',#{p})")));
+    let mut edge = |from: usize, to: usize| {
+        let ends =
+            [from, to].map(|i| add(format!("CARTESIAN_POINT('',({:?},{:?}))", uv[i].0, uv[i].1)));
+        let mut line = |ends: [usize; 2]| {
+            add(format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',1,({}),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)",
+                ids(&ends)
+            ))
+        };
+        let (flat, spatial) = (line(ends), line([points[from], points[to]]));
+        let flat = add(format!("DEFINITIONAL_REPRESENTATION('',(#{flat}),#30)"));
+        let flat = add(format!("PCURVE('',#{tube},#{flat})"));
+        let curve = add(format!(
+            "SURFACE_CURVE('',#{spatial},(#{flat}),.PCURVE_S1.)"
+        ));
+        add(format!(
+            "EDGE_CURVE('',#{},#{},#{curve},.T.)",
+            vertices[from], vertices[to]
+        ))
+    };
+    let outline = [(0, 1), (1, 7), (7, 8), (8, 9), (9, 0)].map(|(a, b)| edge(a, b));
+    let slit = [1, 2, 3, 4, 5].map(|i| edge(i, i + 1));
+    let out = slit.iter().map(|&e| (e, 'T'));
+    let back = slit.iter().rev().map(|&e| (e, 'F'));
+    let uses: Vec<_> = [(outline[0], 'T')]
+        .into_iter()
+        .chain(out)
+        .chain(back)
+        .chain(outline[1..].iter().map(|&e| (e, 'T')))
+        .map(|(e, sense)| add(format!("ORIENTED_EDGE('',*,*,#{e},.{sense}.)")))
+        .collect();
+    let edges = add(format!("EDGE_LOOP('',({}))", ids(&uses)));
+    let bound = add(format!("FACE_BOUND('',#{edges},.T.)"));
+    let face = add(format!("ADVANCED_FACE('',(#{bound}),#{tube},.T.)"));
+    file += &format!("#21=OPEN_SHELL('',(#{face}));\nENDSEC;\nEND-ISO-10303-21;\n");
+    let part = haecceity::read_step(file.as_bytes()).unwrap();
+    relative(part.face_mass(0).unwrap()[0], 1.2 * 1.6 / 1.9, 1e-12);
 }
 
 /// A tip left open within the file's uncertainty hides little of a face, but
