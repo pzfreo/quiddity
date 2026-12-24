@@ -871,3 +871,24 @@ fn a_frame_over_a_narrow_knot_span_keeps_to_the_integration_budget() {
         }
     }
 }
+
+/// #862. Where another face has no area either there is no frame, and no copy is made for one.
+#[test]
+fn a_second_unmeasured_face_beside_a_narrow_knot_span_leaves_no_frame() {
+    use quiddity::kernel::{brep::Part, geom::Surface};
+    let bar = quiddity::read_step_file(std::path::Path::new(NARROW_SPAN)).unwrap();
+    let bar = Part::new(bar.faces, bar.edges, bar.solids);
+    assert!(bar.for_frame().is_some());
+    let mut faces = bar.faces;
+    let Surface::Plane { frame } = faces[5].surface else {
+        panic!("the wall under the round top")
+    };
+    faces[5].surface = Surface::Cylinder { frame, radius: 0. };
+    let part = Part::new(faces, bar.edges, bar.solids);
+    assert!(part.face_mass(5).is_none());
+    assert!(part.for_frame().is_none());
+    assert_eq!(
+        infer_part_frame(&part).unwrap_err(),
+        FrameRefusal::UnmeasuredFace
+    );
+}
