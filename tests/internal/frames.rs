@@ -759,3 +759,115 @@ fn a_face_with_an_area_but_no_public_moments_keeps_its_frame_and_scale() {
     assert!((skin.area.unwrap() - 6000.075).abs() < 1e-3);
     assert_eq!(skin.normal, None);
 }
+
+/// A bar 7.3 mm long with a step and a half-round top, radius 1.5 mm. The top is a spline with a
+/// narrow knot span, and the front edge of the bottom has parameter curves as its master.
+const NARROW_SPAN: &str = "tests/fixtures/narrow_knot_span_bar.step";
+
+/// The bar's profile, its volume, the area of its top and that of the whole solid.
+fn bar_sizes() -> [f64; 4] {
+    let (radius, length) = (1.5_f64, 7.3);
+    let profile = 14. + std::f64::consts::FRAC_PI_2 * radius.powi(2);
+    let top = std::f64::consts::PI * radius * length;
+    [
+        profile,
+        profile * length,
+        top,
+        2. * profile + top + 14. * length,
+    ]
+}
+
+fn assert_bar_frame(frame: &PartFrame, at: &Placement) {
+    // The centres of the two blocks and the half round, by area of the profile.
+    let profile = bar_sizes()[0];
+    let origin = [13.75 / profile, 3.65, -21.25 / profile];
+    assert!(
+        largest_difference(frame.origin, apply(at, origin, true)) < 1e-9,
+        "{frame:?}"
+    );
+}
+
+/// #862. The top has no area and the solid no volume, but the part has its frame.
+#[test]
+fn a_face_with_a_narrow_knot_span_leaves_the_part_its_frame() {
+    let part = quiddity::read_step_file(std::path::Path::new(NARROW_SPAN)).unwrap();
+    let nothing_measured = |part: &quiddity::kernel::brep::Part| {
+        assert!(part.face_mass(0).is_none() && part.face_moments(0).is_none());
+        assert!(part.face_projected_moments(0, [0., 0., 1.]).is_none());
+        assert!(part.solid_mass(0).is_none() && part.solid_mass_open_ok(0).is_none());
+        assert!(part.solid_mass_for_key(0).is_none() && part.solid_inertia(0).is_none());
+        assert!(part.volume_centroid().is_none());
+    };
+    let moved = part.transformed(&generic_motion()).unwrap();
+    // The copy for the frame leaves nothing behind on the part or on its recognition view.
+    for (part, at) in [(&part, IDENTITY), (&moved, generic_motion())] {
+        for part in [part, part.recognition_part()] {
+            nothing_measured(part);
+            assert_bar_frame(&infer_part_frame(part).unwrap(), &at);
+            nothing_measured(part);
+        }
+    }
+}
+
+/// #862. What the frame's copy measured is in no document: no area, volume or body key. The same
+/// bar without the narrow span has them all, and the same frame, level and plate.
+#[test]
+fn nothing_measured_for_the_frame_is_published() {
+    fn numbers(value: &serde_json::Value, out: &mut Vec<f64>) {
+        match value {
+            serde_json::Value::Number(n) => out.extend(n.as_f64()),
+            serde_json::Value::Array(a) => a.iter().for_each(|v| numbers(v, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|v| numbers(v, out)),
+            _ => {}
+        }
+    }
+    let [_, volume, top, area] = bar_sizes();
+    let narrow = std::fs::read_to_string(NARROW_SPAN).unwrap();
+    let plain = narrow.replace(",0.3,0.301,", ",0.3,0.35,");
+    assert_ne!(plain, narrow);
+    let options = quiddity::RecognitionOptions::default();
+    let read = |text: &str| {
+        let part = quiddity::kernel::step::read_step(text.as_bytes()).unwrap();
+        let found = quiddity::recognise_with(&part, &options);
+        let evidence = [false, true].map(|framed| {
+            serde_json::to_value(quiddity::evidence_with(&part, framed, &options).unwrap()).unwrap()
+        });
+        let document = quiddity::recognition::document(&found, part.faces.len());
+        let mut printed = Vec::new();
+        numbers(&serde_json::to_value(&document).unwrap(), &mut printed);
+        numbers(&serde_json::to_value(&found).unwrap(), &mut printed);
+        evidence.iter().for_each(|e| numbers(e, &mut printed));
+        let shapes = document
+            .records
+            .iter()
+            .map(|r| (r.family.clone(), r.faces.clone()));
+        let shapes: Vec<_> = shapes.filter(|(_, faces)| *faces != [0]).collect();
+        let has = |want: f64| printed.iter().any(|x| (x - want).abs() < 1e-6 * want);
+        (shapes, [volume, top, area].map(has))
+    };
+    let (shapes, printed) = read(&narrow);
+    let (plain_shapes, plain_printed) = read(&plain);
+    assert_eq!(plain_printed, [true; 3]);
+    assert_eq!(printed, [false; 3]);
+    assert_eq!(shapes, plain_shapes);
+}
+
+/// #862. The caller's integration budget holds for the walk that only the frame needs.
+#[test]
+fn a_frame_over_a_narrow_knot_span_keeps_to_the_integration_budget() {
+    let part = quiddity::read_step_file(std::path::Path::new(NARROW_SPAN)).unwrap();
+    let part = part.recognition_part();
+    let work = part.for_frame().unwrap().with_integration_budget(u64::MAX);
+    let work = work.integration_budget().unwrap().work.clone();
+    let others = *work[1..].iter().max().unwrap();
+    assert!(work[0] > others, "{work:?}");
+    for (limit, framed) in [(work[0], true), (work[0] - 1, false), (others, false)] {
+        let bounded = part.with_integration_budget(limit);
+        assert!(bounded.integration_budget().unwrap().refused.is_empty());
+        match infer_part_frame(&bounded) {
+            Ok(frame) if framed => assert_bar_frame(&frame, &IDENTITY),
+            Err(FrameRefusal::IntegrationBudget) if !framed => {}
+            other => panic!("{limit}: {other:?}"),
+        }
+    }
+}
