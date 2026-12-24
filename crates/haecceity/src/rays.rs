@@ -489,6 +489,9 @@ impl<'a> RayCaster<'a> {
     /// line that only touches a face at its boundary (a double root on an edge, as along the
     /// circle where a blend meets a face tangentially) meets it at that one point and does not
     /// pass through it: whatever the line crosses there belongs to the faces across the edge.
+    ///
+    /// Exactly on an edge, either face, both or neither may report the hit: each reads the point by
+    /// its own rounding. [`Self::hits`] is the one to ask there.
     pub fn trimmed_hits(&self, origin: V3, dir: V3, t_max: f64) -> Option<Vec<Hit>> {
         let on_trim = |c: &Crossing| match c.contact {
             Contact::Edge { inside } => {

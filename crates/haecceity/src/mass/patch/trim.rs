@@ -464,6 +464,37 @@ fn isoparametric(c: &Curve) -> bool {
 }
 
 impl Part {
+    /// A copy whose frame stands in for the part's where only a narrow knot span keeps a face from
+    /// being measured (#862): there the copy walks the face all the same. What it measures can
+    /// depend on the edge a loop starts at, so nothing but the frame may be taken from it. `None`
+    /// where the part has no such face, or where another face of its solids has no mass either.
+    /// An integration budget holds for each face of the copy too, but the part's
+    /// [`Part::integration_budget`] does not count the copy's work.
+    #[doc(hidden)]
+    pub fn for_frame(&self) -> Option<Part> {
+        let unmeasured = |&face: &usize| self.raw_face_terms(face).is_none();
+        let narrow = |&face: &usize| {
+            matches!(&self.faces[face].surface, Surface::Freeform { surface, .. } if has_narrow_band(surface))
+                && self.declared_boundary(face).is_none()
+        };
+        let faces: Vec<_> = (0..self.faces.len())
+            .filter(|face| narrow(face) && unmeasured(face))
+            .collect();
+        let mut others = self.solids.iter().flat_map(|solid| &solid.faces);
+        if faces.is_empty() || others.any(|face| !faces.contains(face) && unmeasured(face)) {
+            return None;
+        }
+        let mut copy = self.copy_integral_source();
+        copy.only_for_frame = true;
+        for face in faces {
+            copy.cache[face] = Default::default();
+        }
+        Some(match self.integration_budget() {
+            Some(budget) => copy.with_integration_budget(budget.limit),
+            None => copy,
+        })
+    }
+
     pub(in crate::mass) fn trim_grid(
         &self,
         face: usize,
@@ -482,7 +513,8 @@ impl Part {
             return None;
         }
         let guarded = || {
-            has_narrow_band(s).then(|| Grid {
+            let guarded = boundary.is_some() || !self.only_for_frame;
+            (guarded && has_narrow_band(s)).then(|| Grid {
                 rim: if boundary.is_none() {
                     rim::Rim::checked(self, face, s)
                 } else {

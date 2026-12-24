@@ -78,6 +78,8 @@ mod section_recess_publication;
 mod section_recesses;
 #[path = "shared_analysis.rs"]
 mod shared_analysis;
+#[path = "split_arcs.rs"]
+mod split_arcs;
 #[path = "spoked_rim.rs"]
 mod spoked_rim;
 #[path = "support_patches.rs"]

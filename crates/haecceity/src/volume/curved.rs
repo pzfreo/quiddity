@@ -138,7 +138,7 @@ pub(super) fn axes(a: &Side<'_>, b: &Side<'_>, probe: &Probe<'_>, inset: f64) ->
 // A planar control net has no isolated interior support point. Its trim
 // already supplies the extrema. A sampled maximum on a general spline (also
 // used for surfaces of revolution) cannot certify a slab empty.
-fn planar(s: &crate::nurbs::NurbsSurface) -> bool {
+pub(super) fn planar(s: &crate::nurbs::NurbsSurface) -> bool {
     let p = s.control_points[0][0];
     let points = || s.control_points.iter().flatten().map(|&q| sub(q, p));
     let Some(u) = points().find_map(unit) else {
@@ -400,18 +400,24 @@ fn rim_contacts((p, u, v): (V3, V3, V3), face: &Surface, z: V3, hs: &mut Vec<f64
     Some(())
 }
 
-pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64>) -> Option<()> {
+/// Adds the heights along *z* where a section of the side's curved faces can turn. False when
+/// some face's are not known: a curved spline, or a cone or torus across *z*.
+pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64>) -> bool {
+    let mut known = true;
     for e in &side.edges {
         let Some(curve) = e.curve else { continue };
         if matches!(curve, Curve::Nurbs(_)) {
             continue;
         }
-        let (p, u, v) = conic(curve)?;
+        let Some((p, u, v)) = conic(curve) else {
+            known = false;
+            continue;
+        };
         let r = dot(z, u).hypot(dot(z, v));
         hs.extend([dot(p, z) - r, dot(p, z) + r]);
         if r > PARALLEL {
             for face in faces(other) {
-                rim_contacts((p, u, v), face, z, hs)?;
+                known &= rim_contacts((p, u, v), face, z, hs).is_some();
             }
             for &(n, d, ..) in &other.planes {
                 if let Some(ps) = intersections(curve, n, d) {
@@ -453,10 +459,14 @@ pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64
                 continue;
             }
             Surface::Freeform { ref surface, .. } if planar(surface) => continue,
-            _ => return None,
+            _ => {
+                known = false;
+                continue;
+            }
         };
         if !matches!(s, Surface::Sphere { .. }) && norm(cross(c.z, z)) > PARALLEL {
-            return None;
+            known = false;
+            continue;
         }
         let h = dot(c.origin, z);
         if minor > 0. {
@@ -483,7 +493,7 @@ pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64
             }
         }
     }
-    Some(())
+    known
 }
 
 pub(super) fn widths(
@@ -801,7 +811,8 @@ impl BallSector {
                 Surface::Torus { frame, .. } => Some(frame),
                 _ => None,
             })?;
-        let section = |r: &RayCaster<'_>| Section::of(&Side::of_solid(r, &r.bounds(), None), frame);
+        let section =
+            |r: &RayCaster<'_>| Section::of(&Side::of_solid(r, &r.bounds(), None, &[]), frame);
         let Section::Round {
             major,
             radius: minor,

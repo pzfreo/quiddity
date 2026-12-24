@@ -529,6 +529,7 @@
     "tests/fixtures/multi_solid/rounded_pocket.stp.gz": "b9fb3dff9de96b02a707ced50766055b4fc603d20f5619fbbc8777dad0417e00",
     "tests/fixtures/multi_solid/sphere_and_box.step.gz": "a1de70a1596008b30f71776fd3146f2ed349aa215924988d43d021acf7b509a1",
     "tests/fixtures/multi_solid/two_boxes.step.gz": "1883a75d8f8965f09ac22d64e21329c30a66389e7eedaffddbaaa870b8d9568e",
+    "tests/fixtures/narrow_knot_span_bar.step": "b623f12a92108556041a95de2b58ec5b98c5eb100637300bc2e5355381e01884",
     "tests/fixtures/nist_ctc_02_asme1_ap242-e2.stp.gz": "07d46072b0c80ea1545392b3c23a33ca50b9c6be76da3a87f8f53c3ecdf59aee",
     "tests/fixtures/nist_ftc_07_asme1_ap242-e2.stp.gz": "641c42c53a2b5c8ea79d15a99c5ee4fc7d511b9edcbc4970ffa25a7807370af4",
     "tests/fixtures/nonprincipal_37.step": "bdf987ad2a890562a733c0d6c29b2a0c62ad22540796271e8e514765064f7d70",
@@ -905,6 +906,8 @@
     "tests/fixtures/specify/spindle-sample.step.gz": "bc6dc3d52b6f7b3d544a92c8a2519250043ece53a0196b1a1286a6bef9432914",
     "tests/fixtures/spindle_flats.step": "b5b390ceae9f76d23da67d2d9fe8e8ee8fd2347137b5778787a33c98547892de",
     "tests/fixtures/spindle_plain.step": "edd539ffd9e05fedb63c15d7cfffd66567227a4b0432bd81680ba336905b5caf",
+    "tests/fixtures/split_arcs/README.md": "bbc63352faf40461912b002658b56e3836b08eb00d6035b8421dce137da0725e",
+    "tests/fixtures/split_arcs/split_arc_slots.step.gz": "dd32f851a66f54522846f3963bb7a958cbf70fbbbb29d67d80c4082636c8be9e",
     "tests/fixtures/split_coplanar_support.step": "084beaffe0fadc052dd7644d1556e2557a69616887adfede148a87c5a63aab32",
     "tests/fixtures/split_wall_slots.README.md": "9c229cea296d594daaa8e810ae279998c529ef4e25dc753f6cd9d0436b7d6992",
     "tests/fixtures/split_wall_slots.step.gz": "464169e65a0a0d99fa98d0608c705b175331aeed69ce1b5637a8331e32a05cf4",
@@ -983,9 +986,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "68a426ccce67ebb3a66b3c6925f35245110ce10265ec0d4a59bce12ff0148996",
+    "corpus_summary.json.gz": "9f4a7bc198426db9174af8f1c2e613ecbd61fd3227a2100bca2f3ea3eb71c253",
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "e4a3fca8f9b2f1b987c35f3e2af9630cae916114"
+  "source_commit": "1f53961e29285463a504aef98941c5ea0e8efafb"
 }
