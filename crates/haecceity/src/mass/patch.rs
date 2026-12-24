@@ -23,6 +23,59 @@ fn clamped(k: &[f64], p: usize) -> bool {
     p > 0 && k[0] == k[p] && k[n] == k[n + p] && (1..n).all(|i| k[i] < k[i + p])
 }
 
+/// Whether the normal of a clamped patch reverses, to within 26 degrees,
+/// between neighbouring points of a grid over all of it. This detects folds, it
+/// does not prove that there are none: true only sends the patch to its knot
+/// cells, which measure or refuse it, and false leaves it to the boundary walk.
+/// A knot span has 61 steps, or 7 if all its cells are proven to have no fold:
+/// one can then only run along a knot line. With these no point is at the
+/// middle of a span, where the tip of a narrow bend would turn in two halves.
+/// Points without a normal are skipped.
+fn folded(s: &NurbsSurface) -> bool {
+    let (p, q) = (s.degree_u, s.degree_v);
+    if !clamped(&s.knots_u, p) || !clamped(&s.knots_v, q) {
+        return false;
+    }
+    let (m, n) = (s.control_points.len() - p, s.control_points[0].len() - q);
+    let (ku, kv) = (&s.knots_u[p..=p + m], &s.knots_v[q..=q + n]);
+    let (mut steps_u, mut steps_v) = (vec![7; m], vec![7; n]);
+    for i in (0..m).filter(|&i| ku[i] < ku[i + 1]) {
+        for j in (0..n).filter(|&j| kv[j] < kv[j + 1]) {
+            let whole = [0., 0., 1., 1.];
+            let normals = local_cell(s, i, j).and_then(|(_, c)| Normals::on_panel(&c, whole));
+            if !normals.is_some_and(|n| n.clear(whole)) {
+                (steps_u[i], steps_v[j]) = (61, 61);
+            }
+        }
+    }
+    let grid = |k: &[f64], steps: &[i32]| -> Vec<f64> {
+        let spans = k.windows(2).zip(steps);
+        spans
+            .flat_map(|(k, &n)| {
+                (0..=n).map(move |i| k[0] + (k[1] - k[0]) * f64::from(i) / f64::from(n))
+            })
+            .collect()
+    };
+    let (low, high) = s.control_bounds();
+    let tiny = 1e-10 * geom::dist(low, high).powi(2) / ((ku[m] - ku[0]) * (kv[n] - kv[0]));
+    let vs = grid(kv, &steps_v);
+    let mut row = vec![[0.; 3]; vs.len()];
+    grid(ku, &steps_u).into_iter().any(|u| {
+        let mut last = [0.; 3];
+        vs.iter().zip(&mut row).any(|(&v, before)| {
+            let (_, du, dv) = s.value_and_partials(u, v);
+            let normal = geom::cross(du, dv);
+            if geom::norm(normal) <= tiny {
+                return false;
+            }
+            let normal = geom::scale(normal, 1. / geom::norm(normal));
+            let turn = geom::dot(normal, last).min(geom::dot(normal, *before));
+            (last, *before) = (normal, normal);
+            turn < -0.9
+        })
+    })
+}
+
 fn eligible(s: &NurbsSurface) -> bool {
     let uneven = |k: &[f64]| {
         let mut low = f64::INFINITY;
@@ -81,7 +134,15 @@ fn straight(points: impl Iterator<Item = V3>, a: V3, b: V3) -> bool {
     true
 }
 
-fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap: f64) -> bool {
+/// `closed` also accepts a side that returns to where it starts, or nearly.
+fn spatial_side(
+    s: &NurbsSurface,
+    side: usize,
+    edge: &Edge,
+    ascending: bool,
+    gap: f64,
+    closed: bool,
+) -> bool {
     let points = &s.control_points;
     let (nu, nv) = (points.len(), points[0].len());
     let (p, k, count) = if side.is_multiple_of(2) {
@@ -109,9 +170,9 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
         // Coincident ends do not determine the direction of a rim. Only a
         // whole turn in the matching sense can cover a closed spline side.
         if !clamped(c.knots(), c.degree())
-            || c.is_closed() != (a == b)
-            || c.is_closed()
-                && (!edge.is_closed()
+            || c.is_closed() != (a == b) && !(closed && a != b)
+            || a == b
+                && (!(closed || edge.is_closed())
                     || ascending != edge.same_sense
                     || c.control_points().iter().all(|&q| q == a))
         {
@@ -130,7 +191,7 @@ fn spatial_side(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool, gap
         {
             // Outside the narrow-band guard, preserve the established
             // closed-boundary walk and its rounding (e.g. string_post).
-            return !c.is_closed() || trim::has_narrow_band(s);
+            return closed || !c.is_closed() || trim::has_narrow_band(s);
         }
     }
     if start != a || end != b || !straight((0..count).map(point), a, b) {
@@ -227,7 +288,14 @@ impl Part {
                     for first in [1, 3] {
                         if edges.iter().enumerate().all(|(i, &(e, fwd))| {
                             let side = if i == 0 { first } else { 4 - first };
-                            spatial_side(s, side, &self.edges[e], (dir == (side == 1)) == fwd, 0.)
+                            spatial_side(
+                                s,
+                                side,
+                                &self.edges[e],
+                                (dir == (side == 1)) == fwd,
+                                0.,
+                                false,
+                            )
                         }) {
                             return Some(if dir { 1. } else { -1. });
                         }
@@ -235,10 +303,18 @@ impl Part {
                 }
             }
         }
-        if edges.len() != 4 || paths.is_some_and(|p| p.len() < 4) || !eligible(s) {
+        if edges.len() != 4 || paths.is_some_and(|p| p.len() < 4) {
             return None;
         }
-        self.match_sides(s, edges, boundary, paths)
+        let dir = self.match_sides(s, edges, boundary, paths, false);
+        if dir.is_some() && eligible(s) {
+            return dir;
+        }
+        // The boundary walk takes a layer beyond a fold with the wrong sign.
+        // On closed sides it is kept unless there is one.
+        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true))?;
+        let folded = *self.cache[face].folded.get_or_init(|| folded(s));
+        folded.then_some(dir)
     }
 
     /// Uniform spans can still have singular inverses. Keep clamping as a
@@ -264,7 +340,7 @@ impl Part {
         {
             return None;
         }
-        self.match_sides(s, &lp.edges, self.declared_boundary(face), paths)
+        self.match_sides(s, &lp.edges, self.declared_boundary(face), paths, false)
     }
 
     fn match_sides(
@@ -273,6 +349,7 @@ impl Part {
         edges: &[(usize, bool)],
         boundary: Option<&DeclaredBoundary>,
         paths: Option<&[(Curve, f64, f64)]>,
+        closed: bool,
     ) -> Option<f64> {
         let (u0, u1, v0, v1) = s.domain();
         let corners = [[u0, v0, 0.], [u1, v0, 0.], [u1, v1, 0.], [u0, v1, 0.]];
@@ -314,6 +391,7 @@ impl Part {
                         edge,
                         forward == fwd,
                         self.file_uncertainty().unwrap_or(0.),
+                        closed,
                     )
                 });
                 if matches && (0..4).all(|j| reached[j] || spatial[j]) {
@@ -696,7 +774,7 @@ impl Part {
         let mut found = None;
         for (from, to) in [(a, b), (b, a)] {
             let patch = strip(s, from, to)?;
-            if let Some(dir) = self.match_sides(&patch, edges, None, None) {
+            if let Some(dir) = self.match_sides(&patch, edges, None, None, false) {
                 if found.is_some() {
                     return None;
                 }
