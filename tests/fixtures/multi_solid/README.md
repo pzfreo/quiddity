@@ -11,3 +11,8 @@
   is inferred, so the document is not frame-refused.
 - `rounded_pocket.stp.gz` is a gzipped copy of
   xu9299/quiddity-rust@1d057424 reproducers/rounded-pocket-loop/original-start.stp, generated with Open CASCADE by the reporter of #823. Licence: Apache-2.0 (that repository's LICENSE at 1d057424).
+- `strip_beside_askew_stairs_closed_v.step` and its `_u` control (the same surface with u and v
+  exchanged) are original Quiddity fixtures under Apache-2.0, written from dimensions by a
+  standard-library Python script (#858). Three solids: a 40 x 20 x 30 block with a 3 x 45°
+  chamfer, a stair of eight steps turned askew to the file's axes, and an elliptic bar, semi-axes
+  20 and 12, height 40, whose side is one rational B-spline surface without a seam edge.

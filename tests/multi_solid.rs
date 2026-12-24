@@ -141,3 +141,41 @@ fn a_shell_with_every_sense_reversed_keeps_its_torus_fillet() {
     assert_eq!(fillets.len(), 1, "{fillets:?}");
     assert_eq!(fillets[0]["radius"], 3.0);
 }
+
+/// haecceity measures a spline side closed in v (#858); recognition still reads it as before, so
+/// the part gets no new frame, askew here, and the block beside it keeps its chamfer. The same
+/// solids with the side closed in u were always measured, and always had that frame.
+#[test]
+fn a_side_closed_in_v_is_measured_and_recognition_reads_it_as_before() {
+    let load = |name: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/multi_solid")
+            .join(name);
+        (
+            quiddity::kernel::step::read_step_file(&path).unwrap(),
+            run_path(&path).0,
+        )
+    };
+    let (part, document) = load("strip_beside_askew_stairs_closed_v.step");
+    let volume = std::f64::consts::PI * 20.0 * 12.0 * 40.0;
+    let (measured, _) = part.solid_mass(2).expect("the bar is measured");
+    assert!((measured - volume).abs() < 1e-9 * volume, "{measured}");
+    let side = part.solids[2].faces[0];
+    assert!(part.face_mass(side).is_some());
+    assert!(part.recognition_part().face_mass(side).is_none());
+    assert!(part.recognition_part().solid_mass(2).is_none());
+    let frame = serde_json::to_value(&document.frame).unwrap();
+    assert_eq!(frame["reason"], "unmeasured-face");
+    let families = |d: &RecognitionDocument, family: &str| {
+        d.records.iter().filter(|r| r.family == family).count()
+    };
+    assert_eq!(families(&document, "chamfers"), 1);
+    let (part, document) = load("strip_beside_askew_stairs_closed_u.step");
+    assert!((part.solid_mass(2).unwrap().0 - volume).abs() < 1e-9 * volume);
+    assert!(part.recognition_part().face_mass(side).is_some());
+    assert_eq!(
+        serde_json::to_value(&document.frame).unwrap()["status"],
+        "inferred"
+    );
+    assert_eq!(families(&document, "unmeasured_face_refusals"), 0);
+}

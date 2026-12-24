@@ -32,6 +32,8 @@ pub struct FaceDomain {
     whole: bool,
     /// Whether every loop ends where it began, not a turn away.
     closed: bool,
+    /// [`Part::strips_as_before`](crate::brep::Part), for recognition only.
+    before: bool,
 }
 
 fn range<'a>(
@@ -73,6 +75,7 @@ impl FaceDomain {
             scale,
             whole: false,
             closed,
+            before: false,
         }
     }
 
@@ -121,6 +124,9 @@ impl FaceDomain {
         let (umin, umax) = self.u_range;
         if pv && vmax - vmin >= TAU - 1e-9 {
             if !pu {
+                if self.before {
+                    return true;
+                }
                 let mut above = 0usize;
                 self.crossings_by_turn(v, |bc| above += usize::from(bc > u));
                 return above % 2 == 1;
@@ -722,8 +728,14 @@ impl Part {
                     })
                     .collect();
                 let mut turned = turned;
-                close_through_collapsed_side(&f.surface, closed, f.reversed, &mut turned);
-                Some(FaceDomain::scaled(&turned, closed, scale))
+                let before = self.strips_as_before;
+                if !before || closes_as_before(&f.surface, closed, f.reversed, &turned) {
+                    close_through_collapsed_side(&f.surface, closed, f.reversed, &mut turned);
+                }
+                Some(FaceDomain {
+                    before,
+                    ..FaceDomain::scaled(&turned, closed, scale)
+                })
             })
             .as_ref()
     }
@@ -2065,6 +2077,22 @@ fn close_through_pole(surface: &Surface, pts: &mut Vec<(f64, f64)>, reversed: bo
     };
     pts.extend(periodic_line(last.0, first.0, pole));
     pts.push(first);
+}
+
+/// Whether 0.7.3 closed the face too ([`Part::strips_as_before`](crate::brep::Part)): closed in
+/// u, a single loop, and the side on its left collapses to a point.
+fn closes_as_before(
+    surface: &Surface,
+    closed: (bool, bool),
+    reversed: bool,
+    loops: &[UvLoop],
+) -> bool {
+    let [lp] = loops else { return false };
+    let (Some(first), Some(last)) = (lp.points.first(), lp.points.last()) else {
+        return false;
+    };
+    let top = usize::from((last.0 > first.0) != reversed);
+    closed == (true, false) && crate::mass::collapsed_ends(surface).1[top].is_some()
 }
 
 /// A B-spline face closed in u but not in v (a spline sphere), or in v but not in u, with a
