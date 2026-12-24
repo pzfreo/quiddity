@@ -97,6 +97,9 @@ impl FaceDomain {
     /// The ray runs in +v. A periodic v needs a finite end outside the face's v range; a
     /// periodic u wraps every segment next to the point. A face closed in v but open in u
     /// casts in +u instead, as does one that spans both turns ([`Self::closed_both_ways`]).
+    ///
+    /// A point on a seam is on the face. One exactly on a rim or a hole's edge may read either
+    /// way, by rounding, as it may on the face across that edge: the two do not agree on it.
     pub fn contains(&self, u: f64, v: f64) -> bool {
         if self.whole {
             return true;
@@ -108,7 +111,9 @@ impl FaceDomain {
         let (umin, umax) = self.u_range;
         if pv && vmax - vmin >= TAU - 1e-9 {
             if !pu {
-                return self.crossing_parity(v.rem_euclid(TAU), u, f64::INFINITY);
+                let mut above = 0usize;
+                self.crossings_by_turn(v, |bc| above += usize::from(bc > u));
+                return above % 2 == 1;
             }
             if umax - umin >= TAU - 1e-9 {
                 return !self.closed || self.closed_both_ways(v, u);
@@ -191,28 +196,44 @@ impl FaceDomain {
     /// leaves room for a few sums, and on a torus 100 m across is still under the coordinate
     /// floor.
     fn closed_both_ways(&self, a: f64, b: f64) -> bool {
-        let snapped = |turns: f64| {
-            let near = turns.round();
-            if (turns - near).abs() < 1e-12 {
-                near
-            } else {
-                turns
-            }
-        };
         let (mut count, mut turns) = (0usize, 0.0);
+        self.crossings_by_turn(a, |bc| {
+            turns += snapped((bc - b) / TAU).floor();
+            count += 1;
+        });
+        // An odd count is a loop that does not quite close: not to be read.
+        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
+    }
+
+    /// Calls `hit` with the second coordinate of every crossing of the line at `a` with the
+    /// loops, `a` read on every turn. A line a rounding step off a seam meets both its uses or
+    /// neither ([`snapped`]).
+    fn crossings_by_turn(&self, a: f64, mut hit: impl FnMut(f64)) {
         for &s in self.index.candidates(a) {
+            // A loop that winds round ends a whole turn from where it began, and needs no
+            // closing piece here.
+            if s as usize >= self.index.closing {
+                continue;
+            }
             let [a0, b0, a1, b1] = self.index.segments[s as usize];
             // The line meets the segment on the whole turns from its lower end up to, not at,
             // its higher: there may be several, and an end shared with the next is met once.
             let (t0, t1) = (snapped((a0 - a) / TAU), snapped((a1 - a) / TAU));
             for k in t0.min(t1).ceil() as i64..t0.max(t1).ceil() as i64 {
-                let bc = b0 + (k as f64 - t0) / (t1 - t0) * (b1 - b0);
-                turns += snapped((bc - b) / TAU).floor();
-                count += 1;
+                hit(b0 + (k as f64 - t0) / (t1 - t0) * (b1 - b0));
             }
         }
-        // An odd count is a loop that does not quite close: not to be read.
-        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
+    }
+}
+
+/// A distance in turns, taken as a whole number of them within 1e-12 (see
+/// [`FaceDomain::closed_both_ways`]).
+fn snapped(turns: f64) -> f64 {
+    let near = turns.round();
+    if (turns - near).abs() < 1e-12 {
+        near
+    } else {
+        turns
     }
 }
 
@@ -2587,6 +2608,39 @@ mod tests {
         ] {
             assert_eq!(closed_v.contains(u, v), on, "({u}, {v})");
             assert_eq!(closed_u.contains(v, u), on, "({v}, {u})");
+        }
+    }
+
+    #[test]
+    fn strip_point_a_rounding_step_off_its_seam_edge() {
+        // Closed in v only, its seam edge anywhere: both uses are one line, and a point on it or
+        // a rounding step beside it is on the face between the ends and off it beyond them; so
+        // for two rims without a seam edge.
+        for at in [0.0, 1.0, 2.6, 5.9] {
+            let line = |from: f64, to: f64, u: f64| {
+                let points = (0..=9).map(move |k| from + (to - from) * f64::from(k) / 9.0);
+                points.map(move |v| (u, v)).collect::<Vec<_>>()
+            };
+            let mut seamed = line(at, at + TAU, 0.0);
+            seamed.extend((0..=9).map(|k| (f64::from(k) / 9.0, at + TAU)));
+            seamed.extend(line(at + TAU, at, 1.0));
+            seamed.extend((0..=9).map(|k| (1.0 - f64::from(k) / 9.0, at)));
+            let rims = vec![line(at, at + TAU, 0.0), line(at + TAU, at, 1.0)];
+            for d in [
+                domain(vec![seamed], (false, true)),
+                domain(rims, (false, true)),
+            ] {
+                for turn in [-TAU, 0.0, TAU] {
+                    let v = at + turn;
+                    for v in [v, v.next_down(), v.next_up(), v - 1e-15, v + 1e-15, v + 3.0] {
+                        assert!(d.contains(0.01, v) && d.contains(0.99, v), "{v:e} at {at}");
+                        assert!(
+                            !d.contains(-0.01, v) && !d.contains(1.01, v),
+                            "{v:e} at {at}"
+                        );
+                    }
+                }
+            }
         }
     }
 
