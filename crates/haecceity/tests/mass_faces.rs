@@ -2200,6 +2200,11 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
                         relative(area, 72.288_343_595_896, 1e-12);
                     }
                     None if off.abs() >= limit => {}
+                    // One case only: the preferred curve itself strays from the
+                    // 3D edge by more than the file allows. Then no pcurve
+                    // bounds the face, and its 3D edges are projected, as in
+                    // 0.7.3: 72.288337923 for 72.288343596, 7.8e-8 low.
+                    Some([area, _]) => relative(area, 72.288_343_595_896, 1e-7),
                     got => panic!("{off} off gives {got:?}"),
                 }
             }
