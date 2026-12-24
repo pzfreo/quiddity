@@ -660,6 +660,13 @@ Made for this repository, by the scripts of the review of #815:
 - `thin_fin_moments_lose_a_strip.step.gz`, `thin_fold_quarter_turn.step.gz`, `tube_rims_miss_closing.step.gz`, `thin_hairpin_far_away.step.gz` — a fin 0.02 mm thick on a trimmed skin, a quarter turn of a fold 0.01 mm wide, a tube whose surface misses closing by 1e-8 mm, and a hairpin 0.03 mm thick, 400 mm from the origin. Made for these tests.
 - `thin_fold_five_flats.step`, `thin_skin_smooth_bends.step`, `thin_hairpin_in_one_span.step` — a closed skin of five flat pieces 0.011 mm apart, a smooth one 0.9 mm thick and a hairpin 0.6 mm thick of one knot span, each between two flat caps whose edges run beside the skin's own. Written from random dimensions by a Python script.
 
+## Conic prisms and a ball with no edges
+
+`tests/conic_prisms.rs` works their volumes out by hand.
+
+- `parabola_prism_slanted.step`, `parabola_prism_oblique.step`, `hyperbola_prism_slanted.step` — segments of a parabola and a hyperbola, extruded with Open CASCADE. Two are cut off on a slant, and one is extruded at an angle.
+- `ball_between_two_points.step` — a ball of radius 4 written by hand, its one face bounded by a `VERTEX_LOOP` at each pole.
+
 ## Probes beside curved faces whose turning points are not known
 
 `spline_dome_block.step`, `spline_round_bar.step`, `hexagon_socket_straight.step` and
