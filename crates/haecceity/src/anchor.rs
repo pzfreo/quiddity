@@ -53,7 +53,7 @@ impl Part {
             return refuse("its trimming domain is not known".to_owned());
         };
         let centre = match *surface {
-            Surface::Plane { frame } => self.face_centre(face).map(|p| {
+            Surface::Plane { frame } => self.centre_to_try(face).map(|p| {
                 let local = frame.to_local(p);
                 (local[0], local[1])
             }),

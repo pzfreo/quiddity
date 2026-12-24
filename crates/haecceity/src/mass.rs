@@ -7790,8 +7790,9 @@ mod tests {
 
     /// The anchor is the exact centre too, and the points 0.7.3 gave for these four files, at the
     /// wrong centre or, where that fell outside, in a triangle of the mesh, still lie on the face.
+    /// Where two holes overlap the face has no centre, and its anchor stays where 0.7.3 put it.
     #[test]
-    fn an_anchor_saved_with_a_wrong_centre_still_finds_its_face() {
+    fn an_anchor_saved_by_an_earlier_version_still_finds_its_face() {
         let saved = [
             (0., [47.870829652473624, 6.602169145084955, 5.]),
             (1e3, [39.93367513020837, 6.666795094807981, 5.]),
@@ -7805,6 +7806,34 @@ mod tests {
             let (u, v) = part.faces[0].surface.parameters(old, None).unwrap();
             assert!(part.domain(0).unwrap().contains(u, v), "{away}: {old:?}");
         }
+
+        let mut e = Entities::new();
+        let corners = [[0., 0., 5.], [60., 0., 5.], [60., 30., 5.], [0., 30., 5.]];
+        let v = corners.map(|p| e.vertex(p));
+        let sides: Vec<String> = (0..4)
+            .map(|i| {
+                let ends = [corners[i], corners[(i + 1) % 4]].map(|p| e.point(p));
+                let side = e.polyline(&ends);
+                format!("#{}", e.edge(v[i], v[(i + 1) % 4], side, true))
+            })
+            .collect();
+        let mut loops = vec![e.add(format!("EDGE_LOOP('',({}))", sides.join(",")))];
+        for x in [8., 14.] {
+            let p = e.point([x, 8., 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let circle = e.add(format!("CIRCLE('',#{frame},5.)"));
+            let v = e.vertex([x + 5., 8., 5.]);
+            let edge = e.edge(v, v, circle, false);
+            loops.push(e.add(format!("EDGE_LOOP('',(#{edge}))")));
+        }
+        let part = plane_face(e, &loops);
+        assert_eq!((part.face_mass(0), part.face_centre(0)), (None, None));
+        // 0.7.3 took both holes off whole.
+        let hole = 25. * std::f64::consts::PI;
+        let left = |all: f64, holes: f64| (1800. * all - hole * holes) / (1800. - 2. * hole);
+        let old = [left(30., 22.), left(15., 16.), 5.];
+        let anchor = part.face_anchor(0).unwrap();
+        assert!(geom::dist(anchor.point, old) < 1e-3, "{anchor:?}");
     }
 
     #[test]

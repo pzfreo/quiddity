@@ -512,24 +512,30 @@ impl Part {
             .or_else(|| self.outline_centre(face, &frame))
     }
 
+    /// A point to look for the face at: its centre, or where holes that overlap leave a flat face
+    /// without one, the centre recognition reads. That one is not a measurement: only for
+    /// callers that check the point is on the face.
+    pub(crate) fn centre_to_try(&self, face: usize) -> Option<V3> {
+        self.face_centre(face)
+            .or_else(|| self.recognition_part().face_centre(face))
+    }
+
     /// The centroid inside a flat face's outline, by Green's theorem along each loop's exact edge
     /// curves about a point of the face; the largest loop is the outer boundary and the rest are
-    /// holes in it (loop orientation is not relied on). Each piece between knots is cut finer
-    /// until two levels agree. Gaps between neighbouring edges are closed by chords; what a file means there
-    /// is not known, which leaves about gap × length × distance / area open. `None` where either
-    /// error is not shown to be small beside the face, or its holes overlap.
+    /// holes in it (loop orientation is not relied on), which the face's own area must confirm.
+    /// Each piece between knots is cut finer until two levels agree. Gaps between neighbouring
+    /// edges are closed by chords; what a file means there is not known, which leaves about
+    /// gap × length × distance / area open. `None` where an error is not shown to be small
+    /// beside the face, or where nothing confirms how several loops nest.
     pub(super) fn outline_centre(&self, face: usize, frame: &Frame) -> Option<V3> {
         /// Both of the face's size.
         const AGREE: f64 = 1e-9;
         const OPEN: f64 = 1e-6;
         const LEVELS: u32 = 8;
-        if self.face_has_hole_overlap(face) {
-            return None;
-        }
         let (at, size) = self.moment_frame(face)?;
         let mut frame = *frame;
         frame.origin = geom::add(at, geom::scale(frame.z, -frame.to_local(at)[2]));
-        let at_level = |parts: usize| -> Option<V3> {
+        let at_level = |parts: usize| -> Option<(V3, f64)> {
             let (mut loops, mut gaps) = (Vec::new(), 0.0);
             for lp in &self.faces[face].loops {
                 let mut sum = [0.0; 3];
@@ -552,13 +558,17 @@ impl Part {
             loops.sort_by(|a, b| b[0].total_cmp(&a[0]));
             let (outer, holes) = loops.split_first()?;
             let [area, x, y] = holes.iter().fold(*outer, |sum, hole| geom::sub(sum, *hole));
-            (area > 0.0 && gaps * size <= OPEN * area).then(|| [x / area, y / area, 0.0])
+            (area > 0.0 && gaps * size <= OPEN * area).then(|| ([x / area, y / area, 0.0], area))
         };
         let mut last = at_level(1)?;
         for level in 1..=LEVELS {
             let next = at_level(1 << level)?;
-            if geom::dist(last, next) <= AGREE * size {
-                return Some(frame.to_world(next));
+            if geom::dist(last.0, next.0) <= AGREE * size {
+                let nested = match self.face_mass(face) {
+                    Some([area, _]) => (next.1 - area).abs() <= OPEN * area,
+                    None => self.faces[face].loops.len() == 1,
+                };
+                return nested.then(|| frame.to_world(next.0));
             }
             last = next;
         }
