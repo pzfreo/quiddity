@@ -477,6 +477,8 @@
     "tests/fixtures/grooved_bores.README.md": "1db22d06293a55c396288abdcf506a09f56b312f19db8c2eaf3a1f140014ca45",
     "tests/fixtures/gvp/README.md": "a0e080a1fc523195d275bd1020f569ee56e5de5c832e5757701695436bc552a7",
     "tests/fixtures/gvp/nist/nist_stc_08_asme1_ap242-e3.stp.gz": "696530365041490bab0810b3ec4c7e5036f90debed120a2e1e8e69bd8ac0c302",
+    "tests/fixtures/half_round_groove.README.md": "8cbfbf36c2f54678dcca418c571fb317928327cdd8f6119bf46a563ec24216df",
+    "tests/fixtures/half_round_groove.step": "8e62a6ef5a191aba93a0203445c6298e2aadbbc58a2ebb01c7fed438750cc645",
     "tests/fixtures/held_side_knot.step": "108af28d08e6974d599932131f73705f88c49a29f102da600990370976bf0c29",
     "tests/fixtures/helical_springs/bolt_circle.step.gz": "32b593515108f59b3db98f9ae4e02d9052543a227d663b55ecf74ad9bd8ac429",
     "tests/fixtures/helical_springs/pin_row.step.gz": "655735a4cef78b206c9f1eec5b53f9f9d01a61cdadd0fb53116aa1eb035dfc8e",
@@ -981,9 +983,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "7d2fa3e96457951561c2879550dd88f3bd8a97fdb7ac2ec61bc4eb2bf53c022f",
-    "planner_parity.json.gz": "d5762811800c0860d5be88ec576bc3ed64956ad9f5b5b759c816d84c89574a8c",
+    "corpus_summary.json.gz": "68a426ccce67ebb3a66b3c6925f35245110ce10265ec0d4a59bce12ff0148996",
+    "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "3f9ee483c466beaae9d0f6a57765f53739edba30"
+  "source_commit": "e4a3fca8f9b2f1b987c35f3e2af9630cae916114"
 }
