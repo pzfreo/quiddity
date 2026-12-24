@@ -590,6 +590,8 @@ pub struct Part {
     pub(super) measure_trims: std::collections::BTreeMap<usize, Option<(TrimCarrier, RawCurve2d)>>,
     pub(super) measure_uncertainty: std::collections::BTreeMap<usize, f64>,
     pub(super) boundary_policy: super::mass::BoundaryPolicy,
+    /// Only a copy to place a frame by ([`Part::for_frame`]): the walk may cross narrow knot spans.
+    pub(super) only_for_frame: bool,
     // Sorted public refusals carried into the recognition view.
     pub(super) overlap_refusals: Vec<usize>,
     pub(super) master_deviations: OnceLock<super::mass::EdgeDeviations>,
@@ -668,6 +670,7 @@ impl Part {
             measure_trims: Default::default(),
             measure_uncertainty: Default::default(),
             boundary_policy: Default::default(),
+            only_for_frame: false,
             overlap_refusals: Vec::new(),
             master_deviations: OnceLock::new(),
             recognition_view: OnceLock::new(),
@@ -718,6 +721,7 @@ impl Part {
         part.native_faces = self.native_faces.clone();
         part.native_edges = self.native_edges.clone();
         part.boundary_policy = policy;
+        part.only_for_frame = self.only_for_frame;
         part.overlap_refusals = if policy == self.boundary_policy {
             self.overlap_refusals.clone()
         } else {
@@ -2252,6 +2256,26 @@ impl Part {
             .any(|f| self.unresolved_faces.binary_search(f).is_ok())
         {
             return false;
+        }
+        // A whole ball closes by itself. With no seam written, its bounds are only points. They
+        // must lie on the sphere, as nearly as the file states and round-off at that distance
+        // from the origin allows.
+        if let &[f] = faces
+            && let Surface::Sphere { frame, radius } = self.faces[f].surface
+            && !self.faces[f].loops.is_empty()
+            && self.faces[f].loops.iter().all(|lp| lp.edges.is_empty())
+        {
+            let stated = self
+                .file_uncertainty
+                .filter(|x| x.is_finite() && *x >= 0.)
+                .unwrap_or(0.);
+            return self.faces[f].loops.iter().all(|lp| {
+                lp.vertex.is_some_and(|p| {
+                    let roundoff = 16. * f64::EPSILON * geom::norm(p).max(geom::norm(frame.origin));
+                    (geom::dist(p, frame.origin) - radius).abs()
+                        <= stated + geom::COORD_FLOOR + roundoff
+                })
+            });
         }
         let mut uses: std::collections::BTreeMap<usize, Vec<(usize, bool)>> = Default::default();
         for &f in faces {

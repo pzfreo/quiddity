@@ -1501,6 +1501,106 @@ impl Reader<'_> {
         })
     }
 
+    /// The patch of an extruded parabola or hyperbola that covers a face, exactly. The conic
+    /// has no end, so the face's edges say how much of it to take: the hulls of their poles,
+    /// carried back along the extrusion to the conic's plane.
+    fn conic_extrusion(
+        &self,
+        face: &StepFace<'_>,
+        s: &m::SurfaceOfLinearExtrusion,
+    ) -> Option<step_io::scene::NurbsSurface> {
+        use geom::{add, dot, scale, sub};
+
+        let raw = Reader {
+            placement: IDENTITY,
+            to_mm: 1.0,
+            ..*self
+        };
+        let position = match &s.swept_curve {
+            m::CurveRef::Parabola(i) => &self.model.get(m::ParabolaId(i.0))?.position,
+            m::CurveRef::Hyperbola(i) => &self.model.get(m::HyperbolaId(i.0))?.position,
+            _ => return None,
+        };
+        let m::Axis2PlacementRef::Axis2Placement3d(at) = position else {
+            return None;
+        };
+        let f = raw.frame3(*at)?;
+        let (ratios, magnitude) = raw.raw_vector(&s.extrusion_axis)?;
+        let along = geom::unit(ratios)?;
+        // How fast the extrusion leaves the conic's plane. In the plane there is no surface.
+        let rise = dot(along, f.z);
+        if rise.abs() < 1e-9 || magnitude.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+            return None;
+        }
+        let (mut ordinates, mut heights) = ([f64::INFINITY, f64::NEG_INFINITY], [0.0; 2]);
+        for edge in face.bounds().flat_map(|b| b.edges().collect::<Vec<_>>()) {
+            let hull = edge.to_nurbs()?;
+            if hull.weights.iter().any(|w| w.is_nan() || *w <= 0.0) {
+                return None;
+            }
+            for &p in &hull.control_points {
+                let h = dot(sub(p, f.origin), f.z) / rise;
+                let y = f.to_local(sub(p, scale(along, h)))[1];
+                if !(h.is_finite() && y.is_finite()) {
+                    return None;
+                }
+                if ordinates[0] == f64::INFINITY {
+                    heights = [h, h];
+                }
+                ordinates = [ordinates[0].min(y), ordinates[1].max(y)];
+                heights = [heights[0].min(h), heights[1].max(h)];
+            }
+        }
+        let ([lo, hi], [low, high]) = (ordinates, heights);
+        if lo >= hi || low >= high {
+            return None;
+        }
+        // Both conics are graphs over their local y, so the ends follow from it. The parabola
+        // keeps ISO 10303-42's own parameter, y / 2F, in which it is a polynomial.
+        let (arc, knots) = match &s.swept_curve {
+            m::CurveRef::Parabola(i) => {
+                let focal = self.model.get(m::ParabolaId(i.0))?.focal_dist;
+                let on = |y: f64| f.to_world([y * y / (4.0 * focal), y, 0.0]);
+                let conic = geom::Conic::Parabola {
+                    frame: f,
+                    focal_dist: focal,
+                };
+                (
+                    conic.arc(on(lo), on(hi))?,
+                    [lo, hi].map(|y| y / (2.0 * focal)),
+                )
+            }
+            m::CurveRef::Hyperbola(i) => {
+                let h = self.model.get(m::HyperbolaId(i.0))?;
+                let (major, minor) = (h.semi_axis, h.semi_imag_axis);
+                let on = |y: f64| f.to_world([major * (y / minor).hypot(1.0), y, 0.0]);
+                let conic = geom::Conic::Hyperbola(geom::Hyperbola {
+                    frame: f,
+                    major,
+                    minor,
+                });
+                (conic.arc(on(lo), on(hi))?, [0.0, 1.0])
+            }
+            _ => return None,
+        };
+        let Curve::Nurbs(arc) = arc else {
+            return None;
+        };
+        let ends = [low, high].map(|h| scale(along, h));
+        Some(step_io::scene::NurbsSurface {
+            degree_u: 2,
+            degree_v: 1,
+            control_points: arc
+                .control_points()
+                .iter()
+                .map(|p| ends.iter().map(|e| add(*p, *e)).collect())
+                .collect(),
+            weights: arc.weights().iter().map(|w| vec![*w; 2]).collect(),
+            knots_u: [[knots[0]; 3], [knots[1]; 3]].concat(),
+            knots_v: [[low / magnitude; 2], [high / magnitude; 2]].concat(),
+        })
+    }
+
     fn freeform(
         &self,
         face: &StepFace<'_>,
@@ -1521,6 +1621,14 @@ impl Reader<'_> {
                 ) =>
             {
                 self.conic_revolution(face, s)
+            }
+            SurfaceKind::LinearExtrusion(s)
+                if matches!(
+                    s.swept_curve,
+                    m::CurveRef::Hyperbola(_) | m::CurveRef::Parabola(_)
+                ) =>
+            {
+                self.conic_extrusion(face, s)
             }
             _ => face.to_nurbs(),
         };

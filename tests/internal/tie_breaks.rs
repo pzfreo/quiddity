@@ -3,7 +3,7 @@ use super::common;
 use quiddity::features::{self, Context};
 use quiddity::kernel::step::{IDENTITY, Placement, read_step_file_placed};
 
-fn motions() -> Vec<Placement> {
+pub(super) fn motions() -> Vec<Placement> {
     let mut out = vec![
         IDENTITY,
         [

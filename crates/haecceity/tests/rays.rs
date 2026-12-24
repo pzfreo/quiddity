@@ -193,3 +193,44 @@ fn cgb217_crack_crossings() {
     ];
     check("cadgenbench_inputs/cgb217.step.gz", &lines);
 }
+
+/// Lines aimed at points on a torus's own two seams meet it there, however the ring is turned: a
+/// crossing a rounding step off a seam is on the face (#885). (The search itself misses about one
+/// such line in fifty; what it finds must be on the face.)
+#[test]
+fn lines_through_a_turned_rings_seams_meet_it() {
+    use haecceity::geom::{self, Surface};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/full_torus.step");
+    let (mut aimed, mut missed) = (0, 0);
+    for turn in 0..12 {
+        let (a, b) = (0.61 * f64::from(turn), 0.37 * f64::from(turn));
+        let ((sa, ca), (sb, cb)) = (a.sin_cos(), b.sin_cos());
+        // About z by a, then about x by b, and away from the origin, every other time by 10 m.
+        let far = if turn % 2 == 0 { 1.0 } else { 700.0 };
+        let placement = [
+            [ca, -sa, 0.0, 13.7 * far],
+            [cb * sa, cb * ca, -sb, -5.3 * far],
+            [sb * sa, sb * ca, cb, 2.9 * far],
+        ];
+        let part = haecceity::step::read_step_file_placed(&path, &placement).unwrap();
+        let face = &part.faces[0];
+        let Surface::Torus { minor, .. } = face.surface else {
+            panic!("a torus");
+        };
+        let rays = RayCaster::for_solid(&part, 0);
+        for k in 0..100 {
+            let along = std::f64::consts::TAU * (f64::from(k) + 0.5) / 100.0;
+            for (u, v) in [(0.0, along), (along, 0.0)] {
+                let normal = face.surface.normal(u, v).unwrap();
+                let start = geom::add(face.surface.value(u, v), geom::scale(normal, 0.1 * minor));
+                let inward = geom::scale(normal, -1.0);
+                let found = rays.hits(start, inward, 0.2 * minor).unwrap();
+                aimed += found.len();
+                missed +=
+                    found.len() - rays.trimmed_hits(start, inward, 0.2 * minor).unwrap().len();
+            }
+        }
+    }
+    assert!(aimed > 2300 && missed == 0, "{missed} of {aimed}");
+}

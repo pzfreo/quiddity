@@ -315,6 +315,9 @@ enum Projection<'a> {
 impl Projection<'_> {
     fn resolved(&self, error: f64, area: f64) -> bool {
         let resolved = error <= split_tolerance(area);
+        #[cfg(test)]
+        let resolved =
+            resolved && !(matches!(self, Self::Stock(_)) && tests::STOCK_UNRESOLVED.get());
         if !resolved && let Self::Stock(failed) = self {
             failed.set(true);
         }
@@ -1639,6 +1642,9 @@ struct Witness {
     stalled: bool,
     /// An attempt in the cheaper inner form was rejected, for whichever component asked for.
     rejected: bool,
+    /// The mass seen among other components may not be the one measured alone, bit for bit
+    /// ([`Part::moment_integral`]).
+    apart: bool,
     /// What the walk of each (loop, edge) adds by its feet and would add by others exactly on
     /// the edge, node by node: the differences' sizes in area and in flux ([`Part::witness`]).
     seen: HashMap<(usize, usize), [f64; 2]>,
@@ -1681,6 +1687,19 @@ fn settle_walk() {
 /// Whether the walk the mass was taken from stalled, not one made for other components since.
 fn stalled_for_mass() -> bool {
     WITNESS.with_borrow(|now| now.as_ref().is_some_and(|now| now.stalled))
+}
+
+/// What the walk in progress sees of the mass was reached in another way than alone.
+fn set_mass_apart() {
+    WITNESS.with_borrow_mut(|now| {
+        if let Some(now) = now {
+            now.apart = true;
+        }
+    });
+}
+
+fn mass_is_apart() -> bool {
+    WITNESS.with_borrow(|now| now.as_ref().is_none_or(|now| now.apart))
 }
 
 /// Whether an attempt in the cheaper inner form was rejected in this publication.
@@ -2596,7 +2615,7 @@ impl Part {
     ///
     /// Any solid is refused when a face measured re-centred on one of its vertices (far from
     /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
-    /// of its volume.
+    /// of its volume, or when what its faces leave out at open tips may be more than 1e-6 of it.
     ///
     /// So is any solid whose shell is left open: its faces and the strips between them do not
     /// close, so its flux is no volume. What its declared void shells leave open is added up;
@@ -2616,6 +2635,32 @@ impl Part {
             Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_opening(solid).is_some(),
             None => self.offset_gap(faces),
         }
+    }
+
+    /// How far apart solid *solid*'s faces are along their edges, and how much surface it takes to
+    /// close them, also for a solid whose volume is refused.
+    ///
+    /// These numbers do not decide whether there is a volume: [`Part::solid_mass`] refuses one for
+    /// other reasons too ([`Part::solid_volume_refused`]), some of them with every gap small.
+    ///
+    /// Nor do gaps of 0 say that the solid is closed: a face can have a hole that no edge tells
+    /// of. Where `surface_share` is `None`, it is not known to be closed. Where a face is missing,
+    /// the edges around it have one face only: they are in `unmeasured_edges`, and the gaps are
+    /// those of the other edges.
+    ///
+    /// `None` only where the solid has edges and not one of them could be measured. A whole solid
+    /// with a volume has none either where every face draws its own edges.
+    ///
+    /// It searches whole surfaces for the places nearest to their edges. On a large part with many
+    /// folded faces that can take long.
+    pub fn solid_gaps(&self, solid: usize) -> Option<SolidGaps> {
+        let gaps = self.edge_gaps(&self.solids[solid].faces);
+        (gaps.widest.is_some() || gaps.unmeasured == 0).then(|| SolidGaps {
+            largest_gap: gaps.widest,
+            largest_corner_gap: self.corner_gap(&self.solids[solid].faces),
+            surface_share: self.compared_share(solid),
+            unmeasured_edges: gaps.unmeasured,
+        })
     }
 
     // Approximate trim curves can put a neighbouring cap or blend beyond
@@ -2659,6 +2704,14 @@ impl Part {
             .filter_map(|&face| self.cache[face].recentred.get().copied())
             .fold(0.0, f64::max);
         if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
+            return true;
+        }
+        // A tip that a face leaves open within the file's uncertainty hides
+        // little of the face (`check_trim_gap`), but more of a thin wall.
+        let faces = &self.solids[solid].faces;
+        let centre = self.vertex_use_mean(faces);
+        let open: f64 = faces.iter().map(|&f| self.flux_at_tips(f, centre)).sum();
+        if open / 3. > 1e-6 * volume.abs() {
             return true;
         }
         if self.declared_void_shells(solid) == 0 {
@@ -3482,16 +3535,19 @@ impl Part {
                 );
                 // Extra fields can fail before the projected canonical mass is known, or have
                 // the cheaper form rejected where the mass alone would accept it: then the
-                // mass is measured alone, as when it is asked first.
+                // mass is measured alone, as when it is asked first, or as far as that is not done.
                 // Nor does a foot that stalled for the extra fields tell on it.
-                match observed.filter(|_| !trial_rejected()) {
-                    Some(mass) => {
+                match observed {
+                    Some(mass) if !trial_rejected() => {
                         STALLED_FOOT.set(stalled || stalled_for_mass());
                         mass
                     }
-                    None => {
+                    observed => {
                         STALLED_FOOT.set(stalled);
-                        self.projected_face_mass(face)
+                        match observed.filter(|_| !mass_is_apart()) {
+                            Some(seen) => self.mass_seen_or_by_trial(face, seen),
+                            None => self.projected_face_mass(face),
+                        }
                     }
                 }
             })
@@ -3525,6 +3581,61 @@ impl Part {
         // was left where the mass had taken it, and a hairpin's leg was lost.
         self.integrate_boundary(face, boundary, None, f, rule, &mut None, remember)
             .map(asked)
+    }
+
+    /// The mass measured alone, where the full form has just seen it among a face's moments after
+    /// their trials in the cheaper form were rejected. Alone it has trials of its own. If those are
+    /// rejected too, the full form would follow, and find what was `seen`, bit for bit:
+    /// - its first pass has one rule per panel, on cuts that only the edge and its feet set;
+    /// - the second, where one is needed, is refined for the mass's five components alone, by their
+    ///   own error and floor, with the moments carried along. The moments' own refinement is a
+    ///   third pass, begun when the mass is done;
+    /// - an inner integral is split by the area density alone;
+    /// - each component is summed by itself, in the same order.
+    ///
+    /// So are the witness, the walks and the loops' directions, which are kept until the mass is done.
+    /// Nor is a mass refused there found alone: the measurement about a vertex of the face, which
+    /// follows, is the mass's own in both.
+    ///
+    /// Whoever lets the moments change what the mass is measured by must set the pass apart
+    /// ([`set_mass_apart`]); the mass is then measured alone, and does not come here. So it is where
+    /// - the moments' finer trial was accepted: there was no full form;
+    /// - the outer loop is measured by cells, which are split for the moments too;
+    /// - the face, far from the origin, was measured again about its vertex, and the moments after;
+    /// - the area seen is none, for alone that is not measured again;
+    /// - a foot stalled before the pass, which it may do only once.
+    fn mass_seen_or_by_trial(&self, face: usize, seen: FaceMass) -> FaceMass {
+        let walk = WITNESS.with_borrow_mut(|now| {
+            let on = now.as_ref().is_some_and(|now| now.on);
+            now.replace(Witness {
+                on,
+                ..Witness::default()
+            })
+        });
+        let sides = net::replace_recorded(face, net::Recorded::default());
+        let place = (face, None, None);
+        let rule = IntegralRule {
+            components: Components::Prefix(5),
+            observe_mass: None,
+        };
+        let trial = || self.cheaper_trials(place, &mass_density, rule, &mut None, true);
+        let (trial, stalled) = track_feet(trial);
+        let mass = match trial {
+            Some(terms) => FaceMass::legacy(valid_mass(terms)),
+            // (Out of budget the trial is not rejected, and the face is to have no mass.)
+            None if work_exhausted() => self.projected_face_mass(face),
+            None => {
+                WITNESS.set(walk);
+                net::replace_recorded(face, sides);
+                STALLED_FOOT.set(STALLED_FOOT.get() || stalled_for_mass());
+                #[cfg(test)]
+                tests::TAKEN.set(tests::TAKEN.get() + 1);
+                seen
+            }
+        };
+        // (A foot that stalled in the mass's own trial refuses it in whichever form.)
+        STALLED_FOOT.set(STALLED_FOOT.get() || stalled);
+        mass
     }
 
     /// Whether a face's moments are of the area its mass is (#815). A moment integral's own walk
@@ -3693,39 +3804,20 @@ impl Part {
         if let Some(grid) = self.trim_grid(face, boundary, false) {
             return grid.integrate(self, face, boundary, None, local_surface, &f);
         }
-        let key = (N, rule.observe_mass.is_some(), boundary.is_some());
-        let remembered = remember && self.cache[face].trial_refused(key);
-        if self.cheaper_inner_form(face) && !remembered {
-            for split in [1, REFINED_PANELS] {
-                let unresolved = std::cell::Cell::new(false);
-                let mut trial = None;
-                let swapped = self.integrate_boundary_in(
-                    (face, boundary, local_surface),
-                    &f,
-                    rule,
-                    &mut trial,
-                    Some((&unresolved, split)),
-                );
-                if swapped.is_some()
-                    && !unresolved.get()
-                    && matches!(trial, None | Some(FaceMass { terms: Some(_), .. }))
-                {
-                    *observed = trial;
-                    return swapped;
-                }
-                WITNESS.with_borrow_mut(|now| {
-                    if let Some(now) = now {
-                        now.rejected = true;
-                    }
-                });
-                // Only a panel the half-panel check found unresolved is worth cutting finer.
-                if !unresolved.get() {
-                    break;
-                }
-            }
-            if remember {
-                self.cache[face].refuse_trial(key);
-            }
+        // A foot that stalls in a rejected trial tells on what is asked for here, but not on the mass
+        // seen in the full form. One that stalled before may do so only once.
+        #[cfg(test)]
+        if tests::STALLS_BEFORE.take() {
+            STALLED_FOOT.set(true);
+        }
+        let before = STALLED_FOOT.get();
+        let place = (face, boundary, local_surface);
+        if let Some(sum) = self.cheaper_trials(place, &f, rule, observed, remember) {
+            return Some(sum);
+        }
+        let in_trial = STALLED_FOOT.replace(before);
+        if before {
+            set_mass_apart();
         }
         let split_failed = std::cell::Cell::new(false);
         let stock = self.integrate_boundary_from(
@@ -3736,6 +3828,7 @@ impl Part {
             observed,
             None,
         );
+        STALLED_FOOT.set(in_trial || STALLED_FOOT.get());
         if stock.is_some() || boundary.is_some() || local_surface.is_some() {
             return stock;
         }
@@ -3744,7 +3837,8 @@ impl Part {
         // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
         // floor. A refused face is tried once more with its carrier and edges translated to one
         // of its vertices before their points are inverted: the same parameters, without the
-        // offset's round-off. The integrand and the floor are unchanged.
+        // offset's round-off. A spline's integrand is evaluated about that vertex too. The floor
+        // and the checks are unchanged.
         //
         // The stored geometry itself is still perturbed by that round-off δ, so the face is
         // retried only while δ times its perimeter stays below 1e-9 of its area (a narrow face
@@ -3793,6 +3887,10 @@ impl Part {
                 integrate(false).and_then(valid_mass)
             })?;
             let perimeter = self.edge_perimeter(face);
+            #[cfg(test)]
+            if tests::RETRY_REFUSED.get() {
+                return None;
+            }
             if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
                 return None;
             }
@@ -3802,6 +3900,7 @@ impl Part {
                 let _ = self.cache[face].recentred.set(round_off);
                 return Some(std::array::from_fn(|k| mass[k]));
             }
+            set_mass_apart();
         }
         let mut retried = None;
         let trial = if swapped && !computing_mass {
@@ -3834,6 +3933,66 @@ impl Part {
             let _ = self.cache[face].recentred.set(round_off);
         }
         result
+    }
+
+    /// The integral in the cheaper inner form, if one of its trials is accepted. That both were
+    /// rejected is remembered if asked for (`remember`), and noted in the publication in progress.
+    fn cheaper_trials<const N: usize>(
+        &self,
+        (face, boundary, local_surface): (usize, Option<&DeclaredBoundary>, Option<&Surface>),
+        f: &impl Fn(V3, V3, V3) -> [f64; N],
+        rule: IntegralRule,
+        observed: &mut Option<FaceMass>,
+        remember: bool,
+    ) -> Option<[f64; N]> {
+        let key = (N, rule.observe_mass.is_some(), boundary.is_some());
+        if !self.cheaper_inner_form(face) || remember && self.cache[face].trial_refused(key) {
+            return None;
+        }
+        for split in [1, REFINED_PANELS] {
+            #[cfg(test)]
+            if tests::STALLS_IN_TRIAL.replace(tests::STALLS_IN_TRIAL.get() - 1) == 1 {
+                STALLED_FOOT.set(true);
+            }
+            let unresolved = std::cell::Cell::new(false);
+            let mut trial = None;
+            let swapped = self.integrate_boundary_in(
+                (face, boundary, local_surface),
+                f,
+                rule,
+                &mut trial,
+                Some((&unresolved, split)),
+            );
+            if swapped.is_some()
+                && !unresolved.get()
+                && matches!(trial, None | Some(FaceMass { terms: Some(_), .. }))
+            {
+                *observed = trial;
+                // (After a trial that was rejected this is the finer one's, not the full form's.)
+                set_mass_apart();
+                #[cfg(test)]
+                let swapped = swapped.map(|mut y| {
+                    if tests::NEGATED_TRIAL.get() && rule.observe_mass.is_none() {
+                        y[0] = -y[0];
+                    }
+                    y
+                });
+                return swapped;
+            }
+            WITNESS.with_borrow_mut(|now| {
+                if let Some(now) = now {
+                    now.rejected = true;
+                }
+            });
+            // Only a panel the half-panel check found unresolved is worth cutting finer.
+            if !unresolved.get() {
+                break;
+            }
+        }
+        if remember {
+            self.cache[face].refuse_trial(key);
+        }
+        None
     }
 
     /// An open patch with one loop reaching a nearly singular corner.
@@ -4105,6 +4264,20 @@ impl Part {
             return None;
         }
         let evaluation_surface = local_surface.unwrap_or(surface);
+        // The retry far from the origin also evaluates a spline about its own vertex. In
+        // world coordinates the partials are small differences of large numbers, and their
+        // round-off alone can exceed what the half-panel check allows (#878).
+        let translated = match recentre {
+            Some(origin) if surface.chart().is_some() => {
+                Some((translated_surface(evaluation_surface, origin)?, origin))
+            }
+            _ => None,
+        };
+        let evaluation_surface = translated.as_ref().map_or(evaluation_surface, |t| &t.0);
+        let f = |p: V3, su: V3, sv: V3| match &translated {
+            Some((_, origin)) => f(geom::add(p, *origin), su, sv),
+            None => f(p, su, sv),
+        };
         // A complete exterior loop can be integrated independently. Keep the
         // original boundary walk, reference and orientation checks for holes.
         let exterior = if fc.loops.len() > 1
@@ -4113,7 +4286,7 @@ impl Part {
             && spans == (f64::INFINITY, f64::INFINITY)
         {
             if let Some(dir) = self.patch_direction(face, outer, boundary, None) {
-                let sum = patch::integrate(evaluation_surface, &f)?;
+                let sum = patch::integrate(evaluation_surface, f)?;
                 Some((outer, dir, sum))
             } else {
                 None
@@ -4661,6 +4834,9 @@ impl Part {
         // unresolved at the scale of the whole face's terms.
         restart_walk();
         debug_assert!(WITNESS.with_borrow(|now| now.is_none()) || walk_counts_for_mass());
+        if rule.observe_mass.is_some() && exterior.is_some() {
+            set_mass_apart();
+        }
         let mut passes = Vec::with_capacity(loops.len());
         for &i in &loops {
             if let Some((outer, dir, sum)) = exterior
@@ -4731,6 +4907,18 @@ impl Part {
         };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
         // irrespective of which additional components this caller needs.
+        #[cfg(test)]
+        if cheaper.is_none() && tests::WITNESS_STRAYS_IN_FULL.get() {
+            WITNESS.with_borrow_mut(|now| {
+                if let Some(now) = now {
+                    now.seen.insert((usize::MAX, 0), [f64::INFINITY, 0.]);
+                }
+            });
+        }
+        #[cfg(test)]
+        if cheaper.is_none() && tests::STALLS_IN_FULL.get() {
+            STALLED_FOOT.set(true);
+        }
         if let Some(indices) = rule.observe_mass {
             let mass_floor = 1e-11 * passes.iter().map(|p| p.1.1).sum::<f64>();
             let mut mass = [0.0; 5];
@@ -4765,6 +4953,10 @@ impl Part {
                 for k in 0..5 {
                     mass[k] += direction * sum[indices[k]];
                 }
+            }
+            // Alone an area that is none ends the measurement. Here the face may be measured again.
+            if valid_mass(mass).is_none() {
+                set_mass_apart();
             }
             let mass = (mass[0] > 0.0
                 && mass.iter().all(|x| x.is_finite())
@@ -6278,6 +6470,68 @@ fn centroid_density(p: V3, n: V3, length: f64) -> [f64; 26] {
     out
 }
 
+/// How far a solid's faces lie from the edges they share ([`Part::solid_gaps`]).
+///
+/// Each face ends on its own copy of an edge, which strays from the edge's 3D curve by up to the
+/// file's tolerance. haecceity closes that gap by a thin strip on either side of the curve.
+///
+/// Small gaps on many faces can add up, and `largest_gap` alone does not show it. On a thin part
+/// the volume can depend on the gaps far more than `surface_share` suggests: the strips of a plate
+/// of 8 × 10 × 0.1 mm whose top lies 0.001 mm off its edges are 0.022% of its surface, but it has
+/// 8.08 mm³ by its faces and 8.00 by its edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SolidGaps {
+    /// The furthest an edge's curve lies from one of its two faces, in mm, so the faces may lie
+    /// apart by up to twice as much. It is 0 where nothing but round-off is found.
+    ///
+    /// It is no strict bound either way. It is taken at some points of each edge, and a narrow peak
+    /// between them is missed, so it can be too small. On a sheet with a tight bend it can be much
+    /// too small, because the widest place may lie at the bend between two points: on made-up
+    /// hairpins it was as little as a ninth of the true gap.
+    ///
+    /// At each point it is the distance to the nearest place found on the face's surface: on a very
+    /// thin bent sheet that can be the other side. Every place found is one of the surface, so if the
+    /// search misses the nearest, the number is too large. Where the face has a curve of its own
+    /// for the edge, given by the file, it is the distance from that to the edge. `None` where no
+    /// edge joins two faces, as on a whole sphere.
+    pub largest_gap: Option<f64>,
+    /// The furthest a corner lies from an edge that ends at it, in mm: from the vertex's point to
+    /// the nearest point of the edge's 3D curve. 0 does not say that the corners are closed. No
+    /// limit is set on it by itself. But corners that are wide enough leave the solid open: then
+    /// `surface_share` is `None` and there is no volume.
+    ///
+    /// A spline curve that stops short of its vertex shows here. A curve that runs on past it does
+    /// not, nor does any line, circle or ellipse, which have no ends of their own: those show only
+    /// how far beside them the vertex lies. Where another part of the curve passes closer to the
+    /// vertex, the number is too small. Where a file has several vertices for one corner, the
+    /// distance between them is not seen. `None` where the solid has no edge, or one that cannot be
+    /// measured.
+    pub largest_corner_gap: Option<f64>,
+    /// The strips' share of the solid's area, as it is compared with the most that is allowed
+    /// (1/500 at present): over that, the solid has no volume. Where the file declares voids the
+    /// shells are also taken one by one, and this is the larger share.
+    ///
+    /// A closed solid has 0. `None` means that the share is not known, never that there is no gap:
+    /// a face is missing, or the solid stays open with the strips or without, or the strips do not
+    /// close it, or they do not run from the nearest places on its faces, or it cannot be measured,
+    /// for a face has no area or an edge no strip. What lies along the edges that could not be
+    /// measured is not in it. Whether strips close a solid is judged more strictly than its coordinates
+    /// allow far from the origin, so a part can have a share near it and none metres away.
+    /// On a very thin bent sheet the nearest place can be missed, and a share be told that should be
+    /// `None`.
+    ///
+    /// A cavity's own volume ([`Part::shell_mass`]) has a tighter limit, 1/1,000 of the cavity's
+    /// area. That is not in this number: it can be refused with this share below 1/500.
+    pub surface_share: Option<f64>,
+    /// How many edges could not be measured, and are missing from the largest gap and the share: an
+    /// edge of one face only or of more than two, or of a face whose own copy of it is not known.
+    /// An edge of one face only is beside a missing face, or drawn anew by the next one. A seam,
+    /// an edge that one face uses twice, as every cylinder has, is left out and not counted here,
+    /// so a gap along it is not seen.
+    pub unmeasured_edges: usize,
+}
+
 /// A face's area, first and second moments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -7664,10 +7918,16 @@ mod tests {
         /// A degree-1 B-spline curve through the points `ids`, with knots 0 to their count.
         fn polyline(&mut self, ids: &[usize]) -> usize {
             let n = ids.len() - 1;
+            let knots: Vec<String> = (0..=n).map(|i| format!("{:?}", i as f64)).collect();
+            self.polyline_on(ids, &knots)
+        }
+
+        /// The same, on `knots`.
+        fn polyline_on(&mut self, ids: &[usize], knots: &[String]) -> usize {
+            let n = ids.len() - 1;
             let mut mult = vec!["2".to_string()];
             mult.extend(vec!["1".to_string(); n - 1]);
             mult.push("2".into());
-            let knots: Vec<String> = (0..=n).map(|i| format!("{:?}", i as f64)).collect();
             let points: Vec<String> = ids.iter().map(|p| format!("#{p}")).collect();
             self.add(format!(
                 "B_SPLINE_CURVE_WITH_KNOTS('',1,({}),.POLYLINE_FORM.,.F.,.F.,({}),({}),.UNSPECIFIED.)",
@@ -7721,6 +7981,115 @@ mod tests {
             .join(",");
         let f = e.add(format!("ADVANCED_FACE('',({bounds}),#{plane},.T.)"));
         crate::step::read_step(e.finish(f).as_bytes()).unwrap()
+    }
+
+    /// A comb: a rectangle whose top is one spline edge with `teeth` straight pieces, the stored
+    /// origin of its plane `away` along the plane; and its exact centroid.
+    fn comb(teeth: usize, away: f64) -> (Part, V3) {
+        let top: Vec<V3> = (0..=teeth)
+            .map(|i| {
+                let height = if i % 2 == 1 {
+                    20. + 0.05 * i as f64
+                } else {
+                    20.
+                };
+                [80. * i as f64 / teeth as f64, height, 5.]
+            })
+            .collect();
+        let corners = [[0., 0., 5.], [80., 0., 5.], top[teeth], top[0]];
+        let (mut area, mut x, mut y) = (0., 0., 0.);
+        for pair in top.windows(2) {
+            let ([x0, y0, _], [x1, y1, _]) = (pair[0], pair[1]);
+            let step = x1 - x0;
+            area += step * (y0 + y1) / 2.;
+            x += step * (x0 * (2. * y0 + y1) + x1 * (y0 + 2. * y1)) / 6.;
+            y += step * (y0 * y0 + y0 * y1 + y1 * y1) / 6.;
+        }
+        let mut e = Entities::new();
+        let v = corners.map(|p| e.vertex(p));
+        let ids: Vec<usize> = top.iter().map(|&p| e.point(p)).collect();
+        let spline = e.polyline(&ids);
+        let sides = [
+            e.line(corners[0], [1., 0., 0.]),
+            e.line(corners[1], [0., 1., 0.]),
+            e.line(corners[0], [0., 1., 0.]),
+        ];
+        let edges = [
+            e.edge(v[0], v[1], sides[0], true),
+            e.edge(v[1], v[2], sides[1], true),
+            e.edge(v[3], v[2], spline, false),
+            e.edge(v[0], v[3], sides[2], false),
+        ];
+        let edges = edges.map(|s| format!("#{s}")).join(",");
+        let lp = e.add(format!("EDGE_LOOP('',({edges}))"));
+        let bound = e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let origin = e.point([0.6 * away, -0.8 * away, 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{origin},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let face = e.add(format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)"));
+        let part = crate::step::read_step(e.finish(face).as_bytes()).unwrap();
+        (part, [x / area, y / area, 5.])
+    }
+
+    /// 32 pieces an edge, whatever its knots, with moments about the plane's stored origin put
+    /// this centre millimetres off, the farther the origin the more.
+    #[test]
+    fn a_flat_faces_centre_is_exact_wherever_its_planes_origin_lies() {
+        for away in [0., 1e3, 1e4, 1e5] {
+            let (part, exact) = comb(201, away);
+            let centre = part.face_centre(0).unwrap();
+            assert!(geom::dist(centre, exact) < 1e-9, "{away}: {centre:?}");
+        }
+    }
+
+    /// The anchor is the exact centre too, and the points 0.7.3 gave for these four files, at the
+    /// wrong centre or, where that fell outside, in a triangle of the mesh, still lie on the face.
+    /// Where two holes overlap the face has no centre, and its anchor stays where 0.7.3 put it.
+    #[test]
+    fn an_anchor_saved_by_an_earlier_version_still_finds_its_face() {
+        let saved = [
+            (0., [47.870829652473624, 6.602169145084955, 5.]),
+            (1e3, [39.93367513020837, 6.666795094807981, 5.]),
+            (1e4, [39.93367513020803, 6.6667950948076395, 5.]),
+            (1e5, [39.93367513021076, 6.666795094803092, 5.]),
+        ];
+        for (away, old) in saved {
+            let (part, exact) = comb(201, away);
+            let anchor = part.face_anchor(0).unwrap();
+            assert!(geom::dist(anchor.point, exact) < 1e-9, "{away}: {anchor:?}");
+            let (u, v) = part.faces[0].surface.parameters(old, None).unwrap();
+            assert!(part.domain(0).unwrap().contains(u, v), "{away}: {old:?}");
+        }
+
+        let mut e = Entities::new();
+        let corners = [[0., 0., 5.], [60., 0., 5.], [60., 30., 5.], [0., 30., 5.]];
+        let v = corners.map(|p| e.vertex(p));
+        let sides: Vec<String> = (0..4)
+            .map(|i| {
+                let ends = [corners[i], corners[(i + 1) % 4]].map(|p| e.point(p));
+                let side = e.polyline(&ends);
+                format!("#{}", e.edge(v[i], v[(i + 1) % 4], side, true))
+            })
+            .collect();
+        let mut loops = vec![e.add(format!("EDGE_LOOP('',({}))", sides.join(",")))];
+        for x in [8., 14.] {
+            let p = e.point([x, 8., 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let circle = e.add(format!("CIRCLE('',#{frame},5.)"));
+            let v = e.vertex([x + 5., 8., 5.]);
+            let edge = e.edge(v, v, circle, false);
+            loops.push(e.add(format!("EDGE_LOOP('',(#{edge}))")));
+        }
+        let part = plane_face(e, &loops);
+        assert_eq!((part.face_mass(0), part.face_centre(0)), (None, None));
+        // 0.7.3 took both holes off whole.
+        let hole = 25. * std::f64::consts::PI;
+        let left = |all: f64, holes: f64| (1800. * all - hole * holes) / (1800. - 2. * hole);
+        let old = [left(30., 22.), left(15., 16.), 5.];
+        let anchor = part.face_anchor(0).unwrap();
+        assert!(geom::dist(anchor.point, old) < 1e-3, "{anchor:?}");
+        let (site, _) = crate::pmi::sites::face_site(&part, 0).unwrap();
+        assert!(geom::dist(site, old) < 1e-3, "{site:?}");
     }
 
     #[test]
@@ -9967,10 +10336,30 @@ mod tests {
     /// singularities lie to [0, 1] (the larger `height`), the more panels the cheaper form's
     /// inner rule needs in v.
     fn steep_in_v_face(degree: usize, height: f64) -> String {
+        steep_face(degree, height, None, None)
+    }
+
+    /// [`steep_in_v_face`], or where `folded` ten times as wide and its second half in u laid back over
+    /// the first, rising from it by `folded` a unit; with a hole over the parameters `u` and `v` of the first half,
+    /// along the surface's own lines.
+    fn steep_face(
+        degree: usize,
+        height: f64,
+        folded: Option<f64>,
+        hole: Option<([f64; 2], [f64; 2])>,
+    ) -> String {
         let spans = 40;
+        let knot = |i: usize| i as f64 / spans as f64;
         let at = |i: usize, j: usize| {
             let z = if j == degree { height } else { 0.0 };
-            [i as f64 / spans as f64, j as f64 / degree as f64, z]
+            let (x, rise) = match folded {
+                Some(slope) if knot(i) > 0.5 => {
+                    (10.0 * (1.0 - knot(i)), 10.0 * slope * (knot(i) - 0.5))
+                }
+                Some(_) => (10.0 * knot(i), 0.0),
+                None => (knot(i), 0.0),
+            };
+            [x, j as f64 / degree as f64, z + rise]
         };
         let mut e = Entities::new();
         let mut grid = Vec::new();
@@ -9983,9 +10372,7 @@ mod tests {
         let mut mult = vec!["2".to_string()];
         mult.extend(vec!["1".to_string(); spans - 1]);
         mult.push("2".into());
-        let knots: Vec<String> = (0..=spans)
-            .map(|i| format!("{:?}", i as f64 / spans as f64))
-            .collect();
+        let knots: Vec<String> = (0..=spans).map(|i| format!("{:?}", knot(i))).collect();
         let surface = e.add(format!(
             "B_SPLINE_SURFACE_WITH_KNOTS('',1,{degree},({}),.UNSPECIFIED.,.F.,.F.,.F.,({}),({degree1},{degree1}),({}),(0.,1.),.UNSPECIFIED.)",
             grid.join(","),
@@ -10008,7 +10395,11 @@ mod tests {
         let (low, high): (Vec<usize>, Vec<usize>) = (0..=spans)
             .map(|i| (e.point(at(i, 0)), e.point(at(i, degree))))
             .unzip();
-        let (c_low, c_high) = (e.polyline(&low), e.polyline(&high));
+        // On the surface's knots they are its own sides, by which a folded sheet is known whole.
+        let (c_low, c_high) = match folded {
+            Some(_) => [low, high].map(|side| e.polyline_on(&side, &knots)).into(),
+            None => (e.polyline(&low), e.polyline(&high)),
+        };
         let v = [
             e.vertex(at(0, 0)),
             e.vertex(at(spans, 0)),
@@ -10023,8 +10414,42 @@ mod tests {
         ];
         let sides = sides.map(|s| format!("#{s}")).join(",");
         let lp = e.add(format!("EDGE_LOOP('',({sides}))"));
-        let bound = e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
-        let face = e.add(format!("ADVANCED_FACE('',(#{bound}),#{surface},.T.)"));
+        let mut bounds = format!("#{}", e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)")));
+        if let Some(([u0, u1], [v0, v1])) = hole {
+            let wide = if folded.is_some() { 10.0 } else { 1.0 };
+            let on = |u: f64, v: f64| [wide * u, v, height * v.powi(degree as i32)];
+            // Along v, z is a power of it: a Bézier curve through products of the ends.
+            let mut up = |u: f64| {
+                let points: Vec<String> = (0..=degree)
+                    .map(|j| {
+                        let share = j as f64 / degree as f64;
+                        let z = height * v0.powi((degree - j) as i32) * v1.powi(j as i32);
+                        format!("#{}", e.point([wide * u, v0 + share * (v1 - v0), z]))
+                    })
+                    .collect();
+                e.add(format!(
+                    "B_SPLINE_CURVE_WITH_KNOTS('',{degree},({}),.UNSPECIFIED.,.F.,.F.,({degree1},{degree1}),(0.,1.),.UNSPECIFIED.)",
+                    points.join(","),
+                    degree1 = degree + 1
+                ))
+            };
+            let (left, right) = (up(u0), up(u1));
+            let (low, high) = (
+                e.line(on(u0, v0), [1., 0., 0.]),
+                e.line(on(u0, v1), [1., 0., 0.]),
+            );
+            let w = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)].map(|(u, v)| e.vertex(on(u, v)));
+            let sides = [
+                e.edge(w[0], w[3], left, true),
+                e.edge(w[3], w[2], high, true),
+                e.edge(w[1], w[2], right, false),
+                e.edge(w[0], w[1], low, false),
+            ];
+            let sides = sides.map(|s| format!("#{s}")).join(",");
+            let lp = e.add(format!("EDGE_LOOP('',({sides}))"));
+            bounds += &format!(",#{}", e.add(format!("FACE_BOUND('',#{lp},.T.)")));
+        }
+        let face = e.add(format!("ADVANCED_FACE('',({bounds}),#{surface},.T.)"));
         e.finish(face)
     }
 
@@ -10154,6 +10579,513 @@ mod tests {
         assert!(!part.cache[0].trial_refused((5, false, false)));
         let exact = steep_exact(degree, height);
         assert!((stock - exact).abs() < 1e-9 * exact, "{stock} vs {exact}");
+    }
+
+    thread_local! {
+        /// Whether a foot stalls in the next integral, before its trials in the cheaper form.
+        pub(super) static STALLS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The trial from here on, counted from 1, in which a foot stalls; none for 0 and less.
+        pub(super) static STALLS_IN_TRIAL: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        /// Whether the stock form is found unresolved, as the faces of #616 1.85e5 mm out are.
+        pub(super) static STOCK_UNRESOLVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether the measurement about a vertex of the face is refused, as for a face whose round-off
+        /// there is too large beside its area (#616).
+        pub(super) static RETRY_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether an accepted trial without a mass observed has its area turned negative.
+        pub(super) static NEGATED_TRIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether the full pass records a witness that refuses the walk.
+        pub(super) static WITNESS_STRAYS_IN_FULL: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// Whether a foot stalls in the full pass, before the mass is settled.
+        pub(super) static STALLS_IN_FULL: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// How many masses seen among the moments were taken, not measured again.
+        pub(super) static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// All the face publishes with its mass: the terms bit for bit, how they were measured, whether
+    /// they are refused, and the loops' sides and walks.
+    fn published(part: &Part) -> String {
+        let mass = part.cache[0].mass.get();
+        let bits = mass
+            .and_then(|mass| mass.terms)
+            .map(|terms| terms.map(f64::to_bits));
+        format!("{bits:?} {mass:?} {:?}", part.cache[0].sides.get())
+    }
+
+    /// The masses of two copies of a face, of one asked for its moments first (by `ask`) and of the
+    /// other for its mass alone, are the same, bit for bit, and so is all published with them. The
+    /// mass seen among the moments was `taken`, or measured alone.
+    fn same_mass_asked_either_way(
+        part: impl Fn() -> Part,
+        taken: bool,
+        ask: impl Fn(&Part),
+    ) -> Option<[f64; 5]> {
+        let (moments, mass) = (part(), part());
+        assert!(moments.cheaper_inner_form(0));
+        let before = TAKEN.get();
+        ask(&moments);
+        assert_eq!(TAKEN.get() - before, usize::from(taken), "taken");
+        let alone = mass.raw_face_terms(0);
+        let first = moments.raw_face_terms(0);
+        assert_eq!(
+            first.map(|terms| terms.map(f64::to_bits)),
+            alone.map(|terms| terms.map(f64::to_bits))
+        );
+        assert_eq!(published(&moments), published(&mass));
+        alone
+    }
+
+    /// [`same_mass_asked_either_way`], asking for the face's moments, whose trials were rejected.
+    fn same_mass_in_either_order(part: impl Fn() -> Part, taken: bool) -> [f64; 5] {
+        let ask = |part: &Part| {
+            let _ = part.face_moments(0);
+        };
+        same_mass_asked_either_way(part, taken, ask).unwrap()
+    }
+
+    /// Where the stock form is refused (#616; this face 1 m out is not, hence the hook), the face is
+    /// measured again about one of its own vertices, the mass before the moments: what is seen there
+    /// is not the full form's, and the mass is measured alone.
+    #[test]
+    fn a_mass_measured_again_far_from_the_origin_is_not_taken_from_the_moments() {
+        let text = steep_in_v_face(4, 160.0);
+        let away = [[1., 0., 0., 1000.], [0., 1., 0., -700.], [0., 0., 1., 300.]];
+        let part = || {
+            let part = crate::step::read_step(text.as_bytes()).unwrap();
+            part.transformed(&away).unwrap().fresh_copy()
+        };
+        STOCK_UNRESOLVED.set(true);
+        let [area, ..] = same_mass_in_either_order(part, false);
+        let moved = part();
+        let _ = moved.face_moments(0);
+        STOCK_UNRESOLVED.set(false);
+        assert!(moved.cache[0].trial_refused((27, true, false)));
+        assert!(moved.cache[0].recentred.get().is_some());
+        let exact = steep_exact(4, 160.0);
+        assert!((area - exact).abs() < 1e-9 * exact, "{area} vs {exact}");
+    }
+
+    /// A foot that stalls before the trials refuses what the moments' pass sees of the mass. Measured
+    /// alone the mass need not meet it again: what was projected there is kept. (No part is known to
+    /// stall there. A seam's distance from a sheet's edges is the only thing projected so early.)
+    #[test]
+    fn a_foot_that_stalls_before_the_trials_does_not_tell_on_the_mass() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        same_mass_in_either_order(
+            || {
+                STALLS_BEFORE.set(true);
+                part()
+            },
+            false,
+        );
+    }
+
+    /// A foot that stalls in a rejected trial tells on what the trial is for, and on nothing else: not
+    /// on the mass in the moments' trials, the first two here, and on it in its own, the next two, as
+    /// in the same trial of the mass asked for first. There the projected mass is refused, and the
+    /// whole patch stands in for it.
+    #[test]
+    fn a_foot_that_stalls_in_a_trial_tells_on_what_is_asked_for() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let stalled = |trial: i64, ask: &dyn Fn(&Part)| {
+            let part = part();
+            STALLS_IN_TRIAL.set(trial);
+            ask(&part);
+            STALLS_IN_TRIAL.set(0);
+            part
+        };
+        let moments = |part: &Part| {
+            let _ = part.face_moments(0);
+        };
+        let mass = |part: &Part| {
+            let _ = part.face_mass(0);
+        };
+        let sound = part();
+        let _ = sound.face_mass(0);
+        assert_eq!(
+            sound.cache[0].mass.get().unwrap().method,
+            BoundaryMethod::Projected
+        );
+        for trial in [1, 2, 5] {
+            assert_eq!(
+                published(&stalled(trial, &moments)),
+                published(&sound),
+                "{trial}"
+            );
+        }
+        for trial in [3, 4] {
+            let first = stalled(trial, &moments);
+            assert_eq!(
+                published(&first),
+                published(&stalled(trial - 2, &mass)),
+                "{trial}"
+            );
+            let method = first.cache[0].mass.get().unwrap().method;
+            assert_eq!(
+                method,
+                BoundaryMethod::Rectangle(Rectangle::FullPatch),
+                "{trial}"
+            );
+        }
+    }
+
+    /// Asked for its moments first, a face with its trials rejected costs those trials, the one full
+    /// pass and the mass's own trials, not another full pass for the mass. The mass is the one asked for
+    /// first, bit for bit, and so is all that comes with it: the loops' directions and the walks.
+    #[test]
+    fn a_mass_seen_among_the_moments_is_not_measured_again() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let bits = |part: &Part| part.raw_face_terms(0).unwrap().map(f64::to_bits);
+        let (moments, mass) = (part(), part());
+        let before = TAKEN.get();
+        let (_, shared) = evaluations_of(|| moments.face_moments(0).unwrap());
+        assert_eq!(TAKEN.get(), before + 1);
+        let (_, alone) = evaluations_of(|| mass.face_mass(0).unwrap());
+        assert!(moments.cache[0].trial_refused((27, true, false)));
+        assert!(moments.cache[0].trial_refused((5, false, false)));
+        assert_eq!(bits(&moments), bits(&mass));
+        let sides = |part: &Part| format!("{:?}", part.cache[0].sides.get());
+        assert_eq!(sides(&moments), sides(&mass));
+        let trials: usize = [1, REFINED_PANELS]
+            .map(|split| steep_trial(&part(), split).2)
+            .iter()
+            .sum();
+        let full = steep_trial(&part(), 0).2;
+        assert_eq!(alone, trials + full);
+        // (The moments' own refinement can ask for more of the pass, never for a second one.)
+        assert!(shared < 2 * trials + 2 * full, "{shared}: {trials}, {full}");
+        // A budget is charged what is done: with just that much the face keeps its answer.
+        let cost = part().with_integration_budget(u64::MAX);
+        let cost = cost.integration_budget.as_ref().unwrap().work[0];
+        assert!(
+            cost < (2 * trials + 2 * full) as u64,
+            "{cost}: {trials}, {full}"
+        );
+        let enough = part().with_integration_budget(cost);
+        assert_eq!(bits(&enough), bits(&mass));
+        // Wherever it runs out, also with the mass seen and in the mass's own trials, there is none.
+        for share in 1..=20 {
+            let short = part().with_integration_budget((cost - 1) * share / 20);
+            assert!(short.integration_refused(0));
+            let mass = short.cache[0].mass.get();
+            assert!(mass.is_none_or(|mass| mass.terms.is_none()), "{share}");
+        }
+        // After the mass the moments are the same.
+        let raw = |part: &Part| part.face_raw_moments(0).local.unwrap().map(f64::to_bits);
+        assert_eq!(raw(&moments), raw(&mass));
+    }
+
+    /// Beside a hole, the outer loop of a sheet laid back over itself is measured by cells, which are
+    /// split for the moments too: the mass seen among them is not the mass alone, and is not taken.
+    /// Nor is one seen in a finer trial that was accepted, on the less steep sheet.
+    #[test]
+    fn a_mass_split_for_the_moments_is_measured_alone() {
+        for (height, rejected) in [(160.0, true), (20.0, false)] {
+            let slope = 0.6;
+            let text = steep_face(4, height, Some(slope), Some(([0.11, 0.34], [0.35, 0.8])));
+            let part = || crate::step::read_step(text.as_bytes()).unwrap();
+            let alone = same_mass_in_either_order(part, false);
+            let moments = part();
+            let _ = moments.face_moments(0);
+            let refused = moments.cache[0].trial_refused((27, true, false));
+            assert_eq!(refused, rejected);
+            let band = |from: f64, to: f64, slope: f64| {
+                let steep = |v: f64| 4. * height * v.powi(3);
+                let density = |v: f64| Some([(1. + slope * slope + steep(v).powi(2)).sqrt()]);
+                integrate(&cuts(from, to, 2048, &[]).unwrap(), density).unwrap()[0]
+            };
+            let exact = 5. * (band(0., 1., 0.) + band(0., 1., slope)) - 2.3 * band(0.35, 0.8, 0.);
+            assert!(
+                (alone[0] - exact).abs() < 1e-8 * exact,
+                "{} vs {exact}",
+                alone[0]
+            );
+        }
+    }
+
+    /// Where the moments' finer trial is accepted after their first was rejected, there was no full
+    /// pass: if the mass's own trials are rejected, the mass seen in that finer trial is not taken,
+    /// and the mass is measured alone.
+    #[test]
+    fn a_mass_seen_in_a_finer_trial_is_not_taken_when_its_own_trials_fail() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let ask = |part: &Part| {
+            let _ = part.moment_integral::<6, 6>(0, [0, 1, 2, 3, 4], true, |p, su, sv| {
+                let n = geom::cross(su, sv);
+                let w = geom::norm(n);
+                [w, geom::dot(p, n), n[0], n[1], n[2], 1e7]
+            });
+            assert!(!part.cache[0].trial_refused((6, true, false)));
+            assert!(part.cache[0].trial_refused((5, false, false)));
+        };
+        same_mass_asked_either_way(part, false, ask).unwrap();
+    }
+
+    /// When a mass seen among the moments is taken, the shared pass's witness is put back with it:
+    /// a walk whose witness refuses the full pass is refused just as when the mass is measured alone.
+    #[test]
+    fn a_witness_from_the_shared_pass_is_kept_with_the_mass() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        WITNESS_STRAYS_IN_FULL.set(true);
+        let alone = same_mass_in_either_order(part, true);
+        let check = part();
+        let _ = check.face_moments(0);
+        WITNESS_STRAYS_IN_FULL.set(false);
+        assert_eq!(
+            check.cache[0].mass.get().unwrap().method,
+            BoundaryMethod::Rectangle(Rectangle::FullPatch)
+        );
+        assert!(alone[0] > 0.0);
+    }
+
+    /// Where the moments' pass ends before the mass is known (a moment's density is not finite, so
+    /// their trials are rejected too), nothing was seen, and the mass is measured alone.
+    #[test]
+    fn a_mass_not_reached_among_the_moments_is_measured_alone() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let ask = |part: &Part| {
+            POISONED_GROUP.with(|g| g.set(Some(true)));
+            let _ = part.face_moments(0);
+            POISONED_GROUP.with(|g| g.set(None));
+            assert!(part.cache[0].trial_refused((27, true, false)));
+        };
+        same_mass_asked_either_way(part, false, ask).unwrap();
+    }
+
+    /// An area seen to be none among the moments (here by their own density, made negative) is no
+    /// end of the measurement there: the face may still be measured about a vertex, which alone it
+    /// would not be. So the mass is measured alone, also where that measurement is refused.
+    #[test]
+    fn a_mass_seen_to_be_none_is_measured_alone() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        for refused in [false, true] {
+            let ask = |part: &Part| {
+                RETRY_REFUSED.set(refused);
+                let _ = part.moment_integral::<6, 6>(0, [0, 1, 2, 3, 4], true, |p, su, sv| {
+                    let n = geom::cross(su, sv);
+                    let w = geom::norm(n);
+                    [-w, geom::dot(p, n), n[0], n[1], n[2], w]
+                });
+                RETRY_REFUSED.set(false);
+                assert!(part.cache[0].trial_refused((6, true, false)));
+            };
+            let alone = same_mass_asked_either_way(part, false, ask);
+            assert!(alone.is_some(), "{refused}");
+        }
+    }
+
+    /// A mass whose own trial is accepted after the moments' were rejected is that trial's, as asked
+    /// first, and not the one seen; so is a trial's area that is none, after which the whole patch
+    /// stands in. (A moment's density that steps across v rejects the moments' trials only.)
+    #[test]
+    fn a_mass_accepted_in_its_own_trial_is_not_the_one_seen() {
+        let part = || crate::step::read_step(steep_in_v_face(6, 20.0).as_bytes()).unwrap();
+        let ask = |part: &Part| {
+            let _ = part.moment_integral::<6, 6>(0, [0, 1, 2, 3, 4], true, |p, su, sv| {
+                let n = geom::cross(su, sv);
+                let w = geom::norm(n);
+                [
+                    w,
+                    geom::dot(p, n),
+                    n[0],
+                    n[1],
+                    n[2],
+                    if p[1] > 0.37 { w } else { 0. },
+                ]
+            });
+            assert!(part.cache[0].trial_refused((6, true, false)));
+            assert!(!part.cache[0].trial_refused((5, false, false)));
+        };
+        for negated in [false, true] {
+            NEGATED_TRIAL.set(negated);
+            let alone = same_mass_asked_either_way(part, false, ask);
+            let first = part();
+            let _ = first.face_mass(0);
+            NEGATED_TRIAL.set(false);
+            let method = first.cache[0].mass.get().unwrap().method;
+            let whole = BoundaryMethod::Rectangle(Rectangle::FullPatch);
+            assert_eq!(method == whole, negated);
+            assert!(alone.is_some());
+        }
+    }
+
+    /// A moved copy measures its face afresh: whatever the face was asked before moving, the copy's
+    /// mass, moments and refusals are the same, bit for bit, whichever it is asked first, and the
+    /// same as those of a copy moved before anything was asked. Under a budget, which measures the
+    /// moments first, the copy keeps the budget's verdict.
+    #[test]
+    fn a_moved_copy_answers_the_same_whatever_was_asked_before_moving() {
+        let part = crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let at = [
+            [0.6, -0.8, 0., 250.],
+            [0.8, 0.6, 0., -40.],
+            [0., 0., 1., 75.],
+        ];
+        let cost = part.with_integration_budget(u64::MAX);
+        let cost = cost.integration_budget.as_ref().unwrap().work[0];
+        let answers = |copy: &Part| {
+            let bits = |terms: Option<[f64; 5]>| terms.map(|terms| terms.map(f64::to_bits));
+            format!(
+                "{:?} {:?} {:?} {:?} {} {} {}",
+                bits(copy.raw_face_terms(0)),
+                copy.face_mass(0).map(|mass| mass.map(f64::to_bits)),
+                copy.face_moments(0),
+                copy.face_raw_moments(0),
+                published(copy),
+                copy.integration_refused(0),
+                copy.raw_face_terms(0).is_some() && copy.mass_refused(0),
+            )
+        };
+        let mass = |part: &Part| {
+            let _ = part.face_mass(0);
+        };
+        let moments = |part: &Part| {
+            let _ = part.face_moments(0);
+        };
+        let both = |part: &Part| {
+            mass(part);
+            moments(part);
+        };
+        let reversed = |part: &Part| {
+            moments(part);
+            mass(part);
+        };
+        let befores: [&dyn Fn(&Part); 5] = [&|_| {}, &mass, &moments, &both, &reversed];
+        for budget in [None, Some(cost - 1), Some(cost)] {
+            let original = || match budget {
+                Some(limit) => part.with_integration_budget(limit),
+                None => part.fresh_copy(),
+            };
+            let mut all = Vec::new();
+            for ask in [&mass as &dyn Fn(&Part), &moments] {
+                let mut seen = Vec::new();
+                for before in befores {
+                    let original = original();
+                    before(&original);
+                    let copy = original.transformed(&at).unwrap();
+                    ask(&copy);
+                    let keys = [(27, true, false), (5, false, false), (27, false, false)];
+                    seen.push((
+                        answers(&copy),
+                        keys.map(|key| copy.cache[0].trial_refused(key)),
+                    ));
+                    assert_eq!(copy.integration_refused(0), budget == Some(cost - 1));
+                }
+                assert!(seen.iter().all(|s| *s == seen[0]), "{budget:?}");
+                if budget.is_none() {
+                    assert!(seen[0].1[1], "the mass's trials were rejected");
+                }
+                all.push(seen[0].0.clone());
+            }
+            assert_eq!(all[0], all[1], "{budget:?}");
+            if budget.is_none() {
+                let fresh = part.fresh_copy().transformed(&at).unwrap();
+                mass(&fresh);
+                assert_eq!(answers(&fresh), all[0]);
+            }
+        }
+    }
+
+    /// When both trials are rejected and the full pass finds no mass (here the split estimate stays
+    /// unresolved and the re-centred retry is refused, with no exception setting the pass apart),
+    /// the seen `None` is taken over and published as when the mass is measured alone.
+    #[test]
+    fn a_legitimate_none_seen_in_the_full_pass_is_taken() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                STOCK_UNRESOLVED.set(false);
+                RETRY_REFUSED.set(false);
+            }
+        }
+        let _reset = Reset;
+        let with_hole = steep_face(4, 160.0, None, Some(([0.11, 0.34], [0.35, 0.8])));
+        let whole = steep_in_v_face(4, 160.0);
+        STOCK_UNRESOLVED.set(true);
+        RETRY_REFUSED.set(true);
+        for (text, has_fallback) in [(&with_hole, false), (&whole, true)] {
+            let part = || crate::step::read_step(text.as_bytes()).unwrap();
+            let ask = |part: &Part| {
+                let _ = part.face_moments(0);
+                assert!(part.cache[0].trial_refused((27, true, false)));
+                assert!(part.cache[0].trial_refused((5, false, false)));
+            };
+            let alone = same_mass_asked_either_way(part, true, ask);
+            assert_eq!(alone.is_some(), has_fallback);
+        }
+    }
+
+    /// A foot that stalls in the full pass before the mass is settled (after both trials were
+    /// rejected) is carried over when the seen mass is taken, so what is published matches asking
+    /// for the mass first.
+    #[test]
+    fn a_foot_that_stalls_in_the_full_pass_is_kept_with_the_mass() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                STALLS_IN_FULL.set(false);
+            }
+        }
+        let _reset = Reset;
+        let with_hole = steep_face(4, 160.0, None, Some(([0.11, 0.34], [0.35, 0.8])));
+        let whole = steep_in_v_face(4, 160.0);
+        STALLS_IN_FULL.set(true);
+        for (text, has_fallback) in [(&whole, true), (&with_hole, false)] {
+            let part = || crate::step::read_step(text.as_bytes()).unwrap();
+            let ask = |part: &Part| {
+                let _ = part.face_moments(0);
+                assert!(part.cache[0].trial_refused((27, true, false)));
+                assert!(part.cache[0].trial_refused((5, false, false)));
+            };
+            let alone = same_mass_asked_either_way(part, true, ask);
+            assert_eq!(alone.is_some(), has_fallback);
+            if has_fallback {
+                let check = part();
+                let _ = check.face_moments(0);
+                assert_eq!(
+                    check.cache[0].mass.get().unwrap().method,
+                    BoundaryMethod::Rectangle(Rectangle::FullPatch)
+                );
+            }
+        }
+    }
+
+    /// When a budget lasts until the mass is taken over in the joint moment pass, then runs out in
+    /// a separate moments retry (forced here by a foot stalling in the moments' first trial), the
+    /// budget names the face and every public measurement of the face and its solid is `None`.
+    #[test]
+    fn a_budget_that_runs_out_in_a_moments_retry_refuses_the_face() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                STALLS_IN_TRIAL.set(0);
+            }
+        }
+        let _reset = Reset;
+        let part = crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let fresh = part.fresh_copy();
+        let before = TAKEN.get();
+        STALLS_IN_TRIAL.set(1);
+        let (joint, limit) = count_integration_work(|| fresh.raw_group_integral(0, true, true));
+        STALLS_IN_TRIAL.set(0);
+        assert!(joint.is_none());
+        assert_eq!(TAKEN.get(), before + 1);
+
+        let before = TAKEN.get();
+        STALLS_IN_TRIAL.set(1);
+        let short = part.with_integration_budget(limit);
+        STALLS_IN_TRIAL.set(0);
+        assert_eq!(TAKEN.get(), before + 1);
+
+        let budget = short.integration_budget().unwrap();
+        assert_eq!(budget.limit, limit);
+        assert_eq!(budget.refused, vec![0]);
+        assert!(short.integration_refused(0));
+        assert!(short.face_mass(0).is_none());
+        assert!(short.raw_face_terms(0).is_none());
+        assert!(short.face_moments(0).is_none());
+        assert!(short.solid_mass(0).is_none());
     }
 
     #[test]

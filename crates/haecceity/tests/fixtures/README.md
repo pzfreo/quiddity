@@ -642,11 +642,30 @@ radius 5 with its centre 3 from the axis is revolved by SURFACE_OF_REVOLUTION; t
 inner arc over 230 degrees, from z = -4 to the pole at z = 4 or to a plane at z = 2. The
 circle's reference direction is turned 200 degrees from the lower pole.
 
+`lemon-rims-from-tips.step` is an original synthetic fixture under Apache-2.0, written from
+dimensions by a standard-library Python script. A square sheet runs from a tip of half-width
+1e-10 to half-width 1 and back over a height of 2, on one degree-1 spline patch closed in v.
+Both rims start at a tip and swing out over the walls; the seam between them is one edge with
+two parameter curves.
+
+`hollow-spike-with-an-open-tip.step` is an original synthetic fixture under Apache-2.0, written
+from dimensions by a Python script. A square spike of half-width 3 and height 60 has a wall 0.01
+thick. Its outer face stops at a half-width of 0.0012, so its tip is open by 0.0096 mm around,
+within the file's uncertainty; the inner face ends in an exact apex.
+
 Made for this repository, by the scripts of the review of #815:
 
 - `dome_hole_reversed.step.gz`, `vase_side_loop_reversed.step.gz` — build123d solids written by Open CASCADE 7.8, one face bound's flag turned.
 - `hairpin_fin_senses_turned.step.gz` — a 50 mm cube with a fin 0.02 mm thick, every face's sense turned.
 - `thin_fin_moments_lose_a_strip.step.gz`, `thin_fold_quarter_turn.step.gz`, `tube_rims_miss_closing.step.gz`, `thin_hairpin_far_away.step.gz` — a fin 0.02 mm thick on a trimmed skin, a quarter turn of a fold 0.01 mm wide, a tube whose surface misses closing by 1e-8 mm, and a hairpin 0.03 mm thick, 400 mm from the origin. Made for these tests.
+- `thin_fold_five_flats.step`, `thin_skin_smooth_bends.step`, `thin_hairpin_in_one_span.step` — a closed skin of five flat pieces 0.011 mm apart, a smooth one 0.9 mm thick and a hairpin 0.6 mm thick of one knot span, each between two flat caps whose edges run beside the skin's own. Written from random dimensions by a Python script.
+
+## Conic prisms and a ball with no edges
+
+`tests/conic_prisms.rs` works their volumes out by hand.
+
+- `parabola_prism_slanted.step`, `parabola_prism_oblique.step`, `hyperbola_prism_slanted.step` — segments of a parabola and a hyperbola, extruded with Open CASCADE. Two are cut off on a slant, and one is extruded at an angle.
+- `ball_between_two_points.step` — a ball of radius 4 written by hand, its one face bounded by a `VERTEX_LOOP` at each pole.
 
 ## Probes beside curved faces whose turning points are not known
 

@@ -456,14 +456,14 @@ fn recognise_solid(
     }
     let deflection = part_scale * MESH_DEFLECTION_FRAC;
     let tolerance = deflection * MATCH_DEFLECTIONS;
-    // A face whose area cannot be integrated leaves the solid unread (not read as area 0).
+    // A face whose area or centre is not known leaves the solid unread (not read as area 0).
     let mut facts: Vec<FaceFact> = faces
         .iter()
         .map(|&face| {
             let area = part.face_mass(face)?[0];
             Some(FaceFact {
                 face,
-                centre: part.face_centre(face).unwrap_or([f64::NAN; 3]),
+                centre: part.face_centre(face)?,
                 area,
                 kind: kind_name(&part.faces[face].surface),
                 axis: face_axis(part, face, area),
