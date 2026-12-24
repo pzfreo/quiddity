@@ -213,6 +213,9 @@ for solid in 0..part.solids.len() {
 }
 ```
 
+A solid whose faces don't close well enough has no volume. `Part::solid_gaps` tells how wide the
+gaps are and how much surface it takes to close them, for such a solid too.
+
 *Haecceity* is "thisness": the particular thing itself, as *quiddity* is "whatness".
 
 Licensed under Apache-2.0. Source and issues: <https://github.com/pzfreo/quiddity>.
