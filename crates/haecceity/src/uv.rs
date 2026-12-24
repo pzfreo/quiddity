@@ -180,28 +180,29 @@ impl FaceDomain {
     /// just above `b`, and a closed loop crosses the line an even number of times, so the parity
     /// of the sum over every crossing is that of the loops that hold the point.
     ///
-    /// The two uses of a seam are one line, a turn apart but for rounding: a crossing within
-    /// 1e-12 of a turn from `b` counts as at `b` on both, or a point a rounding step off the
-    /// seam would fall between them. A hole's two sides move by that much the same way, so one
-    /// edge of it is on the face and the other is not, as with any half-open rule.
+    /// Everything is measured in turns from the point, and within 1e-12 of a whole turn counts
+    /// as on it: the two uses of a seam are one line, a turn apart but for rounding, and a point
+    /// a rounding step off it would fall between them, outside both. A hole's two sides move by
+    /// that much the same way, so one edge of it is on the face and the other is not, as with
+    /// any half-open rule.
     fn closed_both_ways(&self, a: f64, b: f64) -> bool {
+        let snapped = |turns: f64| {
+            let near = turns.round();
+            if (turns - near).abs() < 1e-12 {
+                near
+            } else {
+                turns
+            }
+        };
         let (mut count, mut turns) = (0usize, 0.0);
         for &s in self.index.candidates(a) {
             let [a0, b0, a1, b1] = self.index.segments[s as usize];
-            // Every turn on which the line meets the segment, which may be longer than one.
-            let turn = |x: f64| ((x - a) / TAU).floor() as i64;
-            for k in turn(a0.min(a1))..=turn(a0.max(a1)) + 1 {
-                let a = a + k as f64 * TAU;
-                if (a0 > a) == (a1 > a) {
-                    continue;
-                }
-                let t = (b0 + (a - a0) / (a1 - a0) * (b1 - b0) - b) / TAU;
-                let near = t.round();
-                turns += if (t - near).abs() < 1e-12 {
-                    near
-                } else {
-                    t.floor()
-                };
+            // The line meets the segment on the whole turns from its lower end up to, not at,
+            // its higher: there may be several, and an end shared with the next is met once.
+            let (t0, t1) = (snapped((a0 - a) / TAU), snapped((a1 - a) / TAU));
+            for k in t0.min(t1).ceil() as i64..t0.max(t1).ceil() as i64 {
+                let bc = b0 + (k as f64 - t0) / (t1 - t0) * (b1 - b0);
+                turns += snapped((bc - b) / TAU).floor();
                 count += 1;
             }
         }
