@@ -191,6 +191,45 @@ mod tests {
     }
 
     #[test]
+    fn a_hexagon_socket_is_found_whichever_way_its_head_stands() {
+        // A chamfered head with a blind socket stands on a round-rimmed collar, first in line
+        // with it, then 7 degrees off (and the whole part turned and moved 2 m). There the
+        // chamfer's cone and the rim's torus have different axes, and both reach the socket.
+        for name in ["hexagon_socket_straight.step", "hexagon_socket_turned.step"] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/haecceity/tests/fixtures")
+                .join(name);
+            let part = crate::read_step_file(&path).unwrap();
+            let features = crate::features::recognise(&part);
+            assert_eq!(features.section_recesses.len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn an_opening_cut_through_a_curved_face_is_found() {
+        // The probe fills the opening, whose rim lies on the probe's own walls: the surface runs
+        // through it, but the face has its hole there. The lead-in leans by one degree.
+        for (name, cuts, recesses) in [
+            ("dome_with_opening.step", 1, 0),
+            ("arch_with_pocket.step", 0, 1),
+            ("leaning_lead_in_socket.step", 0, 1),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/haecceity/tests/fixtures")
+                .join(name);
+            let features = crate::features::recognise(&crate::read_step_file(&path).unwrap());
+            assert_eq!(
+                (
+                    features.prismatic_through_cuts.len(),
+                    features.section_recesses.len()
+                ),
+                (cuts, recesses),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn repeated_prism_questions_are_measured_once_with_the_same_features() {
         for (name, uncached, cached) in [
             ("golden_blind_pockets_and_pocket_patterns.step", 12, 6),

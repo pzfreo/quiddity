@@ -92,6 +92,16 @@ impl FaceDomain {
         )
     }
 
+    /// Whether [`Self::contains`] takes every pair without looking at the loops: on a domain
+    /// that goes all the way round v, and in u either all the way round or not at all.
+    fn unread(&self) -> bool {
+        let full = |(lo, hi): (f64, f64)| hi - lo >= TAU - 1e-9;
+        !self.whole
+            && self.periodic.1
+            && full(self.v_range)
+            && (!self.periodic.0 || full(self.u_range))
+    }
+
     /// Whether (u, v) lies on the face, by the parity of a parameter-space ray.
     ///
     /// The ray runs in +v. A periodic v needs a finite end outside the face's v range; a
@@ -534,95 +544,24 @@ impl Part {
         Some((outer, shifts))
     }
 
-    /// ∮ (x dy − y dx)/2, ∮ x² dy/2 and −∮ y² dx/2 along one edge in the plane of *frame*, by
-    /// Gauss–Legendre quadrature on short pieces of the exact curve.
-    fn edge_moments(
-        &self,
-        edge: usize,
-        forward: bool,
-        frame: &crate::geom::Frame,
-    ) -> (f64, f64, f64) {
-        const NODES: [(f64, f64); 8] = [
-            (-0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
-            (-0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
-            (-0.525_532_409_916_329, 0.313_706_645_877_887_3),
-            (-0.183_434_642_495_649_8, 0.362_683_783_378_362),
-            (0.183_434_642_495_649_8, 0.362_683_783_378_362),
-            (0.525_532_409_916_329, 0.313_706_645_877_887_3),
-            (0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
-            (0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
-        ];
-        let ed = &self.edges[edge];
-        let (mut t0, mut t1) = crate::sampling::edge_interval(
-            &ed.curve,
-            ed.start,
-            ed.end,
-            ed.same_sense,
-            ed.is_closed(),
-        );
-        if !forward {
-            std::mem::swap(&mut t0, &mut t1);
+    /// build123d's `Face.center()`: the area centroid of a planar face, `None` where
+    /// [`Part::face_moments`] is; otherwise the surface point at the middle of the face's
+    /// parameter range.
+    pub fn face_centre(&self, face: usize) -> Option<V3> {
+        let surface = &self.faces[face].surface;
+        if matches!(surface, Surface::Plane { .. }) {
+            return self.face_moments(face).map(|m| m.centroid);
         }
-        let pieces = match ed.curve {
-            crate::geom::Curve::Line { .. } => 1,
-            _ => 32,
-        };
-        let local = |t: f64| {
-            let l = frame.to_local(ed.curve.value(t));
-            (l[0], l[1])
-        };
-        let (mut a, mut mx, mut my) = (0.0, 0.0, 0.0);
-        for k in 0..pieces {
-            let (lo, hi) = (
-                t0 + (t1 - t0) * k as f64 / pieces as f64,
-                t0 + (t1 - t0) * (k + 1) as f64 / pieces as f64,
-            );
-            let (half, centre) = (0.5 * (hi - lo), 0.5 * (hi + lo));
-            let h = 1e-6 * half.abs().max(1e-12);
-            for (x, w) in NODES {
-                let t = centre + half * x;
-                let (px, py) = local(t);
-                let (p1, p0) = (local(t + h), local(t - h));
-                let (dx, dy) = ((p1.0 - p0.0) / (2.0 * h), (p1.1 - p0.1) / (2.0 * h));
-                let weight = w * half;
-                a += weight * 0.5 * (px * dy - py * dx);
-                mx += weight * 0.5 * px * px * dy;
-                my -= weight * 0.5 * py * py * dx;
-            }
-        }
-        (a, mx, my)
+        let (u0, u1, v0, v1) = self.uv_bounds(face)?;
+        Some(surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)))
     }
 
-    /// build123d's `Face.center()`: the area centroid of a planar face, otherwise the surface
-    /// point at the middle of the face's parameter range.
-    pub fn face_centre(&self, face: usize) -> Option<V3> {
-        let f = &self.faces[face];
-        let Surface::Plane { frame } = f.surface else {
-            let (u0, u1, v0, v1) = self.uv_bounds(face)?;
-            return Some(f.surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)));
-        };
-        // Green's theorem along each loop's exact edge curves, in plane coordinates; the largest
-        // loop is the outer boundary and the rest are holes in it (loop orientation is not
-        // relied on). Polyline shoelaces would carry the samples' chord error.
-        let mut loops: Vec<(f64, f64, f64)> = f
-            .loops
-            .iter()
-            .filter(|lp| !lp.edges.is_empty())
-            .map(|lp| {
-                let (mut a, mut mx, mut my) = (0.0, 0.0, 0.0);
-                for &(e, forward) in &lp.edges {
-                    let (da, dmx, dmy) = self.edge_moments(e, forward, &frame);
-                    (a, mx, my) = (a + da, mx + dmx, my + dmy);
-                }
-                (a.abs(), mx / a, my / a)
-            })
-            .collect();
-        loops.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let (outer, holes) = loops.split_first()?;
-        let area = outer.0 - holes.iter().map(|h| h.0).sum::<f64>();
-        let cx = (outer.0 * outer.1 - holes.iter().map(|h| h.0 * h.1).sum::<f64>()) / area;
-        let cy = (outer.0 * outer.2 - holes.iter().map(|h| h.0 * h.2).sum::<f64>()) / area;
-        Some(frame.to_world([cx, cy, 0.0]))
+    /// A point to look for the face at: its centre, or where holes that overlap leave a flat face
+    /// without one, the centre recognition reads. That one is not a measurement: only for
+    /// callers that check the point is on the face.
+    pub(crate) fn centre_to_try(&self, face: usize) -> Option<V3> {
+        self.face_centre(face)
+            .or_else(|| self.recognition_part().face_centre(face))
     }
 
     /// The face's trimmed region in parameter space.
@@ -787,6 +726,60 @@ impl Part {
                 Some(FaceDomain::scaled(&turned, closed, scale))
             })
             .as_ref()
+    }
+
+    /// Whether the face's domain can be relied on to leave out what its boundary cuts away. It
+    /// cannot yet in two cases (#858): [`FaceDomain::contains`] looks at no loop
+    /// ([`FaceDomain::unread`]) though there is a hole, or an end short of the surface's; and on
+    /// a surface closed both ways every loop is written with its face on the outside, where
+    /// parity takes the inside.
+    pub(crate) fn trims_read(&self, face: usize) -> bool {
+        let f = &self.faces[face];
+        let (Some(domain), Some(loops)) = (self.classification_domain(face), self.uv_loops(face))
+        else {
+            return false;
+        };
+        if domain.whole {
+            return true;
+        }
+        let (su, sv) = match f.surface.chart() {
+            Some(_) => self.face_closed_spans(face),
+            None => {
+                let (u, v) = f.surface.periodic();
+                let turn = |closed: bool| if closed { TAU } else { f64::INFINITY };
+                (turn(u), turn(v))
+            }
+        };
+        if domain.unread() {
+            let ends = f.surface.chart().is_none_or(|surface| {
+                let ((u0, u1, ..), (lo, hi)) = (surface.domain(), domain.u_range());
+                let slack = 1e-9 * (u1 - u0);
+                su.is_finite() || (lo <= u0 + slack && hi >= u1 - slack)
+            });
+            // A hole goes round neither way.
+            let round = |lp: &UvLoop| {
+                let wide = |pick: fn(&(f64, f64)) -> f64, turn: f64| {
+                    let (lo, hi) = range(lp.points.iter(), pick);
+                    hi - lo > 0.5 * turn
+                };
+                wide(|p| p.0, su) || wide(|p| p.1, sv)
+            };
+            return ends && loops.iter().all(round);
+        }
+        if !su.is_finite() || !sv.is_finite() {
+            return true;
+        }
+        !loops.iter().all(|lp| {
+            // Twice the area the loop runs round, in turns, each step taken the short way.
+            let ((mut u, mut v), mut area) = ((0.0, 0.0), 0.0);
+            for w in lp.points.windows(2) {
+                let step = |a: f64, b: f64, turn: f64| (b - a) / turn - ((b - a) / turn).round();
+                let (du, dv) = (step(w[0].0, w[1].0, su), step(w[0].1, w[1].1, sv));
+                area += u * dv - v * du;
+                (u, v) = (u + du, v + dv);
+            }
+            u.abs().max(v.abs()) < 0.5 && (area > 0.0) == f.reversed
+        })
     }
 
     /// The latitudes of a sphere face bounded by two whole circles about its axis and nothing

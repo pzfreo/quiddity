@@ -19,7 +19,7 @@ pub fn face_site(part: &Part, f: usize) -> Option<(V3, V3)> {
     let du = (u1 - u0).abs().max(1e-6) * 1e-5;
     let dv = (v1 - v0).abs().max(1e-6) * 1e-5;
     let mut sites = Vec::new();
-    if let Some(p) = part.face_centre(f)
+    if let Some(p) = part.centre_to_try(f)
         && let Some(uv) = face.surface.parameters(p, None)
     {
         sites.push(uv);

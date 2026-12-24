@@ -53,7 +53,7 @@ impl Part {
             return refuse("its trimming domain is not known".to_owned());
         };
         let centre = match *surface {
-            Surface::Plane { frame } => self.face_centre(face).map(|p| {
+            Surface::Plane { frame } => self.centre_to_try(face).map(|p| {
                 let local = frame.to_local(p);
                 (local[0], local[1])
             }),
@@ -69,11 +69,12 @@ impl Part {
                 uv,
             });
         }
+        let lost = centre.map_or("not known", |_| "outside it");
         let b = self.bounds();
         let diagonal = crate::geom::dist(b.min, b.max);
         let mesh = match self.triangulate(face, MESH_DEFLECTION * diagonal, MESH_ANGULAR) {
             Ok(mesh) => mesh,
-            Err(why) => return refuse(format!("its centre is outside it and {why}")),
+            Err(why) => return refuse(format!("its centre is {lost} and {why}")),
         };
         let mut order: Vec<usize> = (0..mesh.triangles.len()).collect();
         let areas: Vec<f64> = order.iter().map(|&t| mesh.triangle_area(t)).collect();
@@ -102,7 +103,7 @@ impl Part {
             }
         }
         refuse(format!(
-            "neither its centre nor any of its {} triangles' centroids is inside it",
+            "its centre is {lost} and none of its {} triangles' centroids is inside it",
             mesh.triangles.len()
         ))
     }

@@ -58,6 +58,8 @@ pub(in crate::mass) struct Grid {
     columns: Option<Vec<Vec<V3>>>,
     transpose: bool,
     rim: Option<rim::Rim>,
+    // What the whole-turn gaps of the loops walked so far may leave out.
+    hidden: std::cell::Cell<f64>,
 }
 
 pub(super) fn greville(k: &[f64], p: usize, i: usize) -> f64 {
@@ -164,7 +166,7 @@ pub(super) fn spatial_grid(s: &NurbsSurface, spatial_only: bool) -> Option<Grid>
                     plane: None,
                     columns: Some(columns),
                     transpose,
-                    rim: None,
+                    ..Grid::default()
                 });
             }
         }
@@ -462,6 +464,37 @@ fn isoparametric(c: &Curve) -> bool {
 }
 
 impl Part {
+    /// A copy whose frame stands in for the part's where only a narrow knot span keeps a face from
+    /// being measured (#862): there the copy walks the face all the same. What it measures can
+    /// depend on the edge a loop starts at, so nothing but the frame may be taken from it. `None`
+    /// where the part has no such face, or where another face of its solids has no mass either.
+    /// An integration budget holds for each face of the copy too, but the part's
+    /// [`Part::integration_budget`] does not count the copy's work.
+    #[doc(hidden)]
+    pub fn for_frame(&self) -> Option<Part> {
+        let unmeasured = |&face: &usize| self.raw_face_terms(face).is_none();
+        let narrow = |&face: &usize| {
+            matches!(&self.faces[face].surface, Surface::Freeform { surface, .. } if has_narrow_band(surface))
+                && self.declared_boundary(face).is_none()
+        };
+        let faces: Vec<_> = (0..self.faces.len())
+            .filter(|face| narrow(face) && unmeasured(face))
+            .collect();
+        let mut others = self.solids.iter().flat_map(|solid| &solid.faces);
+        if faces.is_empty() || others.any(|face| !faces.contains(face) && unmeasured(face)) {
+            return None;
+        }
+        let mut copy = self.copy_integral_source();
+        copy.only_for_frame = true;
+        for face in faces {
+            copy.cache[face] = Default::default();
+        }
+        Some(match self.integration_budget() {
+            Some(budget) => copy.with_integration_budget(budget.limit),
+            None => copy,
+        })
+    }
+
     pub(in crate::mass) fn trim_grid(
         &self,
         face: usize,
@@ -480,7 +513,8 @@ impl Part {
             return None;
         }
         let guarded = || {
-            has_narrow_band(s).then(|| Grid {
+            let guarded = boundary.is_some() || !self.only_for_frame;
+            (guarded && has_narrow_band(s)).then(|| Grid {
                 rim: if boundary.is_none() {
                     rim::Rim::checked(self, face, s)
                 } else {
@@ -775,9 +809,13 @@ impl Grid {
             }
             return Some(result);
         }
+        if boundary.is_some_and(|b| b.seam_unread) {
+            return None;
+        }
         let mut previous = None;
         let mut first = None;
-        let connect = |start: V3, end: V3| {
+        let spans = part.face_closed_spans(face);
+        let connect = |start: V3, end: V3, round: bool| {
             let d = (end[0] - start[0]).hypot(end[1] - start[1]);
             if d > 1e-6
                 && let Surface::Freeform { surface: s, .. } = &fc.surface
@@ -789,41 +827,46 @@ impl Grid {
                 }
                 let native = |q: V3| [u0 + (u1 - u0) * q[0], v0 + (v1 - v0) * q[1], 0.];
                 let from = native(start);
-                part.check_trim_gap(s, from, geom::sub(native(end), from))?;
+                let hidden =
+                    part.check_trim_gap(s, spans, from, geom::sub(native(end), from), round)?;
+                self.hidden.set(self.hidden.get() + hidden);
             }
             d.is_finite().then(|| Piece::line(start, end))
         };
         for &(e, fwd) in &fc.loops[i].edges {
             let order = |(a, b)| if fwd { (a, b) } else { (b, a) };
-            let (segments, spatial) = if let Some(trim) = boundary.and_then(|d| d.edges.get(&e)) {
-                let (a, b) = order(trim.interval);
-                (pieces(trim.native_curve()?, a, b, uv)?, false)
-            } else {
-                let chart = self.projection?;
-                let edge = &part.edges[e];
-                let (a, b) = order(edge_interval(
-                    &edge.curve,
-                    edge.start,
-                    edge.end,
-                    edge.same_sense,
-                    edge.is_closed(),
-                ));
-                (pieces(&edge.curve, a, b, |q| chart.project(q))?, true)
-            };
+            let (segments, spatial, round) =
+                if let Some(trim) = boundary.and_then(|d| d.of_use(e, fwd)) {
+                    let (a, b) = order(trim.interval);
+                    let round = trim.goes_round();
+                    (pieces(trim.native_curve()?, a, b, uv)?, false, round)
+                } else {
+                    let chart = self.projection?;
+                    let edge = &part.edges[e];
+                    let (a, b) = order(edge_interval(
+                        &edge.curve,
+                        edge.start,
+                        edge.end,
+                        edge.same_sense,
+                        edge.is_closed(),
+                    ));
+                    (pieces(&edge.curve, a, b, |q| chart.project(q))?, true, true)
+                };
             for seg in segments {
                 let start = seg.first();
-                first.get_or_insert(start);
-                if let Some(p) = previous
+                first.get_or_insert((start, round));
+                if let Some((p, before)) = previous
                     && p != start
                 {
-                    result.push((connect(p, start)?, false));
+                    result.push((connect(p, start, before || round)?, false));
                 }
-                previous = Some(seg.last());
+                previous = Some((seg.last(), round));
                 result.push((seg, spatial));
             }
         }
-        if previous != first {
-            result.push((connect(previous?, first?)?, false));
+        let ((end, before), (start, after)) = (previous?, first?);
+        if end != start {
+            result.push((connect(end, start, before || after)?, false));
         }
         Some(result)
     }
@@ -915,6 +958,7 @@ impl Grid {
             scale,
             f,
         };
+        self.hidden.set(0.);
         let mut loops = Vec::new();
         for i in 0..fc.loops.len() {
             let mut sum = LoopSum {
@@ -953,6 +997,7 @@ impl Grid {
         }
         (self.rim.as_ref().is_none_or(|r| r.agrees(total[0]))
             && total.iter().all(|v| v.is_finite())
+            && self.hidden.get() <= 1e-7 * total[0].abs()
             && strips.error + f64::EPSILON * strips.swept_area <= 1e-11 * total[0].abs())
         .then_some(total)
     }

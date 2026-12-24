@@ -2111,6 +2111,262 @@ fn a_closed_spline_strip_crosses_the_seam_once() {
     relative(flux, 1., 1e-12);
 }
 
+/// The lower rounding of a grown elliptic cylinder is a whole spline patch
+/// closed in v. Its seam is one edge with two pcurves, at v = 0 and v = 2π.
+/// The face must not depend on which is listed first or is the master, and
+/// a pair that does not close the loop is refused.
+#[test]
+fn a_spline_seam_follows_its_own_pcurve_each_way() {
+    let file = include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step");
+    let edit = |file: &str, from: &str, to: &str| {
+        assert_eq!(file.matches(from).count(), 1, "{from}");
+        file.replace(from, to)
+    };
+    let pair = "(#451,#458),.PCURVE_S1.";
+    let start = "#461 = CARTESIAN_POINT('',(0.,0.));";
+    let mass = |file: &str| {
+        let part = haecceity::read_step(file.as_bytes()).unwrap();
+        part.face_mass(0)
+    };
+    for order in [
+        pair,
+        "(#458,#451),.PCURVE_S1.",
+        "(#451,#458),.PCURVE_S2.",
+        "(#458,#451),.PCURVE_S2.",
+    ] {
+        let file = edit(file, pair, order);
+        for uses in [
+            "#20,#442,#465,#492",
+            "#442,#465,#492,#20",
+            "#465,#492,#20,#442",
+            "#492,#20,#442,#465",
+        ] {
+            let file = edit(&file, "(#20,#442,#465,#492)", &format!("({uses})"));
+            let [area, flux] = mass(&file).unwrap();
+            // Gauss-Legendre over the file's patch, orders 16 and 24 per
+            // knot span, computed outside haecceity.
+            relative(area, 72.288_343_595_896, 1e-12);
+            relative(flux, 230.954_840_631_925, 1e-12);
+        }
+    }
+    // Twice the same curve, and one a period too high.
+    let same = edit(file, pair, "(#451,#451),.PCURVE_S1.");
+    let above = edit(
+        file,
+        start,
+        "#461 = CARTESIAN_POINT('',(0.,12.56637061436));",
+    );
+    assert_eq!(mass(&same), None);
+    assert_eq!(mass(&above), None);
+    // An uncertainty longer than the rim does not excuse a missing rim: this
+    // order was given an area of 2e-30 mm², the walk returning on itself.
+    let loose = |file: &str| {
+        edit(
+            &edit(file, "(#20,#442,#465,#492)", "(#442,#465,#492,#20)"),
+            "LENGTH_MEASURE(2.E-05)",
+            "LENGTH_MEASURE(100.)",
+        )
+    };
+    let swapped = edit(file, pair, "(#458,#451),.PCURVE_S1.");
+    relative(
+        mass(&loose(&swapped)).unwrap()[0],
+        72.288_343_595_896,
+        1e-12,
+    );
+    assert_eq!(mass(&loose(&same)), None);
+
+    // The curve at v = 0 moved off, or bent in the middle with its ends kept.
+    // The strip between the two was once left out. v is about 11 mm a radian.
+    let line = "#460 = LINE('',#461,#462);";
+    for (order, off) in [pair, "(#458,#451),.PCURVE_S1."]
+        .into_iter()
+        .flat_map(|order| [1e-6_f64, -1e-6, 1e-4, -1e-4, 1e-2, -1e-2].map(|off| (order, off)))
+    {
+        let file = edit(file, pair, order);
+        let moved = format!("#461 = CARTESIAN_POINT('',(0.,{off:.6E}));");
+        let bent = format!(
+            "#460 = B_SPLINE_CURVE_WITH_KNOTS('',2,(#99001,#99002,#99003),.UNSPECIFIED.,\
+             .F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n\
+             #99001 = CARTESIAN_POINT('',(0.,0.));\n\
+             #99002 = CARTESIAN_POINT('',(0.5,{:.6E}));\n\
+             #99003 = CARTESIAN_POINT('',(1.,0.));",
+            2. * off
+        );
+        for file in [edit(&file, start, &moved), edit(&file, line, &bent)] {
+            // Its own uncertainty is 2e-5 mm. A looser one allows 0.01 mm.
+            for (file, limit) in [(loose(&file), 1e-3), (file, 1e-5)] {
+                let strays = order != pair && limit == 1e-5 && off.abs() >= limit;
+                match mass(&file) {
+                    Some([area, _]) if off.abs() < limit => {
+                        relative(area, 72.288_343_595_896, 1e-12);
+                    }
+                    None if off.abs() >= limit && !strays => {}
+                    // One case only: the preferred curve itself strays from the
+                    // 3D edge by more than the file allows. Then no pcurve
+                    // bounds the face, and its 3D edges are projected, as in
+                    // 0.7.3: 72.288337923 for 72.288343596, 7.8e-8 low.
+                    Some([area, _]) if strays => {
+                        relative(area, 72.288_343_595_896, 1e-7);
+                    }
+                    got => panic!("{off} off gives {got:?}"),
+                }
+            }
+        }
+    }
+
+    // Both rims start at a tip, so the wrong pairing leaves no gap either:
+    // it was given 1.987 mm². Each wall is integrated between the two rims.
+    let lemon = include_str!("fixtures/lemon-rims-from-tips.step");
+    relative(mass(lemon).unwrap()[0], 9.326_235_699_410, 1e-12);
+    let same = edit(lemon, "(#122,#128),.PCURVE_S1.", "(#122,#122),.PCURVE_S1.");
+    assert_eq!(mass(&same), None);
+    // A seam is known by its use, even where its master is 1e-7 off the side.
+    let mut off = lemon.to_owned();
+    for (id, u) in [(117, "0."), (118, "0.1"), (119, "2.")] {
+        let point = |v: &str| format!("#{id}=CARTESIAN_POINT('',({u},{v}));");
+        off = edit(&off, &point("0."), &point("1.E-07"));
+    }
+    relative(mass(&off).unwrap()[0], 9.326_235_699_410, 1e-12);
+}
+
+/// A slit is walked out and back like a seam, but has one pcurve. It counts
+/// for nothing, however many edges it has: five were once too many.
+#[test]
+fn a_slit_of_five_edges_leaves_a_closed_spline_its_area() {
+    let head = include_str!("fixtures/lemon-rims-from-tips.step");
+    let mut file = head[..head.find("#21=").unwrap()].to_owned();
+    let mut next = 100;
+    let mut add = |entity: String| {
+        next += 1;
+        file += &format!("#{next}={entity};\n");
+        next
+    };
+    let ids = |ids: &[usize]| {
+        let ids: Vec<_> = ids.iter().map(|id| format!("#{id}")).collect();
+        ids.join(",")
+    };
+    // A square tube of side 2, its knots uneven along the axis: on the wall
+    // x = 1 and for u over 0.1, y = 2v - 1 and z = 1 + (u - 0.1) / 1.9.
+    let mut rows = Vec::new();
+    for z in [0., 1., 2.] {
+        let row = [(1., -1.), (1., 1.), (-1., 1.), (-1., -1.), (1., -1.)]
+            .map(|(x, y)| add(format!("CARTESIAN_POINT('',({x:?},{y:?},{z:?}))")));
+        rows.push(format!("({})", ids(&row)));
+    }
+    let tube = add(format!(
+        "B_SPLINE_SURFACE_WITH_KNOTS('',1,1,({}),.UNSPECIFIED.,.F.,.T.,.F.,\
+         (2,1,2),(2,1,1,1,2),(0.,0.1,2.),(0.,1.,2.,3.,4.),.UNSPECIFIED.)",
+        rows.join(",")
+    ));
+    // The outline of 1.6 in u by 0.6 in v, and the slit into it from P.
+    let uv: [(f64, f64); 10] = [
+        (0.2, 0.2),
+        (0.2, 0.5),
+        (0.5, 0.5),
+        (0.7, 0.5),
+        (0.9, 0.5),
+        (1.1, 0.5),
+        (1.3, 0.5),
+        (0.2, 0.8),
+        (1.8, 0.8),
+        (1.8, 0.2),
+    ];
+    let lift = |(u, v): (f64, f64)| [1., 2. * v - 1., 1. + (u - 0.1) / 1.9];
+    let points = uv.map(|p| {
+        let [x, y, z] = lift(p);
+        add(format!("CARTESIAN_POINT('',({x:?},{y:?},{z:?}))"))
+    });
+    let vertices = points.map(|p| add(format!("VERTEX_POINT('',#{p})")));
+    let mut edge = |from: usize, to: usize| {
+        let ends =
+            [from, to].map(|i| add(format!("CARTESIAN_POINT('',({:?},{:?}))", uv[i].0, uv[i].1)));
+        let mut line = |ends: [usize; 2]| {
+            add(format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',1,({}),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.)",
+                ids(&ends)
+            ))
+        };
+        let (flat, spatial) = (line(ends), line([points[from], points[to]]));
+        let flat = add(format!("DEFINITIONAL_REPRESENTATION('',(#{flat}),#30)"));
+        let flat = add(format!("PCURVE('',#{tube},#{flat})"));
+        let curve = add(format!(
+            "SURFACE_CURVE('',#{spatial},(#{flat}),.PCURVE_S1.)"
+        ));
+        add(format!(
+            "EDGE_CURVE('',#{},#{},#{curve},.T.)",
+            vertices[from], vertices[to]
+        ))
+    };
+    let outline = [(0, 1), (1, 7), (7, 8), (8, 9), (9, 0)].map(|(a, b)| edge(a, b));
+    let slit = [1, 2, 3, 4, 5].map(|i| edge(i, i + 1));
+    let out = slit.iter().map(|&e| (e, 'T'));
+    let back = slit.iter().rev().map(|&e| (e, 'F'));
+    let uses: Vec<_> = [(outline[0], 'T')]
+        .into_iter()
+        .chain(out)
+        .chain(back)
+        .chain(outline[1..].iter().map(|&e| (e, 'T')))
+        .map(|(e, sense)| add(format!("ORIENTED_EDGE('',*,*,#{e},.{sense}.)")))
+        .collect();
+    let edges = add(format!("EDGE_LOOP('',({}))", ids(&uses)));
+    let bound = add(format!("FACE_BOUND('',#{edges},.T.)"));
+    let face = add(format!("ADVANCED_FACE('',(#{bound}),#{tube},.T.)"));
+    file += &format!("#21=OPEN_SHELL('',(#{face}));\nENDSEC;\nEND-ISO-10303-21;\n");
+    let part = haecceity::read_step(file.as_bytes()).unwrap();
+    relative(part.face_mass(0).unwrap()[0], 1.2 * 1.6 / 1.9, 1e-12);
+}
+
+/// A tip left open within the file's uncertainty hides little of a face, but
+/// 1e-5 of the volume of this thin wall. Each face is measured, the solid is not.
+/// Guards against 7d4bc880, which published it. Passes on 5cb9a34f too, where
+/// the outer face itself was refused.
+#[test]
+fn an_open_tip_refuses_a_thin_walled_solid() {
+    let file = include_str!("fixtures/hollow-spike-with-an-open-tip.step");
+    let part = haecceity::read_step(file.as_bytes()).unwrap();
+    // Four trapezoids, from half-width 3 to 0.0012.
+    let (wide, tip) = (3_f64, 0.0012_f64);
+    let height = 60. * (1. - tip / wide);
+    let outer = 4. * (wide + tip) * height.hypot(wide - tip);
+    relative(part.face_mass(0).unwrap()[0], outer, 1e-12);
+    assert!((0..part.faces.len()).all(|face| part.face_mass(face).is_some()));
+    assert!(part.solid_volume_refused(0));
+    assert_eq!(part.solid_mass(0), None);
+}
+
+/// The elliptic rounding above, turned and moved by a metre in the file. The angle at
+/// which its rims start can then round to just under a whole turn.
+#[test]
+fn a_spline_seam_is_read_the_same_far_from_the_origin() {
+    let file = include_str!("fixtures/offset/flat-elliptic-cylinder-grown.step");
+    let n = geom::unit([1., 2., 3.]).unwrap();
+    let (sin, cos) = 37.13_f64.to_radians().sin_cos();
+    let turn = |p: [f64; 3]| {
+        let along = geom::scale(n, geom::dot(n, p) * (1. - cos));
+        let across = geom::scale(geom::cross(n, p), sin);
+        geom::add(geom::add(geom::scale(p, cos), across), along)
+    };
+    let mut moved = String::new();
+    for line in file.lines() {
+        let put = |name: &str, shift: [f64; 3]| {
+            let (head, rest) = line.split_once(&format!("{name}('',("))?;
+            let p: Vec<f64> = rest
+                .strip_suffix("));")?
+                .split(',')
+                .map(|x| x.parse().unwrap())
+                .collect();
+            let [x, y, z] = geom::add(turn(p.try_into().ok()?), shift);
+            Some(format!("{head}{name}('',({x:?},{y:?},{z:?}));"))
+        };
+        let put =
+            put("CARTESIAN_POINT", [700.3, -611.7, 371.9]).or_else(|| put("DIRECTION", [0.; 3]));
+        moved += put.as_deref().unwrap_or(line);
+        moved.push('\n');
+    }
+    let part = haecceity::read_step(moved.as_bytes()).unwrap();
+    relative(part.face_mass(0).unwrap()[0], 72.288_343_595_896, 1e-10);
+}
+
 /// Equal control points with different weights bound a lens. Both ends
 /// collapse and the chord between the two rows is zero everywhere.
 #[test]

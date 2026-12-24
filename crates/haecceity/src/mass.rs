@@ -2596,7 +2596,7 @@ impl Part {
     ///
     /// Any solid is refused when a face measured re-centred on one of its vertices (far from
     /// the origin, #616) leaves its coordinates' round-off times the solid's area above 1e-9
-    /// of its volume.
+    /// of its volume, or when what its faces leave out at open tips may be more than 1e-6 of it.
     ///
     /// So is any solid whose shell is left open: its faces and the strips between them do not
     /// close, so its flux is no volume. What its declared void shells leave open is added up;
@@ -2616,6 +2616,32 @@ impl Part {
             Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_opening(solid).is_some(),
             None => self.offset_gap(faces),
         }
+    }
+
+    /// How far apart solid *solid*'s faces are along their edges, and how much surface it takes to
+    /// close them, also for a solid whose volume is refused.
+    ///
+    /// These numbers do not decide whether there is a volume: [`Part::solid_mass`] refuses one for
+    /// other reasons too ([`Part::solid_volume_refused`]), some of them with every gap small.
+    ///
+    /// Nor do gaps of 0 say that the solid is closed: a face can have a hole that no edge tells
+    /// of. Where `surface_share` is `None`, it is not known to be closed. Where a face is missing,
+    /// the edges around it have one face only: they are in `unmeasured_edges`, and the gaps are
+    /// those of the other edges.
+    ///
+    /// `None` only where the solid has edges and not one of them could be measured. A whole solid
+    /// with a volume has none either where every face draws its own edges.
+    ///
+    /// It searches whole surfaces for the places nearest to their edges. On a large part with many
+    /// folded faces that can take long.
+    pub fn solid_gaps(&self, solid: usize) -> Option<SolidGaps> {
+        let gaps = self.edge_gaps(&self.solids[solid].faces);
+        (gaps.widest.is_some() || gaps.unmeasured == 0).then(|| SolidGaps {
+            largest_gap: gaps.widest,
+            largest_corner_gap: self.corner_gap(&self.solids[solid].faces),
+            surface_share: self.compared_share(solid),
+            unmeasured_edges: gaps.unmeasured,
+        })
     }
 
     // Approximate trim curves can put a neighbouring cap or blend beyond
@@ -2659,6 +2685,14 @@ impl Part {
             .filter_map(|&face| self.cache[face].recentred.get().copied())
             .fold(0.0, f64::max);
         if round_off > 0.0 && round_off * area > 1e-9 * volume.abs() {
+            return true;
+        }
+        // A tip that a face leaves open within the file's uncertainty hides
+        // little of the face (`check_trim_gap`), but more of a thin wall.
+        let faces = &self.solids[solid].faces;
+        let centre = self.vertex_use_mean(faces);
+        let open: f64 = faces.iter().map(|&f| self.flux_at_tips(f, centre)).sum();
+        if open / 3. > 1e-6 * volume.abs() {
             return true;
         }
         if self.declared_void_shells(solid) == 0 {
@@ -3744,7 +3778,8 @@ impl Part {
         // ~3e-11 in u, and the Kronrod-Gauss difference of that noise exceeds the face's 1e-11
         // floor. A refused face is tried once more with its carrier and edges translated to one
         // of its vertices before their points are inverted: the same parameters, without the
-        // offset's round-off. The integrand and the floor are unchanged.
+        // offset's round-off. A spline's integrand is evaluated about that vertex too. The floor
+        // and the checks are unchanged.
         //
         // The stored geometry itself is still perturbed by that round-off δ, so the face is
         // retried only while δ times its perimeter stays below 1e-9 of its area (a narrow face
@@ -4105,6 +4140,20 @@ impl Part {
             return None;
         }
         let evaluation_surface = local_surface.unwrap_or(surface);
+        // The retry far from the origin also evaluates a spline about its own vertex. In
+        // world coordinates the partials are small differences of large numbers, and their
+        // round-off alone can exceed what the half-panel check allows (#878).
+        let translated = match recentre {
+            Some(origin) if surface.chart().is_some() => {
+                Some((translated_surface(evaluation_surface, origin)?, origin))
+            }
+            _ => None,
+        };
+        let evaluation_surface = translated.as_ref().map_or(evaluation_surface, |t| &t.0);
+        let f = |p: V3, su: V3, sv: V3| match &translated {
+            Some((_, origin)) => f(geom::add(p, *origin), su, sv),
+            None => f(p, su, sv),
+        };
         // A complete exterior loop can be integrated independently. Keep the
         // original boundary walk, reference and orientation checks for holes.
         let exterior = if fc.loops.len() > 1
@@ -4113,7 +4162,7 @@ impl Part {
             && spans == (f64::INFINITY, f64::INFINITY)
         {
             if let Some(dir) = self.patch_direction(face, outer, boundary, None) {
-                let sum = patch::integrate(evaluation_surface, &f)?;
+                let sum = patch::integrate(evaluation_surface, f)?;
                 Some((outer, dir, sum))
             } else {
                 None
@@ -6278,6 +6327,68 @@ fn centroid_density(p: V3, n: V3, length: f64) -> [f64; 26] {
     out
 }
 
+/// How far a solid's faces lie from the edges they share ([`Part::solid_gaps`]).
+///
+/// Each face ends on its own copy of an edge, which strays from the edge's 3D curve by up to the
+/// file's tolerance. haecceity closes that gap by a thin strip on either side of the curve.
+///
+/// Small gaps on many faces can add up, and `largest_gap` alone does not show it. On a thin part
+/// the volume can depend on the gaps far more than `surface_share` suggests: the strips of a plate
+/// of 8 × 10 × 0.1 mm whose top lies 0.001 mm off its edges are 0.022% of its surface, but it has
+/// 8.08 mm³ by its faces and 8.00 by its edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SolidGaps {
+    /// The furthest an edge's curve lies from one of its two faces, in mm, so the faces may lie
+    /// apart by up to twice as much. It is 0 where nothing but round-off is found.
+    ///
+    /// It is no strict bound either way. It is taken at some points of each edge, and a narrow peak
+    /// between them is missed, so it can be too small. On a sheet with a tight bend it can be much
+    /// too small, because the widest place may lie at the bend between two points: on made-up
+    /// hairpins it was as little as a ninth of the true gap.
+    ///
+    /// At each point it is the distance to the nearest place found on the face's surface: on a very
+    /// thin bent sheet that can be the other side. Every place found is one of the surface, so if the
+    /// search misses the nearest, the number is too large. Where the face has a curve of its own
+    /// for the edge, given by the file, it is the distance from that to the edge. `None` where no
+    /// edge joins two faces, as on a whole sphere.
+    pub largest_gap: Option<f64>,
+    /// The furthest a corner lies from an edge that ends at it, in mm: from the vertex's point to
+    /// the nearest point of the edge's 3D curve. 0 does not say that the corners are closed. No
+    /// limit is set on it by itself. But corners that are wide enough leave the solid open: then
+    /// `surface_share` is `None` and there is no volume.
+    ///
+    /// A spline curve that stops short of its vertex shows here. A curve that runs on past it does
+    /// not, nor does any line, circle or ellipse, which have no ends of their own: those show only
+    /// how far beside them the vertex lies. Where another part of the curve passes closer to the
+    /// vertex, the number is too small. Where a file has several vertices for one corner, the
+    /// distance between them is not seen. `None` where the solid has no edge, or one that cannot be
+    /// measured.
+    pub largest_corner_gap: Option<f64>,
+    /// The strips' share of the solid's area, as it is compared with the most that is allowed
+    /// (1/500 at present): over that, the solid has no volume. Where the file declares voids the
+    /// shells are also taken one by one, and this is the larger share.
+    ///
+    /// A closed solid has 0. `None` means that the share is not known, never that there is no gap:
+    /// a face is missing, or the solid stays open with the strips or without, or the strips do not
+    /// close it, or they do not run from the nearest places on its faces, or it cannot be measured,
+    /// for a face has no area or an edge no strip. What lies along the edges that could not be
+    /// measured is not in it. Whether strips close a solid is judged more strictly than its coordinates
+    /// allow far from the origin, so a part can have a share near it and none metres away.
+    /// On a very thin bent sheet the nearest place can be missed, and a share be told that should be
+    /// `None`.
+    ///
+    /// A cavity's own volume ([`Part::shell_mass`]) has a tighter limit, 1/1,000 of the cavity's
+    /// area. That is not in this number: it can be refused with this share below 1/500.
+    pub surface_share: Option<f64>,
+    /// How many edges could not be measured, and are missing from the largest gap and the share: an
+    /// edge of one face only or of more than two, or of a face whose own copy of it is not known.
+    /// An edge of one face only is beside a missing face, or drawn anew by the next one. A seam,
+    /// an edge that one face uses twice, as every cylinder has, is left out and not counted here,
+    /// so a gap along it is not seen.
+    pub unmeasured_edges: usize,
+}
+
 /// A face's area, first and second moments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
@@ -7721,6 +7832,115 @@ mod tests {
             .join(",");
         let f = e.add(format!("ADVANCED_FACE('',({bounds}),#{plane},.T.)"));
         crate::step::read_step(e.finish(f).as_bytes()).unwrap()
+    }
+
+    /// A comb: a rectangle whose top is one spline edge with `teeth` straight pieces, the stored
+    /// origin of its plane `away` along the plane; and its exact centroid.
+    fn comb(teeth: usize, away: f64) -> (Part, V3) {
+        let top: Vec<V3> = (0..=teeth)
+            .map(|i| {
+                let height = if i % 2 == 1 {
+                    20. + 0.05 * i as f64
+                } else {
+                    20.
+                };
+                [80. * i as f64 / teeth as f64, height, 5.]
+            })
+            .collect();
+        let corners = [[0., 0., 5.], [80., 0., 5.], top[teeth], top[0]];
+        let (mut area, mut x, mut y) = (0., 0., 0.);
+        for pair in top.windows(2) {
+            let ([x0, y0, _], [x1, y1, _]) = (pair[0], pair[1]);
+            let step = x1 - x0;
+            area += step * (y0 + y1) / 2.;
+            x += step * (x0 * (2. * y0 + y1) + x1 * (y0 + 2. * y1)) / 6.;
+            y += step * (y0 * y0 + y0 * y1 + y1 * y1) / 6.;
+        }
+        let mut e = Entities::new();
+        let v = corners.map(|p| e.vertex(p));
+        let ids: Vec<usize> = top.iter().map(|&p| e.point(p)).collect();
+        let spline = e.polyline(&ids);
+        let sides = [
+            e.line(corners[0], [1., 0., 0.]),
+            e.line(corners[1], [0., 1., 0.]),
+            e.line(corners[0], [0., 1., 0.]),
+        ];
+        let edges = [
+            e.edge(v[0], v[1], sides[0], true),
+            e.edge(v[1], v[2], sides[1], true),
+            e.edge(v[3], v[2], spline, false),
+            e.edge(v[0], v[3], sides[2], false),
+        ];
+        let edges = edges.map(|s| format!("#{s}")).join(",");
+        let lp = e.add(format!("EDGE_LOOP('',({edges}))"));
+        let bound = e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let origin = e.point([0.6 * away, -0.8 * away, 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{origin},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let face = e.add(format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)"));
+        let part = crate::step::read_step(e.finish(face).as_bytes()).unwrap();
+        (part, [x / area, y / area, 5.])
+    }
+
+    /// 32 pieces an edge, whatever its knots, with moments about the plane's stored origin put
+    /// this centre millimetres off, the farther the origin the more.
+    #[test]
+    fn a_flat_faces_centre_is_exact_wherever_its_planes_origin_lies() {
+        for away in [0., 1e3, 1e4, 1e5] {
+            let (part, exact) = comb(201, away);
+            let centre = part.face_centre(0).unwrap();
+            assert!(geom::dist(centre, exact) < 1e-9, "{away}: {centre:?}");
+        }
+    }
+
+    /// The anchor is the exact centre too, and the points 0.7.3 gave for these four files, at the
+    /// wrong centre or, where that fell outside, in a triangle of the mesh, still lie on the face.
+    /// Where two holes overlap the face has no centre, and its anchor stays where 0.7.3 put it.
+    #[test]
+    fn an_anchor_saved_by_an_earlier_version_still_finds_its_face() {
+        let saved = [
+            (0., [47.870829652473624, 6.602169145084955, 5.]),
+            (1e3, [39.93367513020837, 6.666795094807981, 5.]),
+            (1e4, [39.93367513020803, 6.6667950948076395, 5.]),
+            (1e5, [39.93367513021076, 6.666795094803092, 5.]),
+        ];
+        for (away, old) in saved {
+            let (part, exact) = comb(201, away);
+            let anchor = part.face_anchor(0).unwrap();
+            assert!(geom::dist(anchor.point, exact) < 1e-9, "{away}: {anchor:?}");
+            let (u, v) = part.faces[0].surface.parameters(old, None).unwrap();
+            assert!(part.domain(0).unwrap().contains(u, v), "{away}: {old:?}");
+        }
+
+        let mut e = Entities::new();
+        let corners = [[0., 0., 5.], [60., 0., 5.], [60., 30., 5.], [0., 30., 5.]];
+        let v = corners.map(|p| e.vertex(p));
+        let sides: Vec<String> = (0..4)
+            .map(|i| {
+                let ends = [corners[i], corners[(i + 1) % 4]].map(|p| e.point(p));
+                let side = e.polyline(&ends);
+                format!("#{}", e.edge(v[i], v[(i + 1) % 4], side, true))
+            })
+            .collect();
+        let mut loops = vec![e.add(format!("EDGE_LOOP('',({}))", sides.join(",")))];
+        for x in [8., 14.] {
+            let p = e.point([x, 8., 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let circle = e.add(format!("CIRCLE('',#{frame},5.)"));
+            let v = e.vertex([x + 5., 8., 5.]);
+            let edge = e.edge(v, v, circle, false);
+            loops.push(e.add(format!("EDGE_LOOP('',(#{edge}))")));
+        }
+        let part = plane_face(e, &loops);
+        assert_eq!((part.face_mass(0), part.face_centre(0)), (None, None));
+        // 0.7.3 took both holes off whole.
+        let hole = 25. * std::f64::consts::PI;
+        let left = |all: f64, holes: f64| (1800. * all - hole * holes) / (1800. - 2. * hole);
+        let old = [left(30., 22.), left(15., 16.), 5.];
+        let anchor = part.face_anchor(0).unwrap();
+        assert!(geom::dist(anchor.point, old) < 1e-3, "{anchor:?}");
+        let (site, _) = crate::pmi::sites::face_site(&part, 0).unwrap();
+        assert!(geom::dist(site, old) < 1e-3, "{site:?}");
     }
 
     #[test]
