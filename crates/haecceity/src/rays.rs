@@ -140,7 +140,7 @@ pub struct RayCaster<'a> {
     /// The faces rays meet, ascending and without repeats (sized by the solid, not the part).
     member: Vec<usize>,
     /// Whether every face rays meet can be intersected, so that [`Self::hits`] never gives up.
-    intersectable: bool,
+    pub(super) intersectable: bool,
     /// Whole-solid straight edges and box hierarchy for flat range cutting, once asked.
     pub(super) flat: std::sync::OnceLock<Option<Box<super::volume::FlatSolid>>>,
 }
