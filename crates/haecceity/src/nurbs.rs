@@ -190,28 +190,6 @@ impl Bezier {
         Bezier { points, len: 3 }
     }
 
-    /// The point at `t` in [0, 1] and the derivative there.
-    pub(crate) fn at(&self, t: f64) -> (V3, V3) {
-        let p = self.len - 1;
-        let mut level = self.points;
-        let mut slope = [0.0; 4];
-        for r in 1..=p {
-            if r == p {
-                slope = std::array::from_fn(|c| p as f64 * (level[1][c] - level[0][c]));
-            }
-            for k in 0..=p - r {
-                level[k] =
-                    std::array::from_fn(|c| level[k][c] + t * (level[k + 1][c] - level[k][c]));
-            }
-        }
-        let [x, y, z, w] = level[0];
-        let point = [x / w, y / w, z / w];
-        (
-            point,
-            std::array::from_fn(|c| (slope[c] - slope[3] * point[c]) / w),
-        )
-    }
-
     /// The piece seen from *q*, which becomes the origin, its largest weight 1: products of two
     /// tiny weights would vanish.
     fn seen_from(&self, q: V3) -> Bezier {

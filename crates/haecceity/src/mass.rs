@@ -102,7 +102,7 @@ impl CutCache {
 }
 
 /// Gauss–Legendre nodes and weights on [-1, 1], in ascending order.
-pub(crate) fn gauss_nodes() -> &'static [(f64, f64)] {
+fn gauss_nodes() -> &'static [(f64, f64)] {
     static NODES: OnceLock<Vec<(f64, f64)>> = OnceLock::new();
     NODES.get_or_init(|| gauss_legendre(16))
 }
@@ -6374,7 +6374,7 @@ impl Part {
     /// with the face, and existing edge samples give a cheap length scale without asking for
     /// extrema (which require surface inversion and can cost more than the integral itself on
     /// B-splines).
-    pub(super) fn moment_frame(&self, face: usize) -> Option<(V3, f64)> {
+    fn moment_frame(&self, face: usize) -> Option<(V3, f64)> {
         let fc = &self.faces[face];
         if let Surface::Sphere { frame, radius } = fc.surface {
             return Some((frame.origin, radius));
@@ -7776,15 +7776,6 @@ mod tests {
             let (part, exact) = comb(201, away);
             let centre = part.face_centre(0).unwrap();
             assert!(geom::dist(centre, exact) < 1e-9, "{away}: {centre:?}");
-            let Surface::Plane { frame } = &part.faces[0].surface else {
-                unreachable!()
-            };
-            // The outline's own sum, for a face the integration refuses.
-            let centre = part.outline_centre(0, frame).unwrap();
-            assert!(
-                geom::dist(centre, exact) < 1e-9,
-                "outline, {away}: {centre:?}"
-            );
         }
     }
 
@@ -7834,6 +7825,8 @@ mod tests {
         let old = [left(30., 22.), left(15., 16.), 5.];
         let anchor = part.face_anchor(0).unwrap();
         assert!(geom::dist(anchor.point, old) < 1e-3, "{anchor:?}");
+        let (site, _) = crate::pmi::sites::face_site(&part, 0).unwrap();
+        assert!(geom::dist(site, old) < 1e-3, "{site:?}");
     }
 
     #[test]

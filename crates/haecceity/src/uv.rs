@@ -459,57 +459,16 @@ impl Part {
         Some((outer, shifts))
     }
 
-    /// ∮ (x dy − y dx)/2, ∮ x² dy/2 and −∮ y² dx/2 along one edge in the plane of *frame*, by
-    /// Gauss–Legendre quadrature on `parts` parts of each rational Bézier piece of the exact curve
-    /// (cut at its knots), and where the curve starts and ends.
-    fn edge_moments(
-        &self,
-        edge: usize,
-        forward: bool,
-        frame: &Frame,
-        parts: usize,
-    ) -> ([f64; 3], [V3; 2]) {
-        let ed = &self.edges[edge];
-        let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
-        let pieces = crate::sampling::rational_pieces(&ed.curve, (t0, t1));
-        let half = 0.5 / parts as f64;
-        let mut sum = [0.0; 3];
-        for piece in &pieces {
-            for k in 0..parts {
-                let centre = (2 * k + 1) as f64 * half;
-                for &(node, weight) in crate::mass::gauss_nodes() {
-                    let (point, slope) = piece.at(centre + half * node);
-                    let [x, y, _] = frame.to_local(point);
-                    let [dx, dy, _] = frame.dir_to_local(slope);
-                    let weight = 0.5 * weight * half;
-                    sum[0] += weight * (x * dy - y * dx);
-                    sum[1] += weight * x * x * dy;
-                    sum[2] -= weight * y * y * dx;
-                }
-            }
-        }
-        // The pieces run up the curve's parameter.
-        let start = frame.to_local(pieces[0].at(0.0).0);
-        let end = frame.to_local(pieces[pieces.len() - 1].at(1.0).0);
-        if (t0 <= t1) == forward {
-            (sum, [start, end])
-        } else {
-            (sum.map(|x| -x), [end, start])
-        }
-    }
-
-    /// build123d's `Face.center()`: the area centroid of a planar face, otherwise the surface
-    /// point at the middle of the face's parameter range. `None` for a planar face neither
-    /// [`Part::face_moments`] nor its outline gives a checked centroid.
+    /// build123d's `Face.center()`: the area centroid of a planar face, `None` where
+    /// [`Part::face_moments`] is; otherwise the surface point at the middle of the face's
+    /// parameter range.
     pub fn face_centre(&self, face: usize) -> Option<V3> {
-        let f = &self.faces[face];
-        let Surface::Plane { frame } = f.surface else {
-            let (u0, u1, v0, v1) = self.uv_bounds(face)?;
-            return Some(f.surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)));
-        };
-        self.face_moments(face)
-            .map(|m| m.centroid)
-            .or_else(|| self.outline_centre(face, &frame))
+        let surface = &self.faces[face].surface;
+        if matches!(surface, Surface::Plane { .. }) {
+            return self.face_moments(face).map(|m| m.centroid);
+        }
+        let (u0, u1, v0, v1) = self.uv_bounds(face)?;
+        Some(surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)))
     }
 
     /// A point to look for the face at: its centre, or where holes that overlap leave a flat face
@@ -518,61 +477,6 @@ impl Part {
     pub(crate) fn centre_to_try(&self, face: usize) -> Option<V3> {
         self.face_centre(face)
             .or_else(|| self.recognition_part().face_centre(face))
-    }
-
-    /// The centroid inside a flat face's outline, by Green's theorem along each loop's exact edge
-    /// curves about a point of the face; the largest loop is the outer boundary and the rest are
-    /// holes in it (loop orientation is not relied on), which the face's own area must confirm.
-    /// Each piece between knots is cut finer until two levels agree. Gaps between neighbouring
-    /// edges are closed by chords; what a file means there is not known, which leaves about
-    /// gap × length × distance / area open. `None` where an error is not shown to be small
-    /// beside the face, or where nothing confirms how several loops nest.
-    pub(super) fn outline_centre(&self, face: usize, frame: &Frame) -> Option<V3> {
-        /// Both of the face's size.
-        const AGREE: f64 = 1e-9;
-        const OPEN: f64 = 1e-6;
-        const LEVELS: u32 = 8;
-        let (at, size) = self.moment_frame(face)?;
-        let mut frame = *frame;
-        frame.origin = geom::add(at, geom::scale(frame.z, -frame.to_local(at)[2]));
-        let at_level = |parts: usize| -> Option<(V3, f64)> {
-            let (mut loops, mut gaps) = (Vec::new(), 0.0);
-            for lp in &self.faces[face].loops {
-                let mut sum = [0.0; 3];
-                let mut ends: Vec<[V3; 2]> = Vec::new();
-                for &(e, forward) in &lp.edges {
-                    let (part, end) = self.edge_moments(e, forward, &frame, parts);
-                    sum = geom::add(sum, part);
-                    ends.push(end);
-                }
-                for (this, next) in ends.iter().zip(ends.iter().cycle().skip(1)) {
-                    let ([x, y, _], [p, q, _]) = (this[1], next[0]);
-                    let (dx, dy) = (p - x, q - y);
-                    gaps += dx.hypot(dy);
-                    sum[0] += 0.5 * (x * dy - y * dx);
-                    sum[1] += dy * (x * x + x * p + p * p) / 6.0;
-                    sum[2] -= dx * (y * y + y * q + q * q) / 6.0;
-                }
-                loops.push(if sum[0] < 0.0 { sum.map(|x| -x) } else { sum });
-            }
-            loops.sort_by(|a, b| b[0].total_cmp(&a[0]));
-            let (outer, holes) = loops.split_first()?;
-            let [area, x, y] = holes.iter().fold(*outer, |sum, hole| geom::sub(sum, *hole));
-            (area > 0.0 && gaps * size <= OPEN * area).then(|| ([x / area, y / area, 0.0], area))
-        };
-        let mut last = at_level(1)?;
-        for level in 1..=LEVELS {
-            let next = at_level(1 << level)?;
-            if geom::dist(last.0, next.0) <= AGREE * size {
-                let nested = match self.face_mass(face) {
-                    Some([area, _]) => (next.1 - area).abs() <= OPEN * area,
-                    None => self.faces[face].loops.len() == 1,
-                };
-                return nested.then(|| frame.to_world(next.0));
-            }
-            last = next;
-        }
-        None
     }
 
     /// The face's trimmed region in parameter space.
