@@ -3,7 +3,7 @@
 
 use haecceity::Part;
 use haecceity::classify::{Classifier, State};
-use haecceity::step::{Placement, read_step_file, read_step_file_placed};
+use haecceity::step::{Placement, read_step_file, read_step_file_placed, read_step_placed};
 
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -95,4 +95,42 @@ fn a_ball_bounded_by_a_point_at_each_pole() {
     let c = Classifier::new(&part);
     assert_eq!(c.classify([1.0, 2.0, 3.0]), State::In);
     assert_eq!(c.classify([1.0, 2.0, 7.1]), State::Out);
+}
+
+/// Points that aren't on the sphere don't bound it. The file's own uncertainty says how far off
+/// one may be, wherever the ball lies.
+#[test]
+fn a_ball_whose_point_is_off_the_sphere_is_not_whole() {
+    let text = std::fs::read_to_string(fixture("ball_between_two_points.step")).unwrap();
+    let far = |metres: f64| {
+        let mut to = TURNED;
+        (to[0][3], to[1][3], to[2][3]) = (6e3 * metres, -6e3 * metres, 7e3 * metres);
+        to
+    };
+    let identity = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]];
+    let whole = |top: &str, uncertainty: &str, to: &Placement| {
+        let (point, stated) = ("(1.,2.,7.)", "LENGTH_MEASURE(1.E-7)");
+        assert!(text.contains(point) && text.contains(stated));
+        let written = text
+            .replace(point, &format!("(1.,2.,{top})"))
+            .replace(stated, &format!("LENGTH_MEASURE({uncertainty})"));
+        let part = read_step_placed(written.as_bytes(), to).unwrap();
+        assert_eq!(part.solids.len(), 1);
+        part.solid_is_valid(0)
+    };
+    for to in [identity, far(1.0)] {
+        for (top, uncertainty, right) in [
+            ("7.", "1.E-7", true),
+            ("7.0000005", "1.E-7", true),
+            ("7.0001", "1.E-7", false),
+            ("6.9999", "1.E-7", false),
+            ("9.", "1.E-7", false),
+            ("7.005", "1.E-2", true),
+            ("7.02", "1.E-2", false),
+        ] {
+            assert_eq!(whole(top, uncertainty, &to), right, "{top} ± {uncertainty}");
+        }
+    }
+    // So far out that round-off alone is more than the file states.
+    assert!(whole("7.", "1.E-7", &far(1e8)));
 }
