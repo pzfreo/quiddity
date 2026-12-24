@@ -9,6 +9,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 ### Changed
 
 - **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5. In Rust, `FreeformSurface::continuity_group` is now filled only on the first retained face of each group and is empty on the others; look a face's group up by `continuity_group_id` in the document's `continuity_groups`, or with `RecognitionDocument::continuity_group`.
+- **haecceity checks the volumes of parts with finely cut spline faces faster (For #873, For #869).** Before it publishes a solid it looks for points of the surface nearer to the edges than the ones it measured with. It now leaves out parts of the surface that are nowhere near, and doesn't measure again where the point found is the same. One part we tested takes a third of the work it did; on ordinary parts little changes, 0.7% less over our 947 test files. Results don't change.
 
 ### Fixed
 
