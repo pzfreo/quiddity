@@ -915,3 +915,22 @@ fn validate_reports_schema_and_rule_violations() {
         && v["rule"] == "thread.WR1"
         && v["attribute"].is_null()));
 }
+
+#[test]
+fn brep_says_why_a_solid_has_no_volume() {
+    let input = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/unmeasured_face_closed.step"
+    );
+    let path = std::env::temp_dir().join(format!("quiddity-why-{}.step", std::process::id()));
+    let out = quiddity(&["brep", input, "-o", path.to_str().unwrap()]);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["solid_volumes"], serde_json::json!([null]));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        said,
+        "quiddity: solid 0 has no volume: face 7 can't be measured\n"
+    );
+}

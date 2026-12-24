@@ -21,6 +21,7 @@ mod closed;
 mod declared;
 mod fold;
 mod inertia;
+mod missing;
 mod net;
 mod patch;
 mod preferred;
@@ -2563,7 +2564,7 @@ impl Part {
     /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
         self.solid_mass_open_ok(solid)
-            .filter(|_| !self.solid_left_open(solid))
+            .filter(|_| self.solid_opening(solid).is_none())
     }
 
     /// [`Part::solid_mass`] even where the shell is left open, for probes and recognition. It can
@@ -2600,6 +2601,8 @@ impl Part {
     /// So is any solid whose shell is left open: its faces and the strips between them do not
     /// close, so its flux is no volume. What its declared void shells leave open is added up;
     /// shells that the file does not declare are measured together, and their openings can cancel.
+    /// A missing face is found by its edges all the same: some of them have only one face, and no
+    /// other such edge beside them.
     ///
     /// `false` does not promise a volume: [`Part::solid_mass`] is also `None` where a face's mass
     /// is refused or cannot be computed.
@@ -2610,7 +2613,7 @@ impl Part {
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
         let faces = &self.solids[solid].faces;
         match self.shell_mass_open_ok(faces) {
-            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_left_open(solid),
+            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_opening(solid).is_some(),
             None => self.offset_gap(faces),
         }
     }
