@@ -958,6 +958,8 @@
     "tests/fixtures/truck_pub_shaft_only.step.gz": "ab04d3c73d7716506cfd4cd21ab09afbf0394ac2f0728d74757de82cecf9fe2a",
     "tests/fixtures/turned.step": "971dca9ef243320b93a340e612cfe18bd7b99efd261a78e1bb0fd08ffc23d513",
     "tests/fixtures/turned_body_disc.step": "ca872dd9d70953c5393bb74bcc9ab3b409f9974edf4899104183c8e90dbf5a31",
+    "tests/fixtures/turned_outlines.README.md": "bd6202fb905e1043f5ced69f8116ef1fae717e73ef55903f35c25cc10a1a5056",
+    "tests/fixtures/turned_outlines.step.gz": "cee5510847227c33f72618ed13223103fc1cfb8080cf9e7e2c1200e5061f91ec",
     "tests/fixtures/turned_rot37.step": "b23d45b080e362d9c53b67b2b76d3f44458861376742026edcf817fa2f1fa762",
     "tests/fixtures/turned_with_sphere.step": "91cbff2f07e0b721de4b1f3d2574372ad99127201b6d88ae9680987ee0e98327",
     "tests/fixtures/two_channels.step": "85cbc1f175588f0eaa1cd654a6b9e1c7e8fc95bda26ddb186db21ffb6e6330b9",
@@ -981,9 +983,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "3a441cb07fb511c2cdfc1c207911cb32120085d2104d3601f5bfaf7c63f6a1f0",
-    "planner_parity.json.gz": "edab617ffa9d1e73882ae23b24c630bb16eaeb5678bde0dc4d38aa92a69df578",
+    "corpus_summary.json.gz": "7d2fa3e96457951561c2879550dd88f3bd8a97fdb7ac2ec61bc4eb2bf53c022f",
+    "planner_parity.json.gz": "d5762811800c0860d5be88ec576bc3ed64956ad9f5b5b759c816d84c89574a8c",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "41fcfef657b4f11fa74f6d0c1c08945985ffb578"
+  "source_commit": "3f9ee483c466beaae9d0f6a57765f53739edba30"
 }
