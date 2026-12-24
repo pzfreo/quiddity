@@ -103,6 +103,14 @@ pub(super) fn restart_directions(face: usize) {
     with_top(face, |r| *r = Recorded::default());
 }
 
+/// Put `recorded` in place of what the publication of `face` in progress has recorded, and
+/// return that.
+pub(super) fn replace_recorded(face: usize, recorded: Recorded) -> Recorded {
+    let mut before = recorded;
+    with_top(face, |r| std::mem::swap(r, &mut before));
+    before
+}
+
 /// The attempt in progress takes its side from the face's geometry.
 pub(super) fn record_geometric(face: usize) {
     with_top(face, |r| {
