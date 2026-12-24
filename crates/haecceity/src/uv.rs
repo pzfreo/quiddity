@@ -460,39 +460,27 @@ impl Part {
     }
 
     /// ∮ (x dy − y dx)/2, ∮ x² dy/2 and −∮ y² dx/2 along one edge in the plane of *frame*, by
-    /// Gauss–Legendre quadrature on `pieces` pieces of each knot span of the exact curve, and
-    /// where the curve starts and ends.
+    /// Gauss–Legendre quadrature on `parts` parts of each rational Bézier piece of the exact curve
+    /// (cut at its knots), and where the curve starts and ends.
     fn edge_moments(
         &self,
         edge: usize,
         forward: bool,
         frame: &Frame,
-        pieces: usize,
+        parts: usize,
     ) -> ([f64; 3], [V3; 2]) {
         let ed = &self.edges[edge];
-        let (t0, t1) = crate::sampling::edge_interval(
-            &ed.curve,
-            ed.start,
-            ed.end,
-            ed.same_sense,
-            ed.is_closed(),
-        );
-        let mut cuts = crate::sampling::interior_breaks(&ed.curve, (t0, t1));
-        cuts.insert(0, t0.min(t1));
-        cuts.push(t0.max(t1));
-        if (t1 < t0) == forward {
-            cuts.reverse();
-        }
-        let local = |t: f64| frame.to_local(ed.curve.value(t));
+        let (t0, t1) = edge_interval(&ed.curve, ed.start, ed.end, ed.same_sense, ed.is_closed());
+        let pieces = crate::sampling::rational_pieces(&ed.curve, (t0, t1));
+        let half = 0.5 / parts as f64;
         let mut sum = [0.0; 3];
-        for w in cuts.windows(2) {
-            let half = 0.5 * (w[1] - w[0]) / pieces as f64;
-            for k in 0..pieces {
-                let centre = w[0] + (2 * k + 1) as f64 * half;
-                for &(x, weight) in crate::mass::gauss_nodes() {
-                    let t = centre + half * x;
-                    let [x, y, _] = local(t);
-                    let [dx, dy, _] = frame.dir_to_local(ed.curve.derivative(t));
+        for piece in &pieces {
+            for k in 0..parts {
+                let centre = (2 * k + 1) as f64 * half;
+                for &(node, weight) in crate::mass::gauss_nodes() {
+                    let (point, slope) = piece.at(centre + half * node);
+                    let [x, y, _] = frame.to_local(point);
+                    let [dx, dy, _] = frame.dir_to_local(slope);
                     let weight = 0.5 * weight * half;
                     sum[0] += weight * (x * dy - y * dx);
                     sum[1] += weight * x * x * dy;
@@ -500,7 +488,14 @@ impl Part {
                 }
             }
         }
-        (sum, [local(cuts[0]), local(cuts[cuts.len() - 1])])
+        // The pieces run up the curve's parameter.
+        let start = frame.to_local(pieces[0].at(0.0).0);
+        let end = frame.to_local(pieces[pieces.len() - 1].at(1.0).0);
+        if (t0 <= t1) == forward {
+            (sum, [start, end])
+        } else {
+            (sum.map(|x| -x), [end, start])
+        }
     }
 
     /// build123d's `Face.center()`: the area centroid of a planar face, otherwise the surface
@@ -519,8 +514,8 @@ impl Part {
 
     /// The centroid inside a flat face's outline, by Green's theorem along each loop's exact edge
     /// curves about a point of the face; the largest loop is the outer boundary and the rest are
-    /// holes in it (loop orientation is not relied on). Each knot span is cut finer until two
-    /// levels agree. Gaps between neighbouring edges are closed by chords; what a file means there
+    /// holes in it (loop orientation is not relied on). Each piece between knots is cut finer
+    /// until two levels agree. Gaps between neighbouring edges are closed by chords; what a file means there
     /// is not known, which leaves about gap × length × distance / area open. `None` where either
     /// error is not shown to be small beside the face, or its holes overlap.
     pub(super) fn outline_centre(&self, face: usize, frame: &Frame) -> Option<V3> {
@@ -534,13 +529,13 @@ impl Part {
         let (at, size) = self.moment_frame(face)?;
         let mut frame = *frame;
         frame.origin = geom::add(at, geom::scale(frame.z, -frame.to_local(at)[2]));
-        let at_level = |pieces: usize| -> Option<V3> {
+        let at_level = |parts: usize| -> Option<V3> {
             let (mut loops, mut gaps) = (Vec::new(), 0.0);
             for lp in &self.faces[face].loops {
                 let mut sum = [0.0; 3];
                 let mut ends: Vec<[V3; 2]> = Vec::new();
                 for &(e, forward) in &lp.edges {
-                    let (part, end) = self.edge_moments(e, forward, &frame, pieces);
+                    let (part, end) = self.edge_moments(e, forward, &frame, parts);
                     sum = geom::add(sum, part);
                     ends.push(end);
                 }

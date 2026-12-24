@@ -27,6 +27,8 @@ const MATCH_DEFLECTIONS: f64 = 2.5;
 const GROUP_AREA_FRAC: f64 = 0.005;
 const CENTRAL_CENTRE_FRAC: f64 = 0.01;
 const AXIS_LINE_FRAC: f64 = 0.0001;
+/// Face angles this close, in radians, are one angle but for rounding: no cut between them.
+const SAME_ANGLE: f64 = 1e-7;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]
@@ -186,7 +188,7 @@ fn connected(part: &Part, group: &BTreeSet<usize>) -> bool {
 }
 
 /// `_groups`: each way of splitting the moving faces into *count* sectors (phases midway
-/// between the faces' angular residues) whose groups have matching areas, per surface kind
+/// between the faces' distinct angular residues) whose groups have matching areas, per surface kind
 /// too, and are each connected.
 fn groups(
     part: &Part,
@@ -206,10 +208,9 @@ fn groups(
     let pitch = TAU / count as f64;
     let mut residues: Vec<f64> = moving.iter().map(|&(_, a)| py::modulo(a, pitch)).collect();
     residues.sort_by(f64::total_cmp);
-    residues.dedup();
-    let phases = (0..residues.len()).map(|i| {
+    let phases = (0..residues.len()).filter_map(|i| {
         let next = residues.get(i + 1).copied().unwrap_or(residues[0] + pitch);
-        (residues[i] + next) / 2.0
+        (next - residues[i] > SAME_ANGLE).then_some((residues[i] + next) / 2.0)
     });
     let mut seen: BTreeSet<Vec<Vec<usize>>> = BTreeSet::new();
     let mut out = Vec::new();
@@ -221,10 +222,9 @@ fn groups(
             s.clear();
         }
         for &(f, a) in &moving {
-            let index = (py::modulo(a - phase, TAU) / pitch) as usize;
-            if let Some(s) = sectors.get_mut(index) {
-                s.push(f);
-            }
+            // A hair below the phase rounds to a full turn, which is the first sector again.
+            let index = (py::modulo(a - phase, TAU) / pitch) as usize % count;
+            sectors[index].push(f);
         }
         if sectors.iter().any(|s| s.len() < 2) {
             continue;
@@ -820,6 +820,69 @@ mod axis_tie_tests {
             assert_eq!(kept[0].direction, expected);
             facts.reverse();
             assert_eq!(axes(&facts, [123.456, -78.9, 41.3], 10.).len(), 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod cut_tests {
+    use super::*;
+    use crate::kernel::brep::{Edge, Face, Loop};
+    use crate::kernel::geom::{Curve, Frame};
+
+    /// Three pairs of adjoining faces a third of a turn apart, and two small faces that adjoin
+    /// nothing and do not repeat, all at *angles*: the pairs first, sector by sector.
+    fn split(angles: [f64; 8]) -> usize {
+        let frame = Frame::new([0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]);
+        let edges: Vec<_> = (0..5)
+            .map(|i| {
+                let (a, b) = ([i as f64, 0., 0.], [i as f64, 1., 0.]);
+                let line = Curve::Line {
+                    origin: a,
+                    dir: [0., 1., 0.],
+                };
+                Edge::new(line, a, b, (2 * i, 2 * i + 1), true, vec![a, b])
+            })
+            .collect();
+        let faces = [0, 0, 1, 1, 2, 2, 3, 4]
+            .map(|e| Face::new(Surface::Plane { frame }, vec![Loop::new(vec![(e, true)])]));
+        let part = Part::new(faces.to_vec(), edges, vec![]);
+        let facts: Vec<_> = (0..8)
+            .map(|face| FaceFact {
+                face,
+                centre: [0.; 3],
+                area: if face < 6 { 10. } else { 0.01 },
+                kind: "PLANE",
+                axis: None,
+            })
+            .collect();
+        groups(&part, &facts, &angles, 3, &BTreeSet::new()).len()
+    }
+
+    #[test]
+    fn no_cut_falls_between_angles_equal_but_for_rounding() {
+        // The two single faces stand at the first pair's angle, short of it by one last digit.
+        // A cut between them used to drop both without a word, and the rest passed as a pattern
+        // (#881). Wherever the angles fall, the part has none.
+        let pitch = TAU / 3.;
+        for at in [0.4_f64, 1.1, 1.9] {
+            let pairs = |first: f64| {
+                let (second, third) = (at + 1e-9 + pitch, at + 1e-9 + 2. * pitch);
+                [first, at + 0.1, second, second + 0.1, third, third + 0.1]
+            };
+            for single in [at, at.next_down(), at.next_up(), at - 1e-9, at + 1e-9] {
+                for first in [at, at.next_up(), at.next_down()] {
+                    let [a, b, c, d, e, f] = pairs(first);
+                    assert_eq!(
+                        split([a, b, c, d, e, f, single, single]),
+                        0,
+                        "{at} {single}"
+                    );
+                }
+            }
+            // Set apart, one in each of two gaps, they still stand in some sector.
+            let [a, b, c, d, e, f] = pairs(at);
+            assert_eq!(split([a, b, c, d, e, f, at + 0.05, at + 0.5]), 0);
         }
     }
 }
