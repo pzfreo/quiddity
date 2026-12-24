@@ -54,6 +54,18 @@ pub(crate) struct Strip {
     slack: f64,
 }
 
+pub(super) const OPEN: &str = "its faces don't close";
+
+/// The first few of `all`, and how many more.
+pub(super) fn few(what: &str, all: &[usize]) -> String {
+    let shown: Vec<_> = all.iter().take(5).map(usize::to_string).collect();
+    let (s, shown) = (if all.len() > 1 { "s" } else { "" }, shown.join(", "));
+    match all.len() {
+        0..=5 => format!("{what}{s} {shown}"),
+        n => format!("{what}{s} {shown} and {} more", n - 5),
+    }
+}
+
 /// A published shell is refused where the area vector it is left with, after its strips if they
 /// were applied, is more than this share of its area. A closed one has none. Kept parts leave at
 /// most 4.2e-7; swept balls 7e-3 to 2e-5 wrong leave 4.8e-3 to 3.0e-5. 1e-6 was the
@@ -750,8 +762,8 @@ impl Part {
 
     /// The strips closing the shell `faces`, each signed outward; `None` where the shell cannot
     /// be closed, and its faces' flux stands alone as before #670:
-    /// - an edge not used exactly twice by its faces (an open or non-manifold shell; a seam,
-    ///   used twice by one face, needs no strip: its two copies are one curve);
+    /// - an edge used more than twice by its faces (a non-manifold shell; a seam, used twice by
+    ///   one face, needs no strip: its two copies are one curve);
     /// - a loop whose reading in the shell is ambiguous, or an edge whose two uses do not run
     ///   opposite ways as read;
     /// - no face whose area vector shows which way its integration took its loops, or two
@@ -759,8 +771,8 @@ impl Part {
     /// - every strip is round-off: the shell is closed as written;
     /// - the strips do not close it.
     ///
-    /// An edge whose two copies cannot both be rebuilt keeps its ribbon open, and the others
-    /// close.
+    /// An edge used once, or whose two copies cannot both be rebuilt, keeps its ribbon open, and
+    /// the others close.
     pub(super) fn shell_closure(&self, faces: &[usize]) -> Option<Closure<'_>> {
         let closing = self.closing(faces)?;
         closing.closes.then_some(closing.strips)
@@ -776,53 +788,94 @@ impl Part {
             own.len() == faces.len() && set(own) == set(faces)
         };
         match faces.first().and_then(|&f| self.faces[f].solid) {
-            Some(solid) if whole(solid) => self.solid_left_open(solid),
-            Some(solid) if faces.iter().all(|&f| self.faces[f].solid == Some(solid)) => {
-                self.shells_left_open(&[faces], faces, WIDE_STRIPS_OF_A_SHELL)
-            }
-            _ => self.shells_left_open(&[faces], faces, WIDE_STRIPS),
+            Some(solid) if whole(solid) => self.solid_opening(solid).is_some(),
+            Some(solid) if faces.iter().all(|&f| self.faces[f].solid == Some(solid)) => self
+                .opening(&[faces], faces, WIDE_STRIPS_OF_A_SHELL)
+                .is_some(),
+            _ => self.opening(&[faces], faces, WIDE_STRIPS).is_some(),
         }
     }
 
     /// The solid is measured as one shell, and what its declared shells leave open must not
     /// cancel in that. Shells it does not declare are not told apart, and can. The verdict is kept,
     /// for it may take a search of the solid's surfaces.
-    pub(super) fn solid_left_open(&self, solid: usize) -> bool {
+    pub(super) fn solid_opening(&self, solid: usize) -> Option<&str> {
         let openings = self.net.openings.get_or_init(|| {
             let each = self.solids.iter().map(|_| OnceLock::new());
             each.collect()
         });
-        *openings[solid].get_or_init(|| self.compute_solid_left_open(solid))
+        let opening = openings[solid].get_or_init(|| self.compute_solid_opening(solid));
+        opening.as_deref()
     }
 
-    fn compute_solid_left_open(&self, solid: usize) -> bool {
-        let whole = &self.solids[solid].faces;
-        self.shells_left_open(&[whole], whole, WIDE_STRIPS)
-            || self.declared_void_shells(solid) != 0
-                && self.volume_shells(solid).is_some_and(|(outer, voids)| {
-                    let shells: Vec<_> = std::iter::once(&outer).chain(&voids).collect();
-                    self.shells_left_open(&shells, whole, WIDE_STRIPS)
-                })
+    fn compute_solid_opening(&self, solid: usize) -> Option<String> {
+        let faces = &self.solids[solid].faces;
+        let whole = self.opening(&[faces], faces, WIDE_STRIPS);
+        if whole.is_some() || self.declared_void_shells(solid) == 0 {
+            return whole;
+        }
+        let (outer, voids) = self.volume_shells(solid)?;
+        let shells: Vec<_> = std::iter::once(&outer).chain(&voids).collect();
+        self.opening(&shells, faces, WIDE_STRIPS)
     }
 
-    /// Whether what `shells` leave open is too much for the volume of `faces`, all of them.
-    fn shells_left_open<S: AsRef<[usize]>>(
+    /// A line on why the solid has no volume: a face that cannot be measured, or what leaves its
+    /// shell open. `None` where it has one, or [`Part::solid_volume_refused`] has other grounds.
+    #[doc(hidden)]
+    pub fn solid_refusal(&self, solid: usize) -> Option<String> {
+        let mut faces = self.solids[solid].faces.clone();
+        faces.retain(|&f| self.face_mass(f).is_none());
+        let why = match faces.len() {
+            0 => self.solid_opening(solid)?.to_owned(),
+            _ => few("face", &faces) + " can't be measured",
+        };
+        Some(format!("solid {solid} has no volume: {why}"))
+    }
+
+    /// What `shells` leave open that is too much for the volume of `faces`, all of them, in words.
+    fn opening<S: AsRef<[usize]>>(
         &self,
         shells: &[S],
         faces: &[usize],
         wide: f64,
-    ) -> bool {
+    ) -> Option<String> {
         let closings = shells.iter().map(|faces| self.closing(faces.as_ref()));
-        let Some(closings) = closings.collect::<Option<Vec<_>>>() else {
-            return false;
+        let closings = closings.collect::<Option<Vec<_>>>()?;
+        // Beside an edge with one face, strips that were not applied count as its cracks do.
+        let rejected = |nearest| {
+            let shells = shells
+                .iter()
+                .zip(&closings)
+                .filter(|(_, shell)| !shell.closes);
+            let doubts = shells.map(|(faces, shell)| self.doubt(faces.as_ref(), shell, nearest));
+            doubts.map(|(worth, _)| worth).sum::<f64>()
         };
+        let lone = self.lacks_a_face(faces, rejected);
+        if lone.is_some() {
+            return lone;
+        }
         let area: f64 = closings.iter().map(|shell| shell.area).sum();
         let left: f64 = closings.iter().map(|shell| shell.left).sum();
-        left > OPEN_SHELL * area
-            || applied_share(&closings) > wide
-            || self.moved_by_strips(shells, &closings, faces) > MOVED_BY_STRIPS
-            || self.strips_miss_the_nearest(shells, &closings, faces)
-            || self.doubtful_strips_matter(shells, &closings, faces)
+        if left > OPEN_SHELL * area {
+            return Some(OPEN.into());
+        }
+        let share = applied_share(&closings);
+        if share > wide {
+            let one_in = (1.0 / share).max(1.0);
+            return Some(format!("gaps too large, 1 in {one_in:.0} of its surface"));
+        }
+        let moved = self.moved_by_strips(shells, &closings, faces);
+        if moved > MOVED_BY_STRIPS && moved.is_finite() {
+            let moved = 100.0 * moved;
+            return Some(format!(
+                "closing the gaps changes the volume by {moved:.1}%"
+            ));
+        }
+        if self.strips_miss_the_nearest(shells, &closings, faces) {
+            return Some("its closing strips don't run to the nearest points of its faces".into());
+        }
+        (moved > MOVED_BY_STRIPS || self.doubtful_strips_matter(shells, &closings, faces))
+            .then(|| OPEN.into())
     }
 
     /// By what share of the volume of `faces`, as published, the strips applied to `shells` move it,
@@ -1029,6 +1082,8 @@ impl Part {
         let mut pairs = Vec::new();
         for list in uses.values() {
             match list.as_slice() {
+                // Nothing to close it to: its ribbon stays open, and the rest close.
+                [_] => {}
                 [a, b] if a.0 == b.0 => {}
                 [a, b] => {
                     let ra = reading(a.0, a.1)? * if a.3 { 1.0 } else { -1.0 };

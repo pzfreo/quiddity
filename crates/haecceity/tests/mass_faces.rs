@@ -3716,6 +3716,25 @@ fn whole_patch(s: haecceity::nurbs::NurbsSurface) -> haecceity::Part {
     spline_with_edges(s, edges)
 }
 
+/// #815. A fold along a knot line, or just beside it, leaves every knot cell
+/// facing one way. Folded in half, the sheet has sides that end where they start.
+/// It is x = u²/2 - a u, y = v: area (a² + (1 - a)²) / 2.
+#[test]
+fn a_fold_on_a_knot_line_is_measured() {
+    use haecceity::nurbs::NurbsSurface;
+    let third = 1. / 3.;
+    for a in [third, third + 1e-9, third + 1e-4, 0.5] {
+        let k = vec![0., 0., 0., third, 2. * third, 1., 1., 1.];
+        let x = |i: usize| (k[i + 1] * k[i + 2] - a * (k[i + 1] + k[i + 2])) / 2.;
+        let net = (0..5).map(|i| vec![[x(i), 0., 1.], [x(i), 1., 1.]]);
+        let line = vec![0., 0., 1., 1.];
+        let s = NurbsSurface::new(2, 1, net.collect(), vec![vec![1.; 2]; 5], k, line);
+        let got = whole_patch(s.unwrap()).face_mass(0).unwrap();
+        relative(got[0], (a * a + (1. - a).powi(2)) / 2., 1e-13);
+        assert!((got[1] - (0.5 - a)).abs() < 1e-13);
+    }
+}
+
 /// #815. The area counts every layer where a sheet runs back over itself.
 /// Two planar sheets fold a little way in from one side. In the first
 /// x = u²/2 - a (1 + v) u and y = v, so the area is the mean over v of
@@ -3727,8 +3746,10 @@ fn whole_patch(s: haecceity::nurbs::NurbsSurface) -> haecceity::Part {
 #[test]
 fn a_fold_close_to_a_side_is_measured() {
     use haecceity::nurbs::NurbsSurface;
-    let knots = [0., 0., 0., 0.25, 1., 1., 1.];
-    for a in [3, 10, 11, 12, 19].map(|k| 0.5_f64.powi(k)) {
+    let folds = [3, 10, 11, 12, 19].map(|k| 0.5_f64.powi(k));
+    // With its knots evenly spaced a patch used to skip the check for folds.
+    for (a, middle) in folds.into_iter().flat_map(|a| [(a, 0.25), (a, 0.5)]) {
+        let knots = [0., 0., 0., middle, 1., 1., 1.];
         let first = |s: f64, t: f64, v: f64| [s * t / 2. - a * (1. + v) * (s + t) / 2., v, 1.];
         let second = |s: f64, t: f64, v: f64| {
             let (s, t) = ((1. + a) * s - a, (1. + a) * t - a);
