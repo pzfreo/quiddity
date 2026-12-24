@@ -1512,15 +1512,15 @@ the dimension planner still read it as 0.7.3 did. So a face can be listed under
 
 These use the new reading as well, on sound parts too: `placement::placements` (so `opens_on` can
 name a direction where it was empty), the areas in `datums::candidates`, and the check in
-`congruent` that two parts' faces cover each other. A solid written inside out with such a face
-is now turned round at import, as others are; its features are then those of the same part written
-correctly. Where only some senses of such a part are wrong, a face's anchor can lie elsewhere on
+`congruent` that two parts' faces cover each other. A solid written inside out,
+or with some faces turned, that has such a face is now turned round at import, as others are; its
+features are then those of the same part written correctly. Where only some senses of such a part are wrong, a face's anchor can lie elsewhere on
 the same plane than before.
 
-One case is refused more often than before: a Rust caller who gives a part with such a face an
+One case can be refused differently than before: a Rust caller who gives a part with such a face an
 integration budget (`Part::with_integration_budget`) and moves it afterwards. Recognition then
-measures the moved part against the budget again instead of keeping the verdicts it had, so one
-face more can be refused, and a feature on it missing. `quiddity FILE`, `quiddity evidence`,
+measures the moved part against the budget again instead of keeping the verdicts it had, so
+the verdicts can differ: for example, one face more is refused and a feature on it is missing. `quiddity FILE`, `quiddity evidence`,
 `quiddity serve`, the Python functions and `RecognitionOptions::integration_budget` set the budget
 on recognition's own view and are not affected.
 
