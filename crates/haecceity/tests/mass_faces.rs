@@ -562,10 +562,15 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
     // These pins specify this quadrature's convention, not that geometric uncertainty:
     // the faces' copies of those curves closed by the strips to the curves themselves (#670;
     // as an open shell, the volume read 46140.658 about the vertices' mean and 46140.380
-    // about the centroid, the centroid 1.3e-4 off the shaft's axis, now 3.5e-6).
+    // about the centroid, the centroid 1.3e-4 off the shaft's axis, now 7e-7).
+    // The strips took the feet's motion to first order in their width until they ran from the
+    // faces' own feet: the shell was 3.9e-3 mm² open, and its volume 46139.13366 about one point
+    // and 46139.13164 about the other. Now it is 7e-10 mm² open, and the two agree. The 16
+    // strips along those curves were checked from the file's own curves and surfaces, outside
+    // the kernel: 0.023 mm³ off in all before, 3e-10 mm³ since.
     let (volume, area) = part.solid_mass(0).unwrap();
     assert!(
-        (volume - 46139.133655855076).abs() <= 1e-6 * 5.187457999658829,
+        (volume - 46139.11558182846).abs() <= 1e-6 * 5.187457999658829,
         "{volume}"
     );
     assert!(
@@ -573,14 +578,14 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
         "{area}"
     );
     let (v, c) = part.volume_centroid().unwrap();
-    relative(v, 46139.13164257426, 1e-9);
+    relative(v, 46139.11558183138, 1e-9);
     assert!(
         geom::dist(
             c,
             [
-                39.3597010802026,
-                -4.2433348562490293e-7,
-                -3.444667557816548e-6
+                39.35969236166761,
+                4.9615482083765907e-8,
+                -7.294061888689856e-7
             ]
         ) < 1e-9
     );
@@ -589,7 +594,9 @@ fn truck_master_shaft_has_outward_mass_and_exact_caps() {
 /// Face moments and the solid's volume and centroid share one integration per face; neither
 /// depends on which is asked first, and both keep the values the two separate integrations
 /// gave (pinned from before they were shared, to round-off; the volume and centroid since with
-/// the strips closing the faces' copies of its edges, #670).
+/// the strips closing the faces' copies of its edges, #670, and running from the faces' own
+/// feet: the shell, 2.0e-5 mm² open before, is 2e-9 mm² open, and the volume moved by 1.4e-4 mm³,
+/// 8e-10 of it, to where [`Part::solid_mass`] has it too, 4.6e-5 mm³ away before).
 #[test]
 fn face_moments_and_volume_centroid_share_one_integration() {
     let path = common::fixtures().join("ap242/nist/nist_stc_10_asme1_ap242-e2.stp.gz");
@@ -605,10 +612,12 @@ fn face_moments_and_volume_centroid_share_one_integration() {
         assert_eq!(centroid_first.face_moments(face), *want, "face {face}");
     }
     let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b.abs().max(1.0);
-    assert!(close(volume, 188312.87199199037));
+    assert!(close(volume, 188312.8721362536));
+    let (alone, _) = fresh().solid_mass(0).unwrap();
+    assert!((alone - volume).abs() <= 1e-6, "{alone} {volume}");
     for (a, b) in centre
         .iter()
-        .zip([84.00768953918595, 14.608748833649102, 37.49901333974308])
+        .zip([84.00768957460282, 14.608748837743839, 37.49901334208547])
     {
         assert!(close(*a, b), "{centre:?}");
     }
@@ -3250,6 +3259,443 @@ fn a_narrow_end_span_may_continue_a_curved_profile() {
     }
 }
 
+/// S(u, v) = (200 u (1 − u), 20 v, gap u): a sheet 20 mm wide bent back on
+/// itself 50 mm out, its legs ending the gap apart. The profile's length is
+/// ∫ √(200² s² + gap²) ds over 0 ≤ s ≤ 1. Its loop begins at the given side.
+fn hairpin(gap: f64, first: usize) -> (haecceity::Part, f64) {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+
+    let profile = [[0., 0.], [100., gap / 2.], [0., gap]];
+    let at = |i: usize, y: f64| [profile[i][0], y, profile[i][1]];
+    let knots = || vec![0., 0., 0., 1., 1., 1.];
+    let surface = NurbsSurface::new(
+        2,
+        1,
+        (0..3).map(|i| vec![at(i, 0.), at(i, 20.)]).collect(),
+        vec![vec![1.; 2]; 3],
+        knots(),
+        vec![0., 0., 1., 1.],
+    )
+    .unwrap();
+    let bend = |y: f64| {
+        let points = (0..3).map(|i| at(i, y)).collect();
+        geom::Curve::Nurbs(NurbsCurve::new(2, points, vec![1.; 3], knots()).unwrap())
+    };
+    let mut edges = vec![
+        (bend(0.), true),
+        unit_line(at(2, 0.), at(2, 20.)),
+        (bend(20.), false),
+        unit_line(at(0, 20.), at(0, 0.)),
+    ];
+    edges.rotate_left(first);
+    let a = 200f64;
+    let length = 0.5 * a.hypot(gap) + gap * gap / (2. * a) * (a / gap).asinh();
+    (spline_with_edges(surface, edges), 20. * length)
+}
+
+/// Seeded feet of the second leg settled on the first, less than the 0.05 mm away that a
+/// seeded search may miss by, and the walk ran out and back on one leg: main measured
+/// 0.00025 mm² at a gap of 0.05 mm. The edges bound gap × 20 mm², 4000 times that.
+#[test]
+fn these_even_hairpins_are_measured_whole_or_refused() {
+    for gap in [1., 0.1, 0.05, 0.02, 0.01] {
+        for first in 0..4 {
+            let (part, area) = hairpin(gap, first);
+            for got in [
+                part.face_mass(0).map(|m| m[0]),
+                part.face_moments(0).map(|m| m.area),
+            ] {
+                // Main measures the wider ones.
+                assert!(
+                    got.map_or(gap < 0.1, |got| (got - area).abs() <= 1e-9 * area),
+                    "gap {gap}, first {first}: {got:?}"
+                );
+            }
+        }
+    }
+    // One bent edge 0.03 mm off the sheet at the tip: its sides are not all its edges, and no
+    // whole patch stands in. Main: 0.00025 mm².
+    let (part, _) = hairpin(0.05, 0);
+    let mut edges = part.edges.clone();
+    let points = vec![[0.; 3], [100., 0., 0.025 + 0.06], [0., 0., 0.05]];
+    let knots = vec![0., 0., 0., 1., 1., 1.];
+    let bulge = haecceity::nurbs::NurbsCurve::new(2, points, vec![1.; 3], knots).unwrap();
+    edges[0].curve = geom::Curve::Nurbs(bulge);
+    edges[0].samples = (0..=16)
+        .map(|j| edges[0].curve.value(j as f64 / 16.))
+        .collect();
+    let loose = haecceity::Part::new(part.faces.clone(), edges, vec![]);
+    assert_eq!(loose.face_mass(0), None);
+    assert_eq!(loose.face_moments(0), None);
+}
+
+/// Right faces whose area vector misses that of their loose edges widely: `late_turn.step` by
+/// 0.0999 of its area, and a sliver of 5.5e-8 mm² (the file states 0.01 mm) by 4 times it.
+#[test]
+fn a_face_with_loose_edges_keeps_its_area() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/late_turn.step");
+    let part = read_step_file(&path).unwrap();
+    relative(part.face_mass(0).unwrap()[0], 29.999_997_002_997_006, 1e-12);
+    let Some(corpus) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let part = read_step_file(&corpus.join("cadgenbench_inputs/cgb242.step.gz")).unwrap();
+    relative(
+        part.face_mass(483).unwrap()[0],
+        5.462_467_435_501_151_6e-8,
+        1e-6,
+    );
+}
+
+/// A planar face whose one edge has shrunk to a point has no area, and is not refused for it.
+#[test]
+fn a_face_shrunk_to_a_point_has_no_area() {
+    use haecceity::brep::{Edge, Face, Loop};
+    let at = [1., 2., 3.];
+    let rim = haecceity::nurbs::NurbsCurve::new(
+        2,
+        vec![at; 3],
+        vec![1.; 3],
+        vec![0., 0., 0., 1., 1., 1.],
+    )
+    .unwrap();
+    let edge = Edge::new(geom::Curve::Nurbs(rim), at, at, (0, 0), true, vec![at; 17]);
+    let plane = geom::Surface::Plane {
+        frame: geom::Frame::new(at, [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]),
+    };
+    let face = Face::new(plane, vec![Loop::new(vec![(0, true)])]);
+    let part = haecceity::Part::new(vec![face], vec![edge], vec![]);
+    assert_eq!(part.face_mass(0).map(|m| m[0]), Some(0.));
+}
+
+/// The legs of a bent sheet of different length: the edges bound `short` × 20 mm² across the
+/// mouth, just what a walk out and back on one leg leaves. Main: 40 mm² for 1980 at 2 mm.
+/// Asked for the moments first or the mass first, the answer is one.
+#[test]
+fn these_uneven_hairpins_are_measured_whole_or_refused() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    // By fine integration of the profile's length, times 20 mm.
+    for (gap, short, area) in [
+        (0.05, 10., 1_905.264_4),
+        (0.04, 2., 1_980.202_8),
+        (0.04, 0.5, 1_995.013_3),
+        (0.02, 20., 1_822.222_5),
+    ] {
+        let profile = [[0., 0.], [100., gap / 2.], [short, gap]];
+        let at = |i: usize, y: f64| [profile[i][0], y, profile[i][1]];
+        let knots = || vec![0., 0., 0., 1., 1., 1.];
+        let net = (0..3).map(|i| vec![at(i, 0.), at(i, 20.)]).collect();
+        let ones = vec![vec![1.; 2]; 3];
+        let skin = NurbsSurface::new(2, 1, net, ones, knots(), vec![0., 0., 1., 1.]).unwrap();
+        // `off`: the bend at y = 0 leaves the sheet, so that no whole patch stands in.
+        let sheet = |first: usize, off: f64| {
+            let bend = |y: f64, off: f64| {
+                let mut points: Vec<_> = (0..3).map(|i| at(i, y)).collect();
+                points[1][1] -= off;
+                geom::Curve::Nurbs(NurbsCurve::new(2, points, vec![1.; 3], knots()).unwrap())
+            };
+            let mut edges = vec![
+                (bend(0., off), true),
+                unit_line(at(2, 0.), at(2, 20.)),
+                (bend(20., 0.), false),
+                unit_line(at(0, 20.), at(0, 0.)),
+            ];
+            edges.rotate_left(first);
+            spline_with_edges(skin.clone(), edges)
+        };
+        for first in 0..4 {
+            let whole = sheet(first, 0.);
+            let got = whole.face_mass(0).unwrap()[0];
+            assert!(
+                (got / area - 1.).abs() < 1e-7,
+                "{gap} {short} {first}: {got}"
+            );
+            assert_eq!(whole.face_moments(0).unwrap().area, got);
+            for moments_first in [false, true] {
+                let part = sheet(first, 1e-3);
+                if moments_first {
+                    assert_eq!(part.face_moments(0), None, "{gap} {short} {first}");
+                }
+                assert_eq!(part.face_mass(0), None, "{gap} {short} {first}");
+                assert_eq!(part.face_moments(0), None, "{gap} {short} {first}");
+            }
+        }
+    }
+}
+
+fn synthetic(name: &str) -> haecceity::Part {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    read_step_file(&fixtures.join(name)).unwrap()
+}
+
+/// Faces of solids with one bound written the wrong way round, a hole through a dome and the
+/// side of a vase: the neighbours show it, and the area stands.
+#[test]
+fn a_loop_written_the_wrong_way_round_keeps_its_face() {
+    let dome = synthetic("dome_hole_reversed.step.gz");
+    relative(dome.face_mass(1).unwrap()[0], 998.938_070_170_247_6, 1e-9);
+    relative(dome.solid_mass(0).unwrap().0, 13_631.263_985_883_103, 1e-9);
+    let vase = synthetic("vase_side_loop_reversed.step.gz");
+    relative(vase.face_mass(1).unwrap()[0], 1_754.566_249_984_079_1, 1e-9);
+    relative(vase.solid_mass(0).unwrap().0, 10_305.036_806_324_94, 1e-9);
+}
+
+/// A cube with a thin fin, its skin bent like a hairpin and lost by the walk, every face's sense
+/// written the wrong way round. The fin's skin is refused, not its raw terms: the repair needs
+/// the solid's signed volume to turn the senses back.
+#[test]
+fn a_refused_face_does_not_stop_its_solid_from_being_turned() {
+    let part = synthetic("hairpin_fin_senses_turned.step.gz");
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+    assert_eq!(part.solid_mass(0), None);
+    assert_eq!(part.solid_inertia(0), None);
+    assert_eq!(part.volume_centroid(), None);
+    let centre = [-25., 25., 0.];
+    for face in 1..part.faces.len() {
+        let moments = part.face_moments(face).unwrap();
+        let out = geom::sub(moments.centroid, centre);
+        assert!(geom::dot(moments.area_vector, out) > 0., "face {face}");
+    }
+}
+
+/// The same fin as a cavity of a ball, its shell listed plainly. The reader turns such a shell
+/// by its signed volume, and refuses the file where there is none.
+#[test]
+fn a_refused_face_in_a_cavity_does_not_stop_the_read() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let file = std::fs::File::open(fixtures.join("hairpin_fin_senses_turned.step.gz")).unwrap();
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(file), &mut text).unwrap();
+    let ball = "#300=CARTESIAN_POINT('',(0.,0.,0.));
+#301=DIRECTION('',(0.,0.,1.));
+#302=DIRECTION('',(1.,0.,0.));
+#303=AXIS2_PLACEMENT_3D('',#300,#301,#302);
+#304=SPHERICAL_SURFACE('',#303,150.);
+#305=CARTESIAN_POINT('',(0.,0.,-150.));
+#306=VERTEX_POINT('',#305);
+#307=VERTEX_LOOP('',#306);
+#308=FACE_BOUND('',#307,.T.);
+#309=ADVANCED_FACE('',(#308),#304,.T.);
+#310=CLOSED_SHELL('',(#309));
+#221=BREP_WITH_VOIDS('',#310,(#220));";
+    let solid = "#221=MANIFOLD_SOLID_BREP('',#220);";
+    assert!(text.contains(solid));
+    let part = haecceity::step::read_step(text.replace(solid, ball).as_bytes()).unwrap();
+    assert_eq!(part.faces.len(), 9);
+    assert_eq!(part.face_mass(1), None);
+    assert_eq!(part.solid_mass(0), None);
+}
+
+/// What each query gives, asked in turn from `first` on: mass, moments, solid mass, centroid and
+/// inertia, as text.
+fn answers(part: &haecceity::Part, first: usize) -> [String; 5] {
+    let mut out = std::array::from_fn(|_| String::new());
+    let faces = 0..part.faces.len();
+    let solids = 0..part.solids.len();
+    for query in (0..5).map(|k| (first + k) % 5) {
+        out[query] = match query {
+            0 => format!(
+                "{:?}",
+                faces.clone().map(|f| part.face_mass(f)).collect::<Vec<_>>()
+            ),
+            1 => format!(
+                "{:?}",
+                faces
+                    .clone()
+                    .map(|f| part.face_moments(f))
+                    .collect::<Vec<_>>()
+            ),
+            2 => format!(
+                "{:?}",
+                solids
+                    .clone()
+                    .map(|s| part.solid_mass(s))
+                    .collect::<Vec<_>>()
+            ),
+            3 => format!("{:?}", part.volume_centroid()),
+            _ => format!(
+                "{:?}",
+                solids
+                    .clone()
+                    .map(|s| part.solid_inertia(s))
+                    .collect::<Vec<_>>()
+            ),
+        };
+    }
+    out
+}
+
+/// A thin fin on a trimmed skin, and a quarter turn of a thin fold, their bent edges off the
+/// nominal by 1e-3 and 1e-6 mm. With the moments asked first, the walk refined for them stood
+/// for the mass's, and the faces were refused; with the mass first they were not.
+#[test]
+fn a_verdict_does_not_depend_on_what_is_asked_first() {
+    for name in [
+        "thin_fin_moments_lose_a_strip.step.gz",
+        "thin_fold_quarter_turn.step.gz",
+        "tube_rims_miss_closing.step.gz",
+        "thin_hairpin_far_away.step.gz",
+    ] {
+        let want = answers(&synthetic(name), 0);
+        assert!(want[0].starts_with("[Some"), "{name}: {}", want[0]);
+        for first in 1..5 {
+            assert_eq!(
+                answers(&synthetic(name), first),
+                want,
+                "{name}, {first} first"
+            );
+        }
+        // Copies read their own faces, or carry them, whichever the source was asked for. (Turned
+        // in place: moved aside, the fin's walk for its mass loses the strip as well, by its
+        // coordinates' rounding, and is refused; main published 6000.0001.)
+        let turn = [[0., -1., 0., 0.], [1., 0., 0., 0.], [0., 0., 1., 0.]];
+        let some = |answers: [String; 5]| answers.map(|a| a.matches("None").count());
+        for first in 0..5 {
+            let source = synthetic(name);
+            let before = answers(&source.transformed(&turn).unwrap(), first);
+            let _ = answers(&source, first);
+            let after = answers(&source.transformed(&turn).unwrap(), 0);
+            assert_eq!(
+                some(before),
+                some(want.clone()),
+                "{name}, {first} first, moved"
+            );
+            assert_eq!(
+                some(after),
+                some(want.clone()),
+                "{name}, {first} first, carried"
+            );
+        }
+    }
+}
+
+/// The fin's own area is right, 0.075 mm² over the nominal 6000 for a bent edge 0.001 mm out.
+/// The walk refined for its moments loses that strip, and main published the moments without
+/// it. Area and volume stay as they were; what comes from that walk is withheld, whatever is
+/// asked first (above), and from a moved copy too. Asked for unpublished, it is there; not so
+/// where the face's mass is refused.
+#[test]
+fn moments_of_another_area_than_the_mass_are_withheld() {
+    let part = synthetic("thin_fin_moments_lose_a_strip.step.gz");
+    assert_eq!(part.face_moments(0), None);
+    assert_eq!(part.volume_centroid(), None);
+    assert_eq!(part.solid_inertia(0), None);
+    relative(part.face_mass(0).unwrap()[0], 6_000.075_088_895_85, 1e-12);
+    let faces: Vec<_> = (0..part.faces.len()).collect();
+    for (volume, area) in [part.solid_mass(0), part.shell_mass(&faces)].map(Option::unwrap) {
+        // The end face, 100 mm long; the skin's stray edge may leave 1e-5 of it.
+        relative(volume, 100. * part.face_mass(1).unwrap()[0], 2e-5);
+        relative(area, 6_004.799_239_410_089, 1e-12);
+    }
+    for face in 1..part.faces.len() {
+        let moments = part.face_moments(face);
+        assert!(moments.is_some(), "face {face}");
+        assert_eq!(part.face_moments_unpublished(face), moments, "face {face}");
+    }
+    // Main's, short of the strip.
+    let area = |part: &haecceity::Part| part.face_moments_unpublished(0).unwrap().area;
+    relative(area(&part), 6_000.000_088_893_93, 1e-12);
+    let turn = [[0., -1., 0., 0.], [1., 0., 0., 0.], [0., 0., 1., 0.]];
+    let turned = part.transformed(&turn).unwrap();
+    assert_eq!(turned.face_moments(0), None);
+    relative(area(&turned), area(&part), 1e-12);
+
+    let lost = synthetic("hairpin_fin_senses_turned.step.gz");
+    assert_eq!(lost.face_mass(0), None);
+    assert_eq!(lost.face_moments_unpublished(0), None);
+}
+
+/// A plate folded to a hairpin 0.03 mm thick, its edges exact, 400 mm from the origin. With the
+/// mass known, main walked the skin on one leg for its moments: 77 mm² of 777, and half the
+/// volume with a centroid 3 mm away.
+#[test]
+fn a_hairpin_has_its_centroid_after_its_mass() {
+    let part = synthetic("thin_hairpin_far_away.step.gz");
+    let (volume, _) = part.solid_mass(0).unwrap();
+    relative(volume, 7.813_645_308_555_738, 1e-9);
+    relative(part.volume_centroid().unwrap().0, volume, 1e-9);
+    relative(part.solid_inertia(0).unwrap().volume, volume, 1e-9);
+    let skin = (0..part.faces.len()).map(|f| part.face_mass(f).unwrap()[0]);
+    let moments = (0..part.faces.len()).map(|f| part.face_moments(f).unwrap().area);
+    skin.zip(moments).for_each(|(a, b)| relative(b, a, 1e-9));
+}
+
+/// Rims whose curves miss closing on their one vertex by 1e-8 mm have no parameter interval of
+/// their own. Their wire lacks both discs, and says nothing of the tube.
+#[test]
+fn a_tube_whose_rims_just_miss_closing_keeps_its_area() {
+    let part = synthetic("tube_rims_miss_closing.step.gz");
+    relative(
+        part.face_mass(0).unwrap()[0],
+        400. * std::f64::consts::PI,
+        1e-9,
+    );
+}
+
+/// The walk for projected moments is not refined for the plain area, whose density has a root at
+/// the bend: it had 2.9e-3 too much of a fold like these. That speaks against no moment.
+#[test]
+fn a_bend_the_projected_walk_does_not_resolve_keeps_its_projected_moments() {
+    for gap in [1., 0.1] {
+        let (part, area) = hairpin(gap, 0);
+        // The mass first: a walk for both is refined for the area too.
+        relative(part.face_mass(0).unwrap()[0], area, 1e-9);
+        let (projected, _) = part.face_projected_moments(0, [1., 0., 0.]).unwrap();
+        relative(projected.abs(), 20. * gap, 1e-9);
+    }
+}
+
+/// A hairpin whose edges all lie 0.01 mm below it, the upper ones halfway between its legs: no
+/// node finds a point of the sheet on its edge, and only the edges' own area shows one leg
+/// walked twice. Main: 0.00002 mm² for 2000.
+#[test]
+fn a_hairpin_no_point_witnesses_against_is_refused_by_its_edges() {
+    let (part, _) = hairpin(0.02, 0);
+    let aside = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -0.01]];
+    let edges = part.transformed(&aside).unwrap().edges.clone();
+    let part = haecceity::Part::new(part.faces.clone(), edges, vec![]);
+    assert_eq!(part.face_mass(0), None);
+    assert_eq!(part.face_moments(0), None);
+}
+
+/// What a walk's nodes may add amiss before it is not believed: 1e-7 of the area. A sheet bent
+/// back 0.05 mm away, one bent edge bowed 1e-6 mm outwards along it: the walk loses the bow, for
+/// some of its nodes are on the other leg. That is 8e-8 of a sheet 8 mm wide, which stands, and
+/// 2.2e-7 of one 3 mm wide, which does not.
+#[test]
+fn a_walk_is_believed_up_to_a_ten_millionth_of_the_area() {
+    use haecceity::nurbs::{NurbsCurve, NurbsSurface};
+    let knots = || vec![0., 0., 0., 1., 1., 1.];
+    let at = |i: usize, y: f64| [[0., 100., 0.1][i], y, [0., 0.025, 0.05][i]];
+    let area = |width: f64| {
+        let net = (0..3)
+            .map(|i| vec![at(i, -1.), at(i, width + 1.)])
+            .collect();
+        let ones = vec![vec![1.; 2]; 3];
+        let sheet = NurbsSurface::new(2, 1, net, ones, knots(), vec![0., 0., 1., 1.]);
+        let bend = |y: f64, bow: f64| {
+            let poles = vec![at(0, y), at(1, y - 2. * bow), at(2, y)];
+            geom::Curve::Nurbs(NurbsCurve::new(2, poles, vec![1.; 3], knots()).unwrap())
+        };
+        let edges = vec![
+            unit_line(at(0, 0.), at(0, width)),
+            (bend(width, 0.), true),
+            (unit_line(at(2, 0.), at(2, width)).0, false),
+            (bend(0., 1e-6), false),
+        ];
+        let part = spline_with_edges(sheet.unwrap(), edges);
+        assert_eq!(part.face_moments(0).is_some(), part.face_mass(0).is_some());
+        part.face_mass(0).map(|m| m[0])
+    };
+    // Out to the bend, at x = 100^2 / 199.9, and back to 0.1 mm.
+    let length = 2. * 1e4 / 199.9 - 0.1;
+    relative(area(8.).unwrap(), 8. * length, 1e-6);
+    assert_eq!(area(3.), None);
+}
+
 /// A whole patch with its own four boundary curves for edges.
 fn whole_patch(s: haecceity::nurbs::NurbsSurface) -> haecceity::Part {
     use haecceity::nurbs::NurbsCurve;
@@ -3270,6 +3716,25 @@ fn whole_patch(s: haecceity::nurbs::NurbsSurface) -> haecceity::Part {
     spline_with_edges(s, edges)
 }
 
+/// #815. A fold along a knot line, or just beside it, leaves every knot cell
+/// facing one way. Folded in half, the sheet has sides that end where they start.
+/// It is x = u²/2 - a u, y = v: area (a² + (1 - a)²) / 2.
+#[test]
+fn a_fold_on_a_knot_line_is_measured() {
+    use haecceity::nurbs::NurbsSurface;
+    let third = 1. / 3.;
+    for a in [third, third + 1e-9, third + 1e-4, 0.5] {
+        let k = vec![0., 0., 0., third, 2. * third, 1., 1., 1.];
+        let x = |i: usize| (k[i + 1] * k[i + 2] - a * (k[i + 1] + k[i + 2])) / 2.;
+        let net = (0..5).map(|i| vec![[x(i), 0., 1.], [x(i), 1., 1.]]);
+        let line = vec![0., 0., 1., 1.];
+        let s = NurbsSurface::new(2, 1, net.collect(), vec![vec![1.; 2]; 5], k, line);
+        let got = whole_patch(s.unwrap()).face_mass(0).unwrap();
+        relative(got[0], (a * a + (1. - a).powi(2)) / 2., 1e-13);
+        assert!((got[1] - (0.5 - a)).abs() < 1e-13);
+    }
+}
+
 /// #815. The area counts every layer where a sheet runs back over itself.
 /// Two planar sheets fold a little way in from one side. In the first
 /// x = u²/2 - a (1 + v) u and y = v, so the area is the mean over v of
@@ -3281,8 +3746,10 @@ fn whole_patch(s: haecceity::nurbs::NurbsSurface) -> haecceity::Part {
 #[test]
 fn a_fold_close_to_a_side_is_measured() {
     use haecceity::nurbs::NurbsSurface;
-    let knots = [0., 0., 0., 0.25, 1., 1., 1.];
-    for a in [3, 10, 11, 12, 19].map(|k| 0.5_f64.powi(k)) {
+    let folds = [3, 10, 11, 12, 19].map(|k| 0.5_f64.powi(k));
+    // With its knots evenly spaced a patch used to skip the check for folds.
+    for (a, middle) in folds.into_iter().flat_map(|a| [(a, 0.25), (a, 0.5)]) {
+        let knots = [0., 0., 0., middle, 1., 1., 1.];
         let first = |s: f64, t: f64, v: f64| [s * t / 2. - a * (1. + v) * (s + t) / 2., v, 1.];
         let second = |s: f64, t: f64, v: f64| {
             let (s, t) = ((1. + a) * s - a, (1. + a) * t - a);

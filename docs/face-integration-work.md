@@ -31,6 +31,15 @@ and does not propagate its projection failures. The initial boundary cuts are un
 Both boundary rules can agree if their nodes skip the same narrow span.
 For a clamped patch with uneven knots, or a multi-span surface with straight, non-affine
 single-piece profiles, first check whether the loop traces the four sides.
+The boundary walk counts a folded layer with the wrong sign (#815), so any other clamped
+patch takes this route too if its normal reverses, to within 26 degrees, between two
+neighbouring points of a grid over all of it, and is refused if it fails here. A knot span
+has 61 steps, or 7 where every cell in it is proven to have no fold and one can only run
+along a knot line. A smooth sheet reverses like that only at a hairpin about as narrow as
+one step. That is no fold, but its cells are measured here. A fold is missed if no grid
+line crosses it, or if two of them fall between neighbouring points.
+This detects folds and does not prove that there are none. Sides that return to where
+they start, as on a tube or a sheet folded in half, are matched only when it finds one.
 Compare the selected parameter curves, matching spatial splines including
 their weights, or ordered collinear control points and straight edges.
 The corner vertices alone do not determine the region. The match gives the

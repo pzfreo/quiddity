@@ -119,6 +119,15 @@ def test_solid_inertia_uses_the_signed_volume_and_parallel_axis():
     assert quiddity.solid_inertia(str(cube), solid=1) is None
 
 
+def test_solid_inertia_is_none_for_a_solid_missing_a_face():
+    # The slot's back wall isn't in the file. Recognition still finds the slot.
+    path = FIXTURES / "slot_without_back_wall.step"
+    assert quiddity.solid_inertia(str(path)) is None
+    assert quiddity.solid_inertia(path.read_bytes()) is None
+    records = quiddity.recognise(str(path))["document"]["records"]
+    assert [r["record_type"] for r in records].count("Slot") == 1
+
+
 def test_step_entities_in_file_order():
     text = PLATE.read_bytes()
     rows = quiddity.step_entities(str(PLATE))
