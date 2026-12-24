@@ -206,11 +206,12 @@ fn lines_through_a_turned_rings_seams_meet_it() {
     for turn in 0..12 {
         let (a, b) = (0.61 * f64::from(turn), 0.37 * f64::from(turn));
         let ((sa, ca), (sb, cb)) = (a.sin_cos(), b.sin_cos());
-        // About z by a, then about x by b, and away from the origin.
+        // About z by a, then about x by b, and away from the origin, every other time by 10 m.
+        let far = if turn % 2 == 0 { 1.0 } else { 700.0 };
         let placement = [
-            [ca, -sa, 0.0, 13.7],
-            [cb * sa, cb * ca, -sb, -5.3],
-            [sb * sa, sb * ca, cb, 2.9],
+            [ca, -sa, 0.0, 13.7 * far],
+            [cb * sa, cb * ca, -sb, -5.3 * far],
+            [sb * sa, sb * ca, cb, 2.9 * far],
         ];
         let part = haecceity::step::read_step_file_placed(&path, &placement).unwrap();
         let face = &part.faces[0];

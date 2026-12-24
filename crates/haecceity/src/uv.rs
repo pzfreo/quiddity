@@ -185,6 +185,11 @@ impl FaceDomain {
     /// a rounding step off it would fall between them, outside both. A hole's two sides move by
     /// that much the same way, so one edge of it is on the face and the other is not, as with
     /// any half-open rule.
+    ///
+    /// Only the rounding of adding a turn has to be absorbed, a few 1e-16: both uses of a seam
+    /// are the same samples, inverted alike, however far from the origin the part lies. 1e-12
+    /// leaves room for a few sums, and on a torus 100 m across is still under the coordinate
+    /// floor.
     fn closed_both_ways(&self, a: f64, b: f64) -> bool {
         let snapped = |turns: f64| {
             let near = turns.round();
@@ -2387,6 +2392,36 @@ mod tests {
                     assert!(
                         !cut.contains(seam + 1.5, at + 1.8) && whole.contains(seam + 1.5, at + 1.8)
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn torus_edges_within_and_beyond_the_snap() {
+        // Half the snap from a seam or a hole's edge counts as on it, twice the snap as where it
+        // is; and a hole whose edge lies half a snap from the seam leaves the seam on the face.
+        let (half, twice) = (0.5e-12 * TAU, 2e-12 * TAU);
+        for start in [0.0, half, -half] {
+            let (lo, hi) = (start, start + 0.7);
+            let hole = vec![(lo, 1.0), (hi, 1.0), (hi, 1.9), (lo, 1.9), (lo, 1.0)];
+            let turned = hole.iter().map(|&(u, v)| (v, u)).collect();
+            let d = domain(vec![torus_seams(0.0, 64), hole], (true, true));
+            let t = domain(vec![torus_seams(0.0, 64), turned], (true, true));
+            for turn in [-TAU, 0.0, TAU] {
+                let on = |u: f64| (d.contains(u + turn, 1.5), t.contains(1.5, u + turn));
+                // Two snaps outside either edge, and two inside.
+                assert_eq!(on(lo - twice), (true, true), "{start:e}");
+                assert_eq!(on(hi + twice), (true, true), "{start:e}");
+                assert_eq!(on(lo + twice), (false, false), "{start:e}");
+                assert_eq!(on(hi - twice), (false, false), "{start:e}");
+                // On an edge or within half a snap: each edge one way, the same all along it.
+                for e in [-half, 0.0, half] {
+                    assert_eq!(on(lo + 0.5 * e), (true, false), "{start:e}, {e:e}");
+                    assert_eq!(on(hi + 0.5 * e), (false, true), "{start:e}, {e:e}");
+                }
+                for e in [-twice, -half, 0.0, half, twice] {
+                    assert!(d.contains(e + turn, 3.0) && t.contains(3.0, e + turn));
                 }
             }
         }
