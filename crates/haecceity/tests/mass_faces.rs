@@ -2180,7 +2180,7 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
     let line = "#460 = LINE('',#461,#462);";
     for (order, off) in [pair, "(#458,#451),.PCURVE_S1."]
         .into_iter()
-        .flat_map(|order| [1e-6, -1e-6, 1e-4, -1e-4, 1e-2, -1e-2].map(|off| (order, off)))
+        .flat_map(|order| [1e-6_f64, -1e-6, 1e-4, -1e-4, 1e-2, -1e-2].map(|off| (order, off)))
     {
         let file = edit(file, pair, order);
         let moved = format!("#461 = CARTESIAN_POINT('',(0.,{off:?}));");
