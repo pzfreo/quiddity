@@ -315,6 +315,9 @@ enum Projection<'a> {
 impl Projection<'_> {
     fn resolved(&self, error: f64, area: f64) -> bool {
         let resolved = error <= split_tolerance(area);
+        #[cfg(test)]
+        let resolved =
+            resolved && !(matches!(self, Self::Stock(_)) && tests::STOCK_UNRESOLVED.get());
         if !resolved && let Self::Stock(failed) = self {
             failed.set(true);
         }
@@ -3591,6 +3594,8 @@ impl Part {
                 WITNESS.set(walk);
                 net::replace_recorded(face, sides);
                 STALLED_FOOT.set(STALLED_FOOT.get() || stalled_for_mass());
+                #[cfg(test)]
+                tests::TAKEN.set(tests::TAKEN.get() + 1);
                 seen
             }
         };
@@ -3847,6 +3852,10 @@ impl Part {
                 integrate(false).and_then(valid_mass)
             })?;
             let perimeter = self.edge_perimeter(face);
+            #[cfg(test)]
+            if tests::RETRY_REFUSED.get() {
+                return None;
+            }
             if !perimeter.is_finite() || round_off * perimeter > 1e-9 * mass[0] {
                 return None;
             }
@@ -3926,6 +3935,13 @@ impl Part {
                 *observed = trial;
                 // (After a trial that was rejected this is the finer one's, not the full form's.)
                 set_mass_apart();
+                #[cfg(test)]
+                let swapped = swapped.map(|mut y| {
+                    if tests::NEGATED_TRIAL.get() && rule.observe_mass.is_none() {
+                        y[0] = -y[0];
+                    }
+                    y
+                });
                 return swapped;
             }
             WITNESS.with_borrow_mut(|now| {
@@ -4842,6 +4858,14 @@ impl Part {
         };
         // Canonical mass validity uses its own errors, floor, refinement and loop sense,
         // irrespective of which additional components this caller needs.
+        #[cfg(test)]
+        if cheaper.is_none() && tests::WITNESS_STRAYS_IN_FULL.get() {
+            WITNESS.with_borrow_mut(|now| {
+                if let Some(now) = now {
+                    now.seen.insert((usize::MAX, 0), [f64::INFINITY, 0.]);
+                }
+            });
+        }
         if let Some(indices) = rule.observe_mass {
             let mass_floor = 1e-11 * passes.iter().map(|p| p.1.1).sum::<f64>();
             let mut mass = [0.0; 5];
@@ -10338,21 +10362,64 @@ mod tests {
         pub(super) static STALLS_BEFORE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
         /// The trial from here on, counted from 1, in which a foot stalls; none for 0 and less.
         pub(super) static STALLS_IN_TRIAL: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+        /// Whether the stock form is found unresolved, as the faces of #616 1.85e5 mm out are.
+        pub(super) static STOCK_UNRESOLVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether the measurement about a vertex of the face is refused, as for a face whose round-off
+        /// there is too large beside its area (#616).
+        pub(super) static RETRY_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether an accepted trial without a mass observed has its area turned negative.
+        pub(super) static NEGATED_TRIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// Whether the full pass records a witness that refuses the walk.
+        pub(super) static WITNESS_STRAYS_IN_FULL: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+        /// How many masses seen among the moments were taken, not measured again.
+        pub(super) static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    /// The masses of two copies of a face, of one asked for its moments first and of the other for
-    /// its mass alone, are the same, bit for bit. The first's trials for the moments were rejected.
-    fn same_mass_in_either_order(part: impl Fn() -> Part) -> [f64; 5] {
+    /// All the face publishes with its mass: the terms bit for bit, how they were measured, whether
+    /// they are refused, and the loops' sides and walks.
+    fn published(part: &Part) -> String {
+        let mass = part.cache[0].mass.get();
+        let bits = mass
+            .and_then(|mass| mass.terms)
+            .map(|terms| terms.map(f64::to_bits));
+        format!("{bits:?} {mass:?} {:?}", part.cache[0].sides.get())
+    }
+
+    /// The masses of two copies of a face, of one asked for its moments first (by `ask`) and of the
+    /// other for its mass alone, are the same, bit for bit, and so is all published with them. The
+    /// mass seen among the moments was `taken`, or measured alone.
+    fn same_mass_asked_either_way(
+        part: impl Fn() -> Part,
+        taken: bool,
+        ask: impl Fn(&Part),
+    ) -> Option<[f64; 5]> {
         let (moments, mass) = (part(), part());
         assert!(moments.cheaper_inner_form(0));
-        let _ = moments.face_moments(0);
-        let [first, alone] = [&moments, &mass].map(|part| part.raw_face_terms(0).unwrap());
-        assert_eq!(first.map(f64::to_bits), alone.map(f64::to_bits));
+        let before = TAKEN.get();
+        ask(&moments);
+        assert_eq!(TAKEN.get() - before, usize::from(taken), "taken");
+        let alone = mass.raw_face_terms(0);
+        let first = moments.raw_face_terms(0);
+        assert_eq!(
+            first.map(|terms| terms.map(f64::to_bits)),
+            alone.map(|terms| terms.map(f64::to_bits))
+        );
+        assert_eq!(published(&moments), published(&mass));
         alone
     }
 
-    /// A metre from the origin the full form is refused, and the face measured again about one of its
-    /// own vertices, the mass before the moments: what is seen there is not the full form's.
+    /// [`same_mass_asked_either_way`], asking for the face's moments, whose trials were rejected.
+    fn same_mass_in_either_order(part: impl Fn() -> Part, taken: bool) -> [f64; 5] {
+        let ask = |part: &Part| {
+            let _ = part.face_moments(0);
+        };
+        same_mass_asked_either_way(part, taken, ask).unwrap()
+    }
+
+    /// Where the stock form is refused (#616; this face 1 m out is not, hence the hook), the face is
+    /// measured again about one of its own vertices, the mass before the moments: what is seen there
+    /// is not the full form's, and the mass is measured alone.
     #[test]
     fn a_mass_measured_again_far_from_the_origin_is_not_taken_from_the_moments() {
         let text = steep_in_v_face(4, 160.0);
@@ -10361,12 +10428,15 @@ mod tests {
             let part = crate::step::read_step(text.as_bytes()).unwrap();
             part.transformed(&away).unwrap().fresh_copy()
         };
-        let [area, ..] = same_mass_in_either_order(part);
+        STOCK_UNRESOLVED.set(true);
+        let [area, ..] = same_mass_in_either_order(part, false);
+        let moved = part();
+        let _ = moved.face_moments(0);
+        STOCK_UNRESOLVED.set(false);
+        assert!(moved.cache[0].trial_refused((27, true, false)));
+        assert!(moved.cache[0].recentred.get().is_some());
         let exact = steep_exact(4, 160.0);
         assert!((area - exact).abs() < 1e-9 * exact, "{area} vs {exact}");
-        let moved = part();
-        let _ = moved.face_mass(0);
-        assert!(moved.cache[0].recentred.get().is_some());
     }
 
     /// A foot that stalls before the trials refuses what the moments' pass sees of the mass. Measured
@@ -10375,25 +10445,61 @@ mod tests {
     #[test]
     fn a_foot_that_stalls_before_the_trials_does_not_tell_on_the_mass() {
         let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
-        same_mass_in_either_order(|| {
-            STALLS_BEFORE.set(true);
-            part()
-        });
+        same_mass_in_either_order(
+            || {
+                STALLS_BEFORE.set(true);
+                part()
+            },
+            false,
+        );
     }
 
     /// A foot that stalls in a rejected trial tells on what the trial is for, and on nothing else: not
-    /// on the mass in the moments' trials, the first two here, and on it in its own, the next.
+    /// on the mass in the moments' trials, the first two here, and on it in its own, the next two, as
+    /// in the same trial of the mass asked for first. There the projected mass is refused, and the
+    /// whole patch stands in for it.
     #[test]
     fn a_foot_that_stalls_in_a_trial_tells_on_what_is_asked_for() {
         let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
-        let sound = part().raw_face_terms(0).unwrap().map(f64::to_bits);
-        for (trial, stands) in [(1, true), (2, true), (3, false), (4, false), (5, true)] {
+        let stalled = |trial: i64, ask: &dyn Fn(&Part)| {
             let part = part();
             STALLS_IN_TRIAL.set(trial);
-            let _ = part.face_moments(0);
+            ask(&part);
             STALLS_IN_TRIAL.set(0);
-            let mass = part.raw_face_terms(0).map(|terms| terms.map(f64::to_bits));
-            assert_eq!(mass, stands.then_some(sound), "{trial}");
+            part
+        };
+        let moments = |part: &Part| {
+            let _ = part.face_moments(0);
+        };
+        let mass = |part: &Part| {
+            let _ = part.face_mass(0);
+        };
+        let sound = part();
+        let _ = sound.face_mass(0);
+        assert_eq!(
+            sound.cache[0].mass.get().unwrap().method,
+            BoundaryMethod::Projected
+        );
+        for trial in [1, 2, 5] {
+            assert_eq!(
+                published(&stalled(trial, &moments)),
+                published(&sound),
+                "{trial}"
+            );
+        }
+        for trial in [3, 4] {
+            let first = stalled(trial, &moments);
+            assert_eq!(
+                published(&first),
+                published(&stalled(trial - 2, &mass)),
+                "{trial}"
+            );
+            let method = first.cache[0].mass.get().unwrap().method;
+            assert_eq!(
+                method,
+                BoundaryMethod::Rectangle(Rectangle::FullPatch),
+                "{trial}"
+            );
         }
     }
 
@@ -10405,7 +10511,9 @@ mod tests {
         let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
         let bits = |part: &Part| part.raw_face_terms(0).unwrap().map(f64::to_bits);
         let (moments, mass) = (part(), part());
+        let before = TAKEN.get();
         let (_, shared) = evaluations_of(|| moments.face_moments(0).unwrap());
+        assert_eq!(TAKEN.get(), before + 1);
         let (_, alone) = evaluations_of(|| mass.face_mass(0).unwrap());
         assert!(moments.cache[0].trial_refused((27, true, false)));
         assert!(moments.cache[0].trial_refused((5, false, false)));
@@ -10450,7 +10558,7 @@ mod tests {
             let slope = 0.6;
             let text = steep_face(4, height, Some(slope), Some(([0.11, 0.34], [0.35, 0.8])));
             let part = || crate::step::read_step(text.as_bytes()).unwrap();
-            let alone = same_mass_in_either_order(part);
+            let alone = same_mass_in_either_order(part, false);
             let moments = part();
             let _ = moments.face_moments(0);
             let refused = moments.cache[0].trial_refused((27, true, false));
@@ -10466,6 +10574,189 @@ mod tests {
                 "{} vs {exact}",
                 alone[0]
             );
+        }
+    }
+
+    /// Where the moments' finer trial is accepted after their first was rejected, there was no full
+    /// pass: if the mass's own trials are rejected, the mass seen in that finer trial is not taken,
+    /// and the mass is measured alone.
+    #[test]
+    fn a_mass_seen_in_a_finer_trial_is_not_taken_when_its_own_trials_fail() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let ask = |part: &Part| {
+            let _ = part.moment_integral::<6, 6>(0, [0, 1, 2, 3, 4], true, |p, su, sv| {
+                let n = geom::cross(su, sv);
+                let w = geom::norm(n);
+                [w, geom::dot(p, n), n[0], n[1], n[2], 1e7]
+            });
+            assert!(!part.cache[0].trial_refused((6, true, false)));
+            assert!(part.cache[0].trial_refused((5, false, false)));
+        };
+        same_mass_asked_either_way(part, false, ask).unwrap();
+    }
+
+    /// When a mass seen among the moments is taken, the shared pass's witness is put back with it:
+    /// a walk whose witness refuses the full pass is refused just as when the mass is measured alone.
+    #[test]
+    fn a_witness_from_the_shared_pass_is_kept_with_the_mass() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        WITNESS_STRAYS_IN_FULL.set(true);
+        let alone = same_mass_in_either_order(part, true);
+        let check = part();
+        let _ = check.face_moments(0);
+        WITNESS_STRAYS_IN_FULL.set(false);
+        assert_eq!(
+            check.cache[0].mass.get().unwrap().method,
+            BoundaryMethod::Rectangle(Rectangle::FullPatch)
+        );
+        assert!(alone[0] > 0.0);
+    }
+
+    /// Where the moments' pass ends before the mass is known (a moment's density is not finite, so
+    /// their trials are rejected too), nothing was seen, and the mass is measured alone.
+    #[test]
+    fn a_mass_not_reached_among_the_moments_is_measured_alone() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let ask = |part: &Part| {
+            POISONED_GROUP.with(|g| g.set(Some(true)));
+            let _ = part.face_moments(0);
+            POISONED_GROUP.with(|g| g.set(None));
+            assert!(part.cache[0].trial_refused((27, true, false)));
+        };
+        same_mass_asked_either_way(part, false, ask).unwrap();
+    }
+
+    /// An area seen to be none among the moments (here by their own density, made negative) is no
+    /// end of the measurement there: the face may still be measured about a vertex, which alone it
+    /// would not be. So the mass is measured alone, also where that measurement is refused.
+    #[test]
+    fn a_mass_seen_to_be_none_is_measured_alone() {
+        let part = || crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        for refused in [false, true] {
+            let ask = |part: &Part| {
+                RETRY_REFUSED.set(refused);
+                let _ = part.moment_integral::<6, 6>(0, [0, 1, 2, 3, 4], true, |p, su, sv| {
+                    let n = geom::cross(su, sv);
+                    let w = geom::norm(n);
+                    [-w, geom::dot(p, n), n[0], n[1], n[2], w]
+                });
+                RETRY_REFUSED.set(false);
+                assert!(part.cache[0].trial_refused((6, true, false)));
+            };
+            let alone = same_mass_asked_either_way(part, false, ask);
+            assert!(alone.is_some(), "{refused}");
+        }
+    }
+
+    /// A mass whose own trial is accepted after the moments' were rejected is that trial's, as asked
+    /// first, and not the one seen; so is a trial's area that is none, after which the whole patch
+    /// stands in. (A moment's density that steps across v rejects the moments' trials only.)
+    #[test]
+    fn a_mass_accepted_in_its_own_trial_is_not_the_one_seen() {
+        let part = || crate::step::read_step(steep_in_v_face(6, 20.0).as_bytes()).unwrap();
+        let ask = |part: &Part| {
+            let _ = part.moment_integral::<6, 6>(0, [0, 1, 2, 3, 4], true, |p, su, sv| {
+                let n = geom::cross(su, sv);
+                let w = geom::norm(n);
+                [
+                    w,
+                    geom::dot(p, n),
+                    n[0],
+                    n[1],
+                    n[2],
+                    if p[1] > 0.37 { w } else { 0. },
+                ]
+            });
+            assert!(part.cache[0].trial_refused((6, true, false)));
+            assert!(!part.cache[0].trial_refused((5, false, false)));
+        };
+        for negated in [false, true] {
+            NEGATED_TRIAL.set(negated);
+            let alone = same_mass_asked_either_way(part, false, ask);
+            let first = part();
+            let _ = first.face_mass(0);
+            NEGATED_TRIAL.set(false);
+            let method = first.cache[0].mass.get().unwrap().method;
+            let whole = BoundaryMethod::Rectangle(Rectangle::FullPatch);
+            assert_eq!(method == whole, negated);
+            assert!(alone.is_some());
+        }
+    }
+
+    /// A moved copy measures its face afresh: whatever the face was asked before moving, the copy's
+    /// mass, moments and refusals are the same, bit for bit, whichever it is asked first, and the
+    /// same as those of a copy moved before anything was asked. Under a budget, which measures the
+    /// moments first, the copy keeps the budget's verdict.
+    #[test]
+    fn a_moved_copy_answers_the_same_whatever_was_asked_before_moving() {
+        let part = crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let at = [
+            [0.6, -0.8, 0., 250.],
+            [0.8, 0.6, 0., -40.],
+            [0., 0., 1., 75.],
+        ];
+        let cost = part.with_integration_budget(u64::MAX);
+        let cost = cost.integration_budget.as_ref().unwrap().work[0];
+        let answers = |copy: &Part| {
+            let bits = |terms: Option<[f64; 5]>| terms.map(|terms| terms.map(f64::to_bits));
+            format!(
+                "{:?} {:?} {:?} {:?} {} {} {}",
+                bits(copy.raw_face_terms(0)),
+                copy.face_mass(0).map(|mass| mass.map(f64::to_bits)),
+                copy.face_moments(0),
+                copy.face_raw_moments(0),
+                published(copy),
+                copy.integration_refused(0),
+                copy.raw_face_terms(0).is_some() && copy.mass_refused(0),
+            )
+        };
+        let mass = |part: &Part| {
+            let _ = part.face_mass(0);
+        };
+        let moments = |part: &Part| {
+            let _ = part.face_moments(0);
+        };
+        let both = |part: &Part| {
+            mass(part);
+            moments(part);
+        };
+        let reversed = |part: &Part| {
+            moments(part);
+            mass(part);
+        };
+        let befores: [&dyn Fn(&Part); 5] = [&|_| {}, &mass, &moments, &both, &reversed];
+        for budget in [None, Some(cost - 1), Some(cost)] {
+            let original = || match budget {
+                Some(limit) => part.with_integration_budget(limit),
+                None => part.fresh_copy(),
+            };
+            let mut all = Vec::new();
+            for ask in [&mass as &dyn Fn(&Part), &moments] {
+                let mut seen = Vec::new();
+                for before in befores {
+                    let original = original();
+                    before(&original);
+                    let copy = original.transformed(&at).unwrap();
+                    ask(&copy);
+                    let keys = [(27, true, false), (5, false, false), (27, false, false)];
+                    seen.push((
+                        answers(&copy),
+                        keys.map(|key| copy.cache[0].trial_refused(key)),
+                    ));
+                    assert_eq!(copy.integration_refused(0), budget == Some(cost - 1));
+                }
+                assert!(seen.iter().all(|s| *s == seen[0]), "{budget:?}");
+                if budget.is_none() {
+                    assert!(seen[0].1[1], "the mass's trials were rejected");
+                }
+                all.push(seen[0].0.clone());
+            }
+            assert_eq!(all[0], all[1], "{budget:?}");
+            if budget.is_none() {
+                let fresh = part.fresh_copy().transformed(&at).unwrap();
+                mass(&fresh);
+                assert_eq!(answers(&fresh), all[0]);
+            }
         }
     }
 
