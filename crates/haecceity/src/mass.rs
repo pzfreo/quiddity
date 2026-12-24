@@ -21,6 +21,7 @@ mod closed;
 mod declared;
 mod fold;
 mod inertia;
+mod missing;
 mod net;
 mod patch;
 mod preferred;
@@ -2563,7 +2564,7 @@ impl Part {
     /// `None` when the solid is refused ([`Part::solid_volume_refused`]).
     pub fn solid_mass(&self, solid: usize) -> Option<(f64, f64)> {
         self.solid_mass_open_ok(solid)
-            .filter(|_| !self.solid_left_open(solid))
+            .filter(|_| self.solid_opening(solid).is_none())
     }
 
     /// [`Part::solid_mass`] even where the shell is left open, for probes and recognition. It can
@@ -2600,6 +2601,8 @@ impl Part {
     /// So is any solid whose shell is left open: its faces and the strips between them do not
     /// close, so its flux is no volume. What its declared void shells leave open is added up;
     /// shells that the file does not declare are measured together, and their openings can cancel.
+    /// A missing face is found by its edges all the same: some of them have only one face, and no
+    /// other such edge beside them.
     ///
     /// `false` does not promise a volume: [`Part::solid_mass`] is also `None` where a face's mass
     /// is refused or cannot be computed.
@@ -2610,7 +2613,7 @@ impl Part {
     pub fn solid_volume_refused(&self, solid: usize) -> bool {
         let faces = &self.solids[solid].faces;
         match self.shell_mass_open_ok(faces) {
-            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_left_open(solid),
+            Some((v, a)) => self.volume_refused(solid, v, a) || self.solid_opening(solid).is_some(),
             None => self.offset_gap(faces),
         }
     }
@@ -9361,17 +9364,90 @@ mod tests {
         }
     }
 
-    /// A curve drawn out and back on the wrong leg is the file's own error. The file's 0.1 mm
-    /// allows it, 0.05 mm from its edge, and the edges do not judge given curves; its end is a
-    /// sheet away from the next one's, and the face has no area. This covers the curve drawn
-    /// here and no other error a file may hold.
+    /// A curve drawn out and back on the wrong leg is the file's own error, and no walk on it
+    /// gives the face. This asked for no area until #857; now a folded patch whose 3D edges are
+    /// its own four sides is measured whole by them. Area, centre and second moments are from
+    /// an integral of the parabola made outside haecceity.
     #[test]
-    fn a_curve_drawn_on_the_wrong_leg_is_not_measured() {
+    fn a_curve_drawn_on_the_wrong_leg_gives_way_to_edges_that_are_the_sides() {
         let mut curves = SIDES.map(Some);
         curves[0] = Some(&[[0., 0.], [0.5, 0.], [0., 0.]]);
         for first in 0..4 {
             let part = sheet_with_curves(bent_sheet(0.05), first, 0.1, curves);
             assert_eq!(part.declared_boundary(0).map(|b| b.edges.len()), Some(4));
+            let near = |got: f64, want: f64, size: f64| {
+                assert!((got - want).abs() <= 1e-9 * size, "{first}: {got} {want}");
+            };
+            near(part.face_mass(0).unwrap()[0], bent_area(0.05), 2000.);
+            let got = part.face_moments(0).unwrap();
+            near(got.area, 2000.0011858996024, 2000.);
+            for (x, want) in got.centroid.iter().zip([25.000013261237516, 10., 0.025]) {
+                near(*x, want, 100.);
+            }
+            let want = [416667.32972861215, 66666.70619665342, 0.6250000390624899];
+            for (k, want) in want.into_iter().enumerate() {
+                near(got.second_moments[k][k], want, 4e5);
+            }
+        }
+    }
+
+    /// The same curve on the sheet trimmed short of its far side: the edges aren't the four
+    /// sides, so nothing says how much of the sheet is meant. The walk goes out and back on one
+    /// leg, and its area, next to none, is not published.
+    #[test]
+    fn a_curve_drawn_on_the_wrong_leg_of_a_trimmed_sheet_is_not_measured() {
+        let (surface, mut edges) = bent_sheet(0.05);
+        let end = 0.98;
+        let short = |y: f64| {
+            let at = |s: f64, t: f64| [100. * (s + t) - 200. * s * t, y, 0.025 * (s + t)];
+            let points = vec![at(0., 0.), at(0., end), at(end, end)];
+            let knots = vec![0., 0., 0., end, end, end];
+            Curve::Nurbs(crate::nurbs::NurbsCurve::new(2, points, vec![1.; 3], knots).unwrap())
+        };
+        let far = [200. * end * (1. - end), 0., 0.05 * end];
+        let across = Curve::Line {
+            origin: far,
+            dir: [0., 20., 0.],
+        };
+        for (edge, curve, length) in [(0, short(0.), end), (1, across, 1.), (2, short(20.), end)] {
+            let samples: Vec<_> = (0..=16)
+                .map(|j| curve.value(length * f64::from(j) / 16.))
+                .collect();
+            let vertices = edges[edge].vertices;
+            edges[edge] =
+                crate::brep::Edge::new(curve, samples[0], samples[16], vertices, true, samples);
+        }
+        let curves: [Option<&[[f64; 2]]>; 4] = [
+            Some(&[[0., 0.], [0.5, 0.], [0., 0.]]),
+            Some(&[[0.98, 0.], [0.98, 1.]]),
+            Some(&[[0., 1.], [0.98, 1.]]),
+            Some(&[[0., 0.], [0., 1.]]),
+        ];
+        for first in 0..4 {
+            let sheet = (surface.clone(), edges.clone());
+            let part = sheet_with_curves(sheet, first, 0.1, curves);
+            assert_eq!(part.declared_boundary(0).map(|b| b.edges.len()), Some(4));
+            assert!(part.raw_face_terms(0).is_none_or(|t| t[0] < 1900.));
+            assert_eq!(part.face_mass(0), None);
+        }
+    }
+
+    /// Edges are matched to a patch's sides strictly, however loose the file: with one end of
+    /// the sheet drawn on the other leg, 0.05 mm away where the file allows 0.1, and no curve
+    /// given for it, its edges aren't the four sides, and it isn't measured whole.
+    #[test]
+    fn an_edge_on_the_other_leg_is_not_a_side() {
+        let (surface, mut edges) = bent_sheet(0.05);
+        edges[1].curve = Curve::Line {
+            origin: [0.; 3],
+            dir: [0., 20., 0.],
+        };
+        edges[1].samples = (0..=16).map(|j| [0., 1.25 * f64::from(j), 0.]).collect();
+        let mut curves = SIDES.map(Some);
+        curves[1] = None;
+        for first in 0..4 {
+            let sheet = (surface.clone(), edges.clone());
+            let part = sheet_with_curves(sheet, first, 0.1, curves);
             assert_eq!(part.face_mass(0), None);
         }
     }
