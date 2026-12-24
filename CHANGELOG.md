@@ -6,6 +6,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+### Added
+
+- **`Part::solid_gaps` tells how far a solid's faces are from closing.** It gives the widest gap between a face and one of its edges in mm, the furthest a corner lies from an edge that ends at it, the share of the solid's area taken by the thin strips that bridge the gaps, and how many edges could not be measured. The widest gap is measured at some points of each edge, so a narrow peak between them is missed and it can be too small. On a very thin bent sheet it can also be too large. The share is the number haecceity compares with its limit of 1/500 before it gives a volume. It answers for solids whose volume is refused too. The share can be absent: that means it is not known, never that there is no gap. It doesn't decide by itself whether there is a volume, because other checks can refuse one with every gap small.
+
 ### Changed
 
 - **Format change. Freeform faces now share one continuity group list (#736).** Recognition/7 and evidence/2 write each group once in `continuity_groups`. Each face gives its `continuity_group_id` instead of a `continuity_group` list. Direct links are unchanged. For 1,024 connected faces the two documents together write 2,048 member indices, down from 3,145,728. Fingerprints move to /6 so earlier readers refuse the new recognition output. `correspond` still reads /4 and /5. In Rust, `FreeformSurface::continuity_group` is now filled only on the first retained face of each group and is empty on the others; look a face's group up by `continuity_group_id` in the document's `continuity_groups`, or with `RecognitionDocument::continuity_group`.
