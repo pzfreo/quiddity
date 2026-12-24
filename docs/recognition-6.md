@@ -1508,7 +1508,9 @@ side. `Part::face_mass`, `Part::solid_mass`, rays, distances, boxes, inside/outs
 `quiddity brep` read such a face by its trims. Recognition, `quiddity evidence`, fingerprints and
 the dimension planner still read it as 0.7.3 did. So a face can be listed under
 `unmeasured_face_refusals`, and the frame refused as `unmeasured-face`, although
-`Part::face_mass` gives its area: recognition did not use that area.
+`Part::face_mass` gives its area: recognition did not use that area. The areas of datum
+faces, and the check in `congruent` that two parts' faces cover each other, use haecceity's new
+reading.
 
 `tools/make_pocket_floor_fillets.py --near-misses-only` reproduces the independent
 review constructions as small compressed STEP controls. The open blind slot,
