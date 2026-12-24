@@ -2253,6 +2253,17 @@ impl Part {
         {
             return false;
         }
+        // A whole ball closes by itself. With no seam written, its bounds are only points.
+        if let &[f] = faces
+            && matches!(self.faces[f].surface, Surface::Sphere { .. })
+            && !self.faces[f].loops.is_empty()
+            && self.faces[f]
+                .loops
+                .iter()
+                .all(|lp| lp.edges.is_empty() && lp.vertex.is_some())
+        {
+            return true;
+        }
         let mut uses: std::collections::BTreeMap<usize, Vec<(usize, bool)>> = Default::default();
         for &f in faces {
             for lp in &self.faces[f].loops {
