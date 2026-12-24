@@ -627,6 +627,7 @@ These gzip-compressed STEP files come from
 The following STEP files are unchanged before compression.
 
 - `nb-tee.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/tee-of-two-cylinders`, next.BREP.
+- `nb-bull-nose.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `swept/bull-nose-carried-along-a-spline`, next.BREP.
 - `oc-vane.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `fillet/vane-on-a-spherical-crown`, Open CASCADE 8.0.
 - `sr-lens.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `nurbs/lens-of-two-nurbs-balls`, springrep 2.5.0.
 - `oc-meissner-corner.step.gz` — bmander/brep-bench 53325bee (MIT OR Apache-2.0), `boolean/meissner-body-round-a-corner`, written by Open CASCADE.
@@ -662,3 +663,9 @@ top edge carries a fillet of radius 3, a torus face. Every loop is right and eve
 `boss_rounded_no_seam.step` (#853) is an original Quiddity fixture under Apache-2.0, written from
 dimensions by a standard-library Python script: a boss of radius 8 and height 10 whose top edge is
 rounded at 2 by one rational B-spline patch closed in v, with two circles as rims and no seam edge.
+
+Made for this repository, by the scripts of the review of #815:
+
+- `dome_hole_reversed.step.gz`, `vase_side_loop_reversed.step.gz` — build123d solids written by Open CASCADE 7.8, one face bound's flag turned.
+- `hairpin_fin_senses_turned.step.gz` — a 50 mm cube with a fin 0.02 mm thick, every face's sense turned.
+- `thin_fin_moments_lose_a_strip.step.gz`, `thin_fold_quarter_turn.step.gz`, `tube_rims_miss_closing.step.gz`, `thin_hairpin_far_away.step.gz` — a fin 0.02 mm thick on a trimmed skin, a quarter turn of a fold 0.01 mm wide, a tube whose surface misses closing by 1e-8 mm, and a hairpin 0.03 mm thick, 400 mm from the origin. Made for these tests.

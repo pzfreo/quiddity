@@ -23,6 +23,53 @@ pub(crate) struct Recorded {
     geometric: bool,
     // The outer loop and only the loops actually subtracted by this integral.
     pub(super) holes: Option<Box<(usize, Vec<usize>)>>,
+    /// Each edge walked, by its (loop, place in it), for the strip that closes it.
+    walks: Vec<((usize, usize), EdgeWalk)>,
+}
+
+impl Recorded {
+    /// The way the integration took the loop, where that was only one.
+    pub(super) fn direction(&self, i: usize) -> Option<f64> {
+        let mut ways = self.directions.iter().filter(|way| way.0 == i);
+        let first = ways.next()?.1;
+        ways.all(|way| way.1 == first).then_some(first)
+    }
+
+    /// The walk of the edge at `place` (loop, place in it).
+    pub(super) fn walk(&self, place: (usize, usize)) -> Option<&EdgeWalk> {
+        let mut walks = self.walks.iter();
+        Some(&walks.find(|walk| walk.0 == place)?.1)
+    }
+}
+
+/// How a face's integration walked an edge.
+#[derive(Debug, Clone)]
+pub(crate) struct EdgeWalk {
+    /// Whether the inner integral ran along v, and from where.
+    pub(super) inner: (bool, f64),
+    pub(super) panels: Vec<WalkPanel>,
+}
+
+/// A panel of an edge's walk.
+#[derive(Debug, Clone)]
+pub(crate) struct WalkPanel {
+    /// Its ends, in walking order.
+    pub(super) ends: (f64, f64),
+    /// Its embedded Gauss nodes, in walking order.
+    pub(super) nodes: Vec<super::Met>,
+}
+
+/// The panels an edge's integration accepted, in place of an earlier pass over it. A face's
+/// strips read the walk its published mass was measured on: a later pass, for moments, is not
+/// kept.
+pub(super) fn record_walk(face: usize, place: (usize, usize), walk: EdgeWalk) {
+    if !super::walk_counts_for_mass() {
+        return;
+    }
+    with_top(face, |r| {
+        r.walks.retain(|walk| walk.0 != place);
+        r.walks.push((place, walk));
+    });
 }
 
 thread_local! {
@@ -60,9 +107,8 @@ pub(super) fn restart_directions(face: usize) {
 pub(super) fn record_geometric(face: usize) {
     with_top(face, |r| {
         *r = Recorded {
-            directions: Vec::new(),
             geometric: true,
-            holes: None,
+            ..Recorded::default()
         }
     });
 }
@@ -136,6 +182,8 @@ pub(crate) struct NetCache {
     /// Possible votes only, never counted as published sides.
     polygon_sides: OnceLock<Vec<OnceLock<Option<FaceSide>>>>,
     sliver_budgets: OnceLock<Vec<OnceLock<Option<SliverBudget>>>>,
+    /// What leaves each solid open, in words ([`Part::solid_opening`]).
+    pub(super) openings: OnceLock<Vec<OnceLock<Option<String>>>>,
 }
 
 #[derive(Debug)]
@@ -347,6 +395,7 @@ impl Part {
             directions: Vec::new(),
             geometric: false,
             holes: None,
+            walks: Vec::new(),
         };
         self.raw_face_terms(face)?;
         Some(self.cache[face].sides.get().unwrap_or(&NONE))
@@ -818,6 +867,7 @@ impl Part {
             directions: vec![(0, swept.signum())],
             geometric: false,
             holes: None,
+            walks: Vec::new(),
         };
         Some(self.face_side(face, &recorded))
     }

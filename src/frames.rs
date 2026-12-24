@@ -287,12 +287,12 @@ fn unit(v: V3) -> Result<V3, FrameRefusal> {
     py::unit(v).ok_or(FrameRefusal::NonfiniteGeometry)
 }
 
-/// `_material_origin`: the centre of mass of the part's solids.
-fn material_origin(part: &Part) -> Result<V3, FrameRefusal> {
+/// `_material_origin`: the centre of mass of the part's solids, after the volume about it.
+fn material_origin(part: &Part) -> Result<(f64, V3), FrameRefusal> {
     if part.solids.is_empty() {
         return Err(FrameRefusal::NoMaterial);
     }
-    let (mass, centre) = part.volume_centroid().ok_or_else(|| {
+    let (mass, centre) = part.volume_centroid_for_frame().ok_or_else(|| {
         // The volume needs every face of every solid.
         let refused = part
             .solids
@@ -310,13 +310,20 @@ fn material_origin(part: &Part) -> Result<V3, FrameRefusal> {
     if !mass.is_finite() {
         return Err(FrameRefusal::NonfiniteGeometry);
     }
-    if mass <= COMPONENT_EPS {
+    // The centre's own volume means nothing for an open shell: it, and even its sign, turn with
+    // the part. The solids' volumes are measured from their vertices, which move with it. Where
+    // one is refused, nothing says that there is no material.
+    let volumes = (0..part.solids.len()).map(|solid| part.solid_mass(solid).map(|m| m.0));
+    if volumes
+        .sum::<Option<f64>>()
+        .is_some_and(|v| v <= COMPONENT_EPS)
+    {
         return Err(FrameRefusal::NoMaterial);
     }
     if !centre.iter().all(|c| c.is_finite()) {
         return Err(FrameRefusal::NonfiniteGeometry);
     }
-    Ok(centre)
+    Ok((mass, centre))
 }
 
 /// `infer_part_frame`: a rigid-equivariant material origin and a local basis from the part's
@@ -334,13 +341,22 @@ fn material_origin(part: &Part) -> Result<V3, FrameRefusal> {
 /// An axial part retains its explicit roll gauge; no unsupported second material axis is added.
 pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let part = part.recognition_part();
-    let origin = material_origin(part)?;
+    let (mass, origin) = material_origin(part)?;
+    let frame = frame_about(part, origin)?;
+    // An open shell can have a volume and still no centre: about this one there is none.
+    if mass <= COMPONENT_EPS {
+        return Err(FrameRefusal::NoMaterial);
+    }
+    Ok(frame)
+}
+
+fn frame_about(part: &Part, origin: V3) -> Result<PartFrame, FrameRefusal> {
     let mut classes: Vec<DirectionClass> = Vec::new();
     // Every measured face's centroid relative to the origin, in face order, then every edge's
     // start: where the analytic supports leave a gauge, the part's own faces (or, on a solid of
     // revolution, its seams) represent it (#503).
     let mut centres: Vec<V3> = (0..part.faces.len())
-        .filter_map(|face| part.face_moments(face))
+        .filter_map(|face| part.face_moments_unpublished(face))
         .map(|m| m.centroid)
         .filter(|c| c.iter().all(|x| x.is_finite()))
         .map(|c| geom::sub(c, origin))
@@ -365,13 +381,13 @@ pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
             },
             _ => unreachable!(),
         };
-        let moments = part
-            .face_moments(index)
-            .ok_or(if part.integration_refused(index) {
-                FrameRefusal::IntegrationBudget
-            } else {
-                FrameRefusal::UnmeasuredFace
-            })?;
+        let moments =
+            part.face_moments_unpublished(index)
+                .ok_or(if part.integration_refused(index) {
+                    FrameRefusal::IntegrationBudget
+                } else {
+                    FrameRefusal::UnmeasuredFace
+                })?;
         let (area, centre) = (moments.area, moments.centroid);
         if !area.is_finite() || !centre.iter().all(|c| c.is_finite()) {
             return Err(FrameRefusal::NonfiniteGeometry);

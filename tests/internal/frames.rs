@@ -176,6 +176,48 @@ fn frames_are_equivariant() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// An open strip of three planes given as a solid. No volume of it is published (#874), but the
+/// frame's own, about its centre, depends on round-off, sign included. Where that isn't positive
+/// there is no centre, and no frame.
+#[test]
+fn an_open_strip_without_a_centre_has_no_frame() {
+    use quiddity::kernel::brep::{Edge, Face, Loop, Solid};
+    use quiddity::kernel::geom::{Curve, Frame, Surface, cross, sub, unit};
+    let strip = |turn: &Placement| {
+        let (mut faces, mut edges) = (Vec::new(), Vec::new());
+        let profile = [[0.0, 0.0], [3.0, 0.0], [4.0, 2.0], [9.0, 2.0]];
+        for side in profile.windows(2) {
+            let [[a, c], [b, d]] = [side[0], side[1]];
+            let corners = [[a, 0.0, c], [b, 0.0, d], [b, 2.0, d], [a, 2.0, c]];
+            let p = corners.map(|p| apply(turn, p, true));
+            let first = edges.len();
+            for i in 0..4 {
+                let (start, end) = (p[i], p[(i + 1) % 4]);
+                let dir = unit(sub(end, start)).unwrap();
+                let line = Curve::Line { origin: start, dir };
+                let ends = (first + i, first + (i + 1) % 4);
+                edges.push(Edge::new(line, start, end, ends, true, vec![start, end]));
+            }
+            let x = unit(sub(p[1], p[0])).unwrap();
+            let y = unit(sub(p[3], p[0])).unwrap();
+            let frame = Frame::new(p[0], x, y, cross(x, y));
+            let boundary = Loop::new((first..first + 4).map(|e| (e, true)).collect());
+            faces.push(Face::new(Surface::Plane { frame }, vec![boundary]));
+        }
+        quiddity::Part::new(faces, edges, vec![Solid::new(vec![0, 1, 2])])
+    };
+    let mut without = 0;
+    for turn in 0..72 {
+        let part = strip(&motion([1.0, 2.0, 3.0], 5.0 * f64::from(turn), [0.0; 3]));
+        assert_eq!(part.solid_mass(0), None);
+        if part.volume_centroid_for_frame().unwrap().0 <= 0.0 {
+            without += 1;
+            assert_eq!(infer_part_frame(&part), Err(FrameRefusal::NoMaterial));
+        }
+    }
+    assert!(without > 0);
+}
+
 /// A frame's point transforms are inverse.
 #[test]
 fn frame_point_transforms_are_inverse() {
@@ -496,10 +538,12 @@ fn corpus_direction_sets_keep_their_winning_frames() {
         // 2.4°, 28.1°, 53.8°, 79.5°, 130.9° and 156.7°), broken by round-off. #670's closed
         // shell puts the centroid on the symmetry axis (it was 3.8e-4 mm off), which leaves the
         // tie visible: the gauge now reads orthogonal and y moves from the 79.5° axis to the
-        // 28.1° one, deliberately. Draftwright's drawing of it is byte-identical.
+        // 28.1° one, deliberately. Draftwright's drawing of it is byte-identical. The strips
+        // since read the walk each face was measured on (#815): the centroid moved by 2.5e-6 mm,
+        // nearer the axis again (3.4e-7 to 2.3e-7 mm), and y to the 130.9° axis.
         (
             "cadgenbench_inputs/cgb203.step",
-            [0.8822312323261682, 0.4708163683520898, 0.],
+            [-0.6553269367912741, 0.755345355394316, 0.],
         ),
         // #91: cgb217's vote (98, the 45-degree rounds) settles Z; its roll goes to the
         // 13.07-degree set of its cross bores and largest walls (93 votes), whose box is 0.80
@@ -685,4 +729,33 @@ fn tightest_roll_keeps_plates_and_sheets_on_their_outline() {
         }
         assert_eq!(frame.gauge, moved_frame.gauge, "{path:?}");
     }
+}
+
+/// A thin fin whose skin loses a strip on the walk for its moments. They are withheld in public,
+/// and its area is not: the frame and the skin's record are as they were before moments were
+/// withheld, and the fingerprints' scale is the part's, not that of the faces round the skin.
+#[test]
+fn a_face_with_an_area_but_no_public_moments_keeps_its_frame_and_scale() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("crates/haecceity/tests/fixtures/thin_fin_moments_lose_a_strip.step.gz");
+    let part = quiddity::read_step_file(&path).unwrap();
+    assert!(part.face_moments(0).is_none() && part.face_mass(0).is_some());
+    let frame = infer_part_frame(&part).unwrap();
+    let axes = [[0., -1., 0.], [-1., 0., 0.], [0., 0., -1.]];
+    for (got, want) in [frame.x, frame.y, frame.z].into_iter().zip(axes) {
+        assert!(largest_difference(got, want) < 1e-9, "{frame:?}");
+    }
+    // The fin's centre, but for the walk that loses the strip: 3e-4 mm.
+    assert!(largest_difference(frame.origin, [60., 11., 0.009_617]) < 1e-3);
+    let options = quiddity::RecognitionOptions::default();
+    let found = quiddity::serve::recognise_file_with(path.to_str().unwrap(), &options);
+    let found = found.unwrap().0;
+    let families = found.document.records.iter().map(|r| r.family.as_str());
+    assert_eq!(families.collect::<Vec<_>>(), ["freeform_surfaces"]);
+    let fingerprints = &found.recognition.fingerprints;
+    // √(6000.075 + 4.724) mm.
+    assert!((fingerprints.scale - 77.4906).abs() < 1e-3);
+    let skin = &fingerprints.faces[0];
+    assert!((skin.area.unwrap() - 6000.075).abs() < 1e-3);
+    assert_eq!(skin.normal, None);
 }

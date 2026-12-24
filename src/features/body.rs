@@ -9,7 +9,8 @@ use crate::kernel::brep::Part;
 /// be used as measurements. Use [`Part::solid_mass`] on the original part.
 ///
 /// Box corners to six decimals, then volume and area to twelve significant figures
-/// ([`Grid::BodyKey`]).
+/// ([`Grid::BodyKey`]). A better measurement changes them, so keys match only within one version
+/// of quiddity.
 pub type BodyKey = Placed<Vec<f64>>;
 
 internal_entry! {
@@ -17,7 +18,7 @@ internal_entry! {
 /// a [`BodyKey`] even when the original part refuses the solid's mass.
 pub fn body_signature(part: &Part, solid: usize) -> Option<BodyKey> {
     let b = part.solid_bounds(solid);
-    let (volume, area) = part.solid_mass(solid)?;
+    let (volume, area) = part.solid_mass_for_key(solid)?;
     let mut key: Vec<f64> = b.min.iter().chain(&b.max).copied().collect();
     key.push(volume);
     key.push(area);

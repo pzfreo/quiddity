@@ -465,10 +465,11 @@ fn ctc05_inside_rounds_and_spherical_corners_are_claimed() {
         assert!(neighbours.iter().all(|f| [205, 206, 207].contains(f)));
     }
     // #307 item 10: interior planes square to the frame's x and y that no record claims are
-    // step levels along those axes (unexplained 30 framed, 20 caller-space, before).
+    // step levels along those axes (unexplained 30 framed, 20 caller-space, before; #879 explains
+    // two more, the round pocket ends).
     for (reading, unexplained) in [
-        (quiddity::correspondence::recognise(&part), 12),
-        (quiddity::correspondence::caller_space_recognise(&part), 12),
+        (quiddity::correspondence::recognise(&part), 10),
+        (quiddity::correspondence::caller_space_recognise(&part), 10),
     ] {
         let d = quiddity::recognition::document(&reading, part.faces.len());
         assert!(d.records.iter().any(|r| {
@@ -502,14 +503,18 @@ fn ctc05_inside_rounds_and_spherical_corners_are_claimed() {
         }
         // For #127 after #128, five formerly unexplained convex cylinders are
         // profiles: four non-tangent R203.2 surfaces and the R127 surface 87.
-        // Keep every round claim above and pin the exact five-face accounting change.
+        // Keep every round claim above and pin the exact accounting change. The R19.05 pocket ends
+        // 5 and 184 joined them (#879): exact half turns, whose radius no pocket record states.
         let profile_faces: std::collections::BTreeSet<_> = d
             .records
             .iter()
             .filter(|r| r.family == "cylindrical_profiles")
             .flat_map(|r| r.faces.iter().copied())
             .collect();
-        assert_eq!(profile_faces, [14, 15, 87, 168, 169].into_iter().collect());
+        assert_eq!(
+            profile_faces,
+            [5, 14, 15, 87, 168, 169, 184].into_iter().collect()
+        );
         assert_eq!(
             d.face_accounting
                 .unwrap()

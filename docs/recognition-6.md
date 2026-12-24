@@ -781,11 +781,15 @@ section recesses retain their existing publication paths.
 
 The name describes a cylindrical portion of the part's profile without inferring a
 machining operation. Native cylindrical surfaces are eligible in any direction,
-convex or concave, with strictly positive angular coverage strictly below pi radians.
+convex or concave, with strictly positive angular coverage of at most half a turn. An
+exact half turn counts: each lip may stand past the diameter by 1e-6 mm, so that rounding
+does not decide (#879). The round end of a pocket or slot is a profile unless that
+record states its radius, as an obround one does. An exact half turn that belongs to no
+solid of a part with solids is left out: datum targets are drawn as two such halves.
 There is no frame-axis gate. Connected, coaxial, equal-radius patches of the same
 oriented surface and solid form one record. Their sweep is the union of their angular
-intervals, so axial splits count once. The complete connected surface must be below
-180° before any claimed patches are removed; a bore split into narrower patches stays
+intervals, so axial splits count once. The complete connected surface must be at most
+half a turn before any claimed patches are removed; a bore split into narrower patches stays
 excluded. Disconnected congruent faces remain separate occurrences.
 
 This residual projection runs after reconciliation, section-recess projection and the
@@ -1488,8 +1492,10 @@ has no extent along its axis) is refused alone. Optional additive family
 existing discovery-refusal contract. It adds no fingerprint, and the face is `refused` in
 `face_accounting`. No record defines that face. A record that only consults it is kept,
 except in the `blends` and `helical_springs` families, whose values use a consulted face's
-area. The part frame is still refused (`unmeasured-face`), because the part's volume needs
-every face, so records are in file coordinates. Schema `/6` is unchanged, following the other
+area. The part frame is refused too (`unmeasured-face`), and records are in file coordinates,
+where the face has no area at all, or it is a plane or cylinder. A spline face that was
+integrated but does not agree with its edges leaves the frame: its origin is then placed by a volume that may be
+wrong, taken without the strips that close the shell. Schema `/6` is unchanged, following the other
 additive discovery-refusal families.
 
 `tools/make_pocket_floor_fillets.py --near-misses-only` reproduces the independent

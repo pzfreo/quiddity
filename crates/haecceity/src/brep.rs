@@ -401,13 +401,19 @@ pub(super) struct FaceCache {
     pub(super) candidate_overlap: [OnceLock<Option<bool>>; 2],
     pub(super) overlap: OnceLock<bool>,
     pub(super) offset_gap: OnceLock<bool>,
+    /// Whether a spline face's normal was seen to reverse (#815).
+    pub(super) folded: OnceLock<bool>,
     /// The loop directions the integration publishing `mass` applied (#591).
     pub(super) sides: OnceLock<super::mass::Recorded>,
     /// The side net's verdict on the published mass ([`Part::net_refusal`]).
     pub(super) net: OnceLock<Option<&'static str>>,
+    /// Whether the published mass's walk is not believed ([`Part::mass_refused`]).
+    pub(super) belied: OnceLock<bool>,
     pub(super) sphere_patch: OnceLock<Option<Box<super::mass::SpherePatch>>>,
     /// The strips closing the face's copies of its edges onto their 3D curves (#670).
     pub(super) strips: OnceLock<Box<super::mass::FaceStrips>>,
+    /// The same, summed exactly: only where those do not close a shell.
+    pub(super) exact_strips: OnceLock<Box<super::mass::ExactStrips>>,
     pub(super) moments: OnceLock<Option<super::mass::FaceMoments>>,
     pub(super) raw_moments: OnceLock<super::mass::RawMoments>,
     pub(super) file_integrals_carried: OnceLock<()>,

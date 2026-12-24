@@ -514,7 +514,8 @@ fn print(result: Result<String, String>) -> u8 {
     }
 }
 
-/// Warnings, on stderr: geometry that did not resolve, a part frame that could not be inferred.
+/// Warnings, on stderr: geometry that did not resolve, a part frame that could not be inferred, a
+/// solid without a volume.
 fn warn(warnings: Vec<String>) {
     for warning in warnings {
         eprintln!("quiddity: {warning}");
@@ -838,6 +839,8 @@ fn brep(args: &BrepArgs) -> Result<String, String> {
             .map(|s| part.solid_mass(s).map(|(v, _)| v))
             .collect::<Vec<_>>(),
     });
+    let solids = 0..part.solids.len();
+    warn(solids.filter_map(|s| part.solid_refusal(s)).collect());
     if args.inertia {
         let inertia: Vec<_> = (0..part.solids.len())
             .map(|s| part.solid_inertia(s))

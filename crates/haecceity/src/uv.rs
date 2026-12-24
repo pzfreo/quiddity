@@ -30,8 +30,8 @@ pub struct FaceDomain {
     /// The whole surface (a whole sphere's band between its poles): every parameter pair on it
     /// is contained, without a ray.
     whole: bool,
-    /// Whether a loop ends a turn from where it began.
-    winds: bool,
+    /// Whether every loop ends where it began, not a turn away.
+    closed: bool,
 }
 
 fn range<'a>(
@@ -54,15 +54,17 @@ impl FaceDomain {
     fn scaled(loops: &[UvLoop], periodic: (bool, bool), scale: [(f64, f64); 2]) -> Self {
         let all = || loops.iter().flat_map(|l| l.points.iter());
         let (u_range, v_range) = (range(all(), |p| p.0), range(all(), |p| p.1));
+        let closed = loops.iter().all(|l| {
+            let ends = l.points.first().zip(l.points.last());
+            !l.winds_u
+                && !l.winds_v
+                && ends.is_some_and(|(a, b)| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9)
+        });
         let loops: Vec<Vec<(f64, f64)>> = loops.iter().map(|l| l.points.clone()).collect();
         // The ray runs in +u (swapped) on a face closed in v but open in u, else in +v.
         let swap = periodic.1 && v_range.1 - v_range.0 >= TAU - 1e-9;
         let periodic_a = if swap { true } else { periodic.0 };
         let index = SegmentIndex::new(&loops, swap, periodic_a);
-        let winds = loops.iter().any(|l| match (l.first(), l.last()) {
-            (Some(a), Some(b)) => (a.0 - b.0).abs().max((a.1 - b.1).abs()) > PI,
-            _ => false,
-        });
         FaceDomain {
             periodic,
             u_range,
@@ -70,7 +72,7 @@ impl FaceDomain {
             index,
             scale,
             whole: false,
-            winds,
+            closed,
         }
     }
 
@@ -109,7 +111,7 @@ impl FaceDomain {
                 return self.crossing_parity(v.rem_euclid(TAU), u, f64::INFINITY);
             }
             if umax - umin >= TAU - 1e-9 {
-                return self.winds || self.closed_both_ways(v, u);
+                return !self.closed || self.closed_both_ways(v, u);
             }
             let u = umin + (u - umin).rem_euclid(TAU);
             if u > umax {
@@ -134,37 +136,8 @@ impl FaceDomain {
     /// where `a` is each loop point's first coordinate (its second when the index is swapped).
     /// A periodic `a` wraps each segment next to `a`.
     fn crossing_parity(&self, a: f64, b: f64, b_end: f64) -> bool {
-        let mut count = 0usize;
-        self.crossings(a, b, |bc| count += usize::from(bc > b && bc < b_end));
-        count % 2 == 1
-    }
-
-    /// Containment on a face that spans the whole turn both ways (a torus cut along its two
-    /// seams): there is no outside to cast to, but every loop closes, so it holds a point an odd
-    /// number of times, over all the turns it may be placed on, or an even number. A crossing at
-    /// `bc` lies above `b` on ⌊(bc − b)/2π⌋ turns more than one just above it; a closed loop
-    /// crosses the line an even number of times, so the parity of their sum is that number's.
-    fn closed_both_ways(&self, a: f64, b: f64) -> bool {
-        let (mut count, mut turns) = (0usize, 0.0);
-        self.crossings(a, f64::NEG_INFINITY, |bc| {
-            let t = (bc - b) / TAU;
-            // The two sides of a seam are one line whatever the rounding of the turn.
-            let near = t.round();
-            turns += if (t - near).abs() < 1e-12 {
-                near
-            } else {
-                t.floor()
-            };
-            count += 1;
-        });
-        // (An odd count is a ray slipping between two segments' ends: not to be read.)
-        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
-    }
-
-    /// Calls `hit` with the second coordinate of every crossing of the line at `a` with the
-    /// loops, leaving out segments wholly below `b`.
-    fn crossings(&self, a: f64, b: f64, mut hit: impl FnMut(f64)) {
         let periodic = self.index.periodic;
+        let mut count = 0usize;
         for &s in self.index.candidates(a) {
             // The bin runs from the highest segment down: one wholly below the ray's start
             // cannot cross it above, nor can any after it (the margin far exceeds the rounding
@@ -192,8 +165,54 @@ impl FaceDomain {
             if (a0 > a) == (a1 > a) {
                 continue;
             }
-            hit(b0 + (a - a0) / (a1 - a0) * (b1 - b0));
+            let bc = b0 + (a - a0) / (a1 - a0) * (b1 - b0);
+            if bc > b && bc < b_end {
+                count += 1;
+            }
         }
+        count % 2 == 1
+    }
+
+    /// Containment on a face that spans the whole turn both ways (a torus cut along its two
+    /// seams), on the line `(a, ·)` at `b`. There is no outside to cast to, but every loop
+    /// closes, so each holds the point an odd or an even number of times over all the turns the
+    /// point can be read on. A crossing at `bc` lies above ⌊(bc − b)/2π⌋ more of them than one
+    /// just above `b`, and a closed loop crosses the line an even number of times, so the parity
+    /// of the sum over every crossing is that of the loops that hold the point.
+    ///
+    /// Everything is measured in turns from the point, and within 1e-12 of a whole turn counts
+    /// as on it: the two uses of a seam are one line, a turn apart but for rounding, and a point
+    /// a rounding step off it would fall between them, outside both. A hole's two sides move by
+    /// that much the same way, so one edge of it is on the face and the other is not, as with
+    /// any half-open rule.
+    ///
+    /// Only the rounding of adding a turn has to be absorbed, a few 1e-16: both uses of a seam
+    /// are the same samples, inverted alike, however far from the origin the part lies. 1e-12
+    /// leaves room for a few sums, and on a torus 100 m across is still under the coordinate
+    /// floor.
+    fn closed_both_ways(&self, a: f64, b: f64) -> bool {
+        let snapped = |turns: f64| {
+            let near = turns.round();
+            if (turns - near).abs() < 1e-12 {
+                near
+            } else {
+                turns
+            }
+        };
+        let (mut count, mut turns) = (0usize, 0.0);
+        for &s in self.index.candidates(a) {
+            let [a0, b0, a1, b1] = self.index.segments[s as usize];
+            // The line meets the segment on the whole turns from its lower end up to, not at,
+            // its higher: there may be several, and an end shared with the next is met once.
+            let (t0, t1) = (snapped((a0 - a) / TAU), snapped((a1 - a) / TAU));
+            for k in t0.min(t1).ceil() as i64..t0.max(t1).ceil() as i64 {
+                let bc = b0 + (k as f64 - t0) / (t1 - t0) * (b1 - b0);
+                turns += snapped((bc - b) / TAU).floor();
+                count += 1;
+            }
+        }
+        // An odd count is a loop that does not quite close: not to be read.
+        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
     }
 }
 
@@ -2321,6 +2340,214 @@ mod tests {
     }
 
     #[test]
+    fn torus_with_seams_and_a_window() {
+        let side = |v: f64| periodic_line(0.0, TAU, v);
+        let mut seams = side(0.0);
+        seams.extend(
+            periodic_line(0.0, TAU, TAU)
+                .into_iter()
+                .map(|(b, a)| (a, b)),
+        );
+        seams.extend(side(TAU).into_iter().rev());
+        seams.extend(
+            periodic_line(TAU, 0.0, 0.0)
+                .into_iter()
+                .map(|(b, a)| (a, b)),
+        );
+        // The window clear of the seams, across both, and placed a turn away.
+        for (u, v) in [(1.0, 2.0), (-0.3, -0.4), (1.0 + TAU, 2.0 - TAU)] {
+            let window = vec![
+                (u, v),
+                (u + 1.0, v),
+                (u + 1.0, v + 0.8),
+                (u, v + 0.8),
+                (u, v),
+            ];
+            let d = domain(vec![seams.clone(), window], (true, true));
+            for turn in [0.0, TAU, -TAU] {
+                assert!(
+                    !d.contains(u + 0.5 + turn, v + 0.4) && !d.contains(u + 0.9, v + 0.1 + turn)
+                );
+                assert!(d.contains(u - 0.2 + turn, v + 0.4) && d.contains(u + 0.5, v + 1.0 + turn));
+            }
+            for (a, b) in [(0.0, 3.0), (TAU, 3.0), (4.0, 0.0), (4.0, TAU)] {
+                assert!(d.contains(a, b), "({a}, {b}) on a seam");
+            }
+        }
+    }
+
+    #[test]
+    fn doubly_periodic_trim_keeps_its_hole() {
+        let d = domain(vec![square(0., TAU), square(-2., -1.)], (true, true));
+        assert!(!d.contains(TAU - 1.5, TAU - 1.5));
+        assert!(d.contains(1.5, -1.5));
+        assert!(d.contains(0., 0.));
+    }
+
+    /// The seam rectangle of a whole torus as a file's loop gives it, from u and v `at`, its
+    /// corners the turn's rounding off, or with sides of one segment (`steps` 1).
+    fn torus_seams(at: f64, steps: usize) -> Vec<(f64, f64)> {
+        let c = [
+            (at, at),
+            (at + TAU, at),
+            (at + TAU, at + TAU),
+            (at, at + TAU),
+            (at, at),
+        ];
+        c.windows(2)
+            .flat_map(|w| {
+                (0..steps).map(|k| {
+                    let t = k as f64 / steps as f64;
+                    (
+                        w[0].0 + t * (w[1].0 - w[0].0),
+                        w[0].1 + t * (w[1].1 - w[0].1),
+                    )
+                })
+            })
+            .chain([c[0]])
+            .collect()
+    }
+
+    #[test]
+    fn torus_point_a_rounding_step_off_its_seams() {
+        // Each way off each seam, on every turn it may be read on: a whole torus holds it, and so
+        // does one with a hole elsewhere. (A step below the range's start wrapped to a whole turn
+        // past it, off the face, #885.)
+        for at in [0.0, 1.0, -0.7, 2.6] {
+            for steps in [1, 5, 64] {
+                let hole = [(1.2, 1.3), (1.9, 1.3), (1.9, 2.2), (1.2, 2.2), (1.2, 1.3)];
+                let hole = hole.map(|(u, v)| (at + u, at + v)).to_vec();
+                let whole = domain(vec![torus_seams(at, steps)], (true, true));
+                let cut = domain(vec![torus_seams(at, steps), hole], (true, true));
+                for turn in [-TAU, 0.0, TAU] {
+                    let seam = at + turn;
+                    let near = [
+                        seam,
+                        seam.next_down(),
+                        seam.next_up(),
+                        seam - 1e-15,
+                        seam + 1e-15,
+                    ];
+                    let far = [at + 0.4, at + 3.0, at + 6.0];
+                    for x in near {
+                        for y in near.into_iter().chain(far) {
+                            for (u, v) in [(x, y), (y, x)] {
+                                assert!(whole.contains(u, v), "({u:e}, {v:e}) at {at}, {steps}");
+                                assert!(cut.contains(u, v), "({u:e}, {v:e}) at {at}, {steps}, cut");
+                            }
+                        }
+                    }
+                    assert!(
+                        !cut.contains(seam + 1.5, at + 1.8) && whole.contains(seam + 1.5, at + 1.8)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn torus_edges_within_and_beyond_the_snap() {
+        // Half the snap from a seam or a hole's edge counts as on it, twice the snap as where it
+        // is; and a hole whose edge lies half a snap from the seam leaves the seam on the face.
+        let (half, twice) = (0.5e-12 * TAU, 2e-12 * TAU);
+        for start in [0.0, half, -half] {
+            let (lo, hi) = (start, start + 0.7);
+            let hole = vec![(lo, 1.0), (hi, 1.0), (hi, 1.9), (lo, 1.9), (lo, 1.0)];
+            let turned = hole.iter().map(|&(u, v)| (v, u)).collect();
+            let d = domain(vec![torus_seams(0.0, 64), hole], (true, true));
+            let t = domain(vec![torus_seams(0.0, 64), turned], (true, true));
+            for turn in [-TAU, 0.0, TAU] {
+                let on = |u: f64| (d.contains(u + turn, 1.5), t.contains(1.5, u + turn));
+                // Two snaps outside either edge, and two inside.
+                assert_eq!(on(lo - twice), (true, true), "{start:e}");
+                assert_eq!(on(hi + twice), (true, true), "{start:e}");
+                assert_eq!(on(lo + twice), (false, false), "{start:e}");
+                assert_eq!(on(hi - twice), (false, false), "{start:e}");
+                // On an edge or within half a snap: each edge one way, the same all along it.
+                for e in [-half, 0.0, half] {
+                    assert_eq!(on(lo + 0.5 * e), (true, false), "{start:e}, {e:e}");
+                    assert_eq!(on(hi + 0.5 * e), (false, true), "{start:e}, {e:e}");
+                }
+                for e in [-twice, -half, 0.0, half, twice] {
+                    assert!(d.contains(e + turn, 3.0) && t.contains(3.0, e + turn));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn torus_line_through_corners_and_along_sides() {
+        // The line at a constant v through a diamond's corners, along a square's sides, and along
+        // one side of a step: a corner counts once where the loop passes through the line and
+        // twice or not at all where it only touches it, and a side along it does not count.
+        let diamond = vec![(2.0, 1.0), (3.0, 2.0), (2.0, 3.0), (1.0, 2.0), (2.0, 1.0)];
+        let step = [
+            (4.0, 1.0),
+            (5.5, 1.0),
+            (5.5, 2.0),
+            (5.0, 2.0),
+            (5.0, 3.0),
+            (4.0, 3.0),
+            (4.0, 1.0),
+        ];
+        let d = domain(
+            vec![torus_seams(0.0, 4), diamond, step.to_vec()],
+            (true, true),
+        );
+        // On the diamond's three heights and the step's three, clear of the loops themselves.
+        for v in [1.0, 2.0, 3.0] {
+            for u in [0.5, 3.5, 6.0] {
+                assert!(
+                    d.contains(u, v) && d.contains(u - TAU, v + TAU),
+                    "({u}, {v})"
+                );
+            }
+        }
+        assert!(!d.contains(2.0, 2.0) && !d.contains(1.5, 2.0) && !d.contains(4.5, 2.0));
+        assert!(d.contains(1.5, 1.0) && d.contains(1.5, 3.0));
+        // A rounding step off each height reads the same as on it.
+        for (u, on) in [(2.0, false), (4.5, false), (3.5, true)] {
+            for v in [2.0f64.next_down(), 2.0f64.next_up()] {
+                assert_eq!(d.contains(u, v), on, "({u}, {v:e})");
+            }
+        }
+    }
+
+    #[test]
+    fn torus_hole_across_both_seams() {
+        // The hole's own edges are sharp: in or out within a billionth of them.
+        let h = [
+            (-0.3, -0.5),
+            (0.4, -0.5),
+            (0.4, 0.6),
+            (-0.3, 0.6),
+            (-0.3, -0.5),
+        ];
+        let d = domain(vec![torus_seams(1.0, 64), h.to_vec()], (true, true));
+        for turn in [-TAU, 0.0, TAU] {
+            for (u, v) in [
+                (0.0, 0.0),
+                (0.0f64.next_down(), 0.3),
+                (0.2, -1e-16),
+                (-0.29, 0.59),
+            ] {
+                assert!(
+                    !d.contains(u + turn, v) && !d.contains(u, v + turn),
+                    "({u}, {v})"
+                );
+            }
+            for e in [1e-9, 1e-3] {
+                for (u, v, out) in [(-0.3, 0.1, -e), (0.4, 0.1, e)] {
+                    assert!(d.contains(u + turn + out, v) && !d.contains(u + turn - out, v));
+                }
+                for (u, v, out) in [(0.1, -0.5, -e), (0.1, 0.6, e)] {
+                    assert!(d.contains(u, v + turn + out) && !d.contains(u, v + turn - out));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn annulus_excludes_its_hole() {
         let d = domain(vec![square(0.0, 10.0), square(4.0, 6.0)], (false, false));
         assert!(d.contains(2.0, 2.0));
@@ -2360,43 +2587,6 @@ mod tests {
         ] {
             assert_eq!(closed_v.contains(u, v), on, "({u}, {v})");
             assert_eq!(closed_u.contains(v, u), on, "({v}, {u})");
-        }
-    }
-
-    #[test]
-    fn torus_with_seams_and_a_window() {
-        let side = |v: f64| periodic_line(0.0, TAU, v);
-        let mut seams = side(0.0);
-        seams.extend(
-            periodic_line(0.0, TAU, TAU)
-                .into_iter()
-                .map(|(b, a)| (a, b)),
-        );
-        seams.extend(side(TAU).into_iter().rev());
-        seams.extend(
-            periodic_line(TAU, 0.0, 0.0)
-                .into_iter()
-                .map(|(b, a)| (a, b)),
-        );
-        // The window clear of the seams, across both, and placed a turn away.
-        for (u, v) in [(1.0, 2.0), (-0.3, -0.4), (1.0 + TAU, 2.0 - TAU)] {
-            let window = vec![
-                (u, v),
-                (u + 1.0, v),
-                (u + 1.0, v + 0.8),
-                (u, v + 0.8),
-                (u, v),
-            ];
-            let d = domain(vec![seams.clone(), window], (true, true));
-            for turn in [0.0, TAU, -TAU] {
-                assert!(
-                    !d.contains(u + 0.5 + turn, v + 0.4) && !d.contains(u + 0.9, v + 0.1 + turn)
-                );
-                assert!(d.contains(u - 0.2 + turn, v + 0.4) && d.contains(u + 0.5, v + 1.0 + turn));
-            }
-            for (a, b) in [(0.0, 3.0), (TAU, 3.0), (4.0, 0.0), (4.0, TAU)] {
-                assert!(d.contains(a, b), "({a}, {b}) on a seam");
-            }
         }
     }
 

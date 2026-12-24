@@ -25,6 +25,7 @@ use crate::kernel::volume::{Probe, common_volume, probe_volume};
 pub(super) struct SealedVoidShell {
     pub solid: usize,
     pub faces: Vec<usize>,
+    /// NaN where the shell's mass is refused.
     pub volume: f64,
 }
 
@@ -207,11 +208,14 @@ internal_entry! {
                 // An unmeasured group could be the outer skin; it cannot be omitted from
                 // the orientation proof by considering only the groups whose mass resolved.
                 let Some(groups) = shells.into_iter().map(|faces| {
-                    part.shell_mass(&faces).map(|(volume, _)| (faces, volume))
+                    part.shell_volume_unpublished(&faces).map(|volume| (faces, volume))
                 }).collect::<Option<Vec<_>>>() else {
                     continue;
                 };
-                enclosed.extend(classify_shell_groups(solid, groups));
+                enclosed.extend(classify_shell_groups(solid, groups).into_iter().map(|void| {
+                    let volume = part.shell_mass(&void.faces).map_or(f64::NAN, |(v, _)| -v);
+                    SealedVoidShell { volume, ..void }
+                }));
             }
             enclosed
         })
