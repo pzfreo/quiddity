@@ -1,6 +1,6 @@
 use super::super::shapes::*;
 use super::*;
-use crate::brep::{RawCurve2d, Solid, TrimCarrier};
+use crate::brep::{Edge, Face, RawCurve2d, Solid, TrimCarrier};
 use crate::geom::Frame;
 use crate::nurbs::{NurbsCurve, NurbsSurface};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -309,7 +309,7 @@ fn the_openness_limit_is_free_of_scale_and_placement() {
         for (share, open) in [(0.9, false), (1.1, true)] {
             let share = share * OPEN_SHELL;
             let fault = Fault {
-                windows: &[(3., window(share, AREA), 1)],
+                windows: &[(3., window(0.5 * share, AREA), 2)],
                 ..Default::default()
             };
             let part = cylinder(k, fault);
@@ -496,25 +496,40 @@ fn strips_may_not_be_wide() {
 }
 
 /// Known misses. Two windows facing opposite ways have area vectors that cancel, in one
-/// connected shell, so the shell measures closed and keeps a volume that is wrong.
+/// connected shell, so the shell measures closed and keeps a volume that is wrong. (Cut once,
+/// their edges are left with one face, and that is seen.)
 ///
 /// Nor is a face seen that is off its edges by less than [`WIDE_STRIPS`] allows: the solid's area
 /// may then be that share wrong.
-///
-/// And a slot's lost face leaves open only its mouth, gap x width, over the area of all other
-/// faces: [`slotted`] in a block 300 x 20 x 100 is 5.3e-6 open at a gap of 0.02 and 1.3e-6 at
-/// 0.005. The volumes are 7.4e-6 and 1.9e-6 too small, and the area 2.6%.
 #[test]
 fn openings_that_cancel_are_not_seen() {
     let size = window(20. * OPEN_SHELL, AREA);
-    let fault = Fault {
-        windows: &[(3., size, 1), (3. + PI, size, 1)],
-        ..Default::default()
+    let cut = |times| {
+        let windows = &[(3., size, times), (3. + PI, size, times)];
+        let plain = Fault::default();
+        cylinder(1., Fault { windows, ..plain })
     };
-    let part = cylinder(1., fault);
+    refused(&cut(1));
+    let part = cut(2);
     assert!(shares(&part).0 < 1e-3 * OPEN_SHELL);
     let volume = part.solid_mass(0).unwrap().0;
     assert!((volume - VOLUME).abs() > OPEN_SHELL * volume);
+}
+
+fn part_of(faces: Vec<Face>, edges: Vec<Edge>) -> Part {
+    let all = (0..faces.len()).collect();
+    Part::new(faces, edges, vec![Solid::new(all)])
+}
+
+/// Its mouth is all that a slot's lost face leaves open, gap x width over the area of all other
+/// faces. Its edges, left with one face, show it however narrow it is.
+#[test]
+fn a_narrow_slots_lost_face_is_seen() {
+    for gap in [0.2, 0.02, 0.002] {
+        let mut part = slotted(gap, 0);
+        part.faces.pop();
+        refused_solid(&part_of(part.faces, part.edges));
+    }
 }
 
 /// A 30 x 20 x 40 block with a slot 10 wide, 5 long and 20 deep, its back wall the last face.
@@ -706,6 +721,51 @@ fn what_a_solids_shells_leave_open_does_not_cancel() {
     }
 }
 
+/// An edge with one face costs the solid its own strips, not those of all its other edges.
+#[test]
+fn an_edge_with_one_face_leaves_the_others_their_strips() {
+    let volume = |windows| {
+        let part = cylinder(
+            1.,
+            Fault {
+                flare: 1e-3,
+                windows,
+                ..Default::default()
+            },
+        );
+        assert!(closing(&part).closes);
+        part.solid_mass_open_ok(0).unwrap().0
+    };
+    close(volume(&[(3., window(1e-9, AREA), 1)]), volume(&[]), 1e-8);
+}
+
+/// Strips that were not applied may be worth 1e-4 of the volume, but only 1e-5 where an edge has
+/// one face, though another is drawn just where it is.
+#[test]
+fn rejected_strips_count_as_cracks_beside_an_edge_with_one_face() {
+    for (share, refuse) in [(0.9, false), (1.1, true), (5., true)] {
+        // The bottom cap's strip alone: its flux is 2 pi 5^2 times its width.
+        let out = share * missing::CRACKS * 3. * VOLUME / (50. * PI);
+        let mut part = cylinder(
+            1.,
+            Fault {
+                caps: [out, 0.],
+                windows: &[(3., window(2e-9, AREA), 2)],
+                ..Default::default()
+            },
+        );
+        assert!(!closing(&part).closes);
+        answered(&part, VOLUME, REJECTED_STRIPS);
+        // The top cap draws its own rim.
+        let rim = &mut part.faces[1].loops[0].edges[0].0;
+        let own = part.edges[*rim].clone();
+        *rim = part.edges.len();
+        part.edges.push(own);
+        let part = part_of(part.faces, part.edges);
+        assert_eq!(part.solid_volume_refused(0), refuse, "{share}");
+    }
+}
+
 /// Only exactly a solid's faces get its verdict, in whatever order they are listed.
 #[test]
 fn faces_of_two_solids_are_judged_as_listed() {
@@ -880,6 +940,103 @@ fn a_nearest_foot_is_sought_once() {
     assert!(searched > 0);
 }
 
+/// Every `step`th point of a solid's edges whose nearest foot is another than the walk's own, on a
+/// surface that does not close: whether [`same_foot`] takes the two for one, and how far apart they
+/// are in mm.
+fn moved_feet(part: &Part, step: usize) -> Vec<(bool, f64)> {
+    let mut moved = Vec::new();
+    for (face, fc) in part.faces.iter().enumerate() {
+        let surface = &fc.surface;
+        let (Some(chart), Some(_)) = (surface.chart(), part.raw_face_terms(face)) else {
+            continue;
+        };
+        let (domain, spans) = (chart.domain(), closed_spans(surface));
+        let tolerance = stall_tolerance(chart.control_bounds());
+        let edges = |i: usize| (0..fc.loops[i].edges.len()).map(move |k| (i, k));
+        let sides = part.cache[face].sides.get().unwrap();
+        for (i, k) in (0..fc.loops.len()).flat_map(edges) {
+            let curve = &part.edges[fc.loops[i].edges[k].0].curve;
+            let panels = sides.walk((i, k)).map_or(&[][..], |walk| &walk.panels);
+            let nodes = panels.iter().flat_map(|panel| &panel.nodes);
+            for &(t, own, _) in nodes.step_by(step) {
+                let foot = nearest_foot(surface, spans, curve.value(t), own, tolerance);
+                // (Whole turns apart is the same place.)
+                let at = beside(spans, foot, own);
+                if at != own {
+                    let place = |(u, v)| {
+                        let (u, v) = wrap_closed(surface, spans, (u, v));
+                        surface.value(u, v)
+                    };
+                    moved.push((
+                        same_foot(domain, spans, at, own),
+                        geom::dist(place(at), place(own)),
+                    ));
+                }
+            }
+        }
+    }
+    moved
+}
+
+/// Either parameter tells two feet apart, each by its own range, and a turn of a closed surface
+/// tells nothing.
+#[test]
+fn two_feet_are_one_only_to_round_off() {
+    let open = (f64::INFINITY, f64::INFINITY);
+    // (10 and 4 are the ranges.)
+    let domain = (2., 12., -1., 3.);
+    let own = (7., 0.5);
+    let same = |spans, u: f64, v: f64| same_foot(domain, spans, (own.0 + u, own.1 + v), own);
+    for side in [1., -1.] {
+        assert!(same(open, side * 1e-12, side * 4e-13));
+        assert!(!same(open, side * 1e-10, 0.));
+        assert!(!same(open, 0., side * 4e-11));
+        assert!(!same(open, side * 10., 0.) && !same(open, 0., side * 4.));
+        for turns in [1., 2.] {
+            let turn = side * turns;
+            assert!(same((10., f64::INFINITY), turn * 10., 0.));
+            assert!(same((f64::INFINITY, 4.), 0., turn * 4.));
+            assert!(!same((10., f64::INFINITY), turn * 10. + 1e-10, 0.));
+            assert!(!same((f64::INFINITY, 4.), 0., turn * 4. + 4e-11));
+        }
+    }
+}
+
+/// Sought from elsewhere the same foot is found but for round-off. What the face adds there, two
+/// integrals across it for each, is not summed again.
+#[test]
+fn a_foot_moved_by_round_off_has_not_moved() {
+    let step = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");
+    let part = crate::step::read_step(step).unwrap();
+    let faces = &part.solids[0].faces;
+    let centre = part.vertex_use_mean(faces);
+    let strips = faces.iter().flat_map(|&f| &part.face_strips(f).0);
+    let before = MOVED_FEET.get();
+    for strip in strips.flatten().flatten() {
+        part.nearest_flux(strip, centre);
+    }
+    let anew = MOVED_FEET.get() - before;
+    let moved = moved_feet(&part, 1);
+    let round_off = moved.iter().filter(|(same, _)| *same).count();
+    assert!(anew > 0 && round_off > 0);
+    assert_eq!(anew, moved.len() - round_off);
+}
+
+/// A made-up sliver between two round edges. The nearest feet of hundreds of its edges' points are
+/// 1e-9 mm or less from the walk's and up to a tenth of the surface's domain: they are not the same.
+#[test]
+fn a_foot_can_move_across_the_surface_and_not_in_space() {
+    let step = include_bytes!("../../../tests/fixtures/thin_moon_near_feet.step");
+    let moved = moved_feet(&crate::step::read_step(step).unwrap(), 20);
+    let near = |&&(same, apart): &&(bool, f64)| !same && apart < 1e-9;
+    let near = moved.iter().filter(near).count();
+    assert!(
+        near > 10 && 2 * near > moved.len(),
+        "{near} of {}",
+        moved.len()
+    );
+}
+
 /// The swept faces cross their axis inside a knot span, and an edge beside it is projected
 /// onto the wrong sheet: the volume was 3.7e-5 too small, with every strip negligible.
 #[test]
@@ -916,4 +1073,33 @@ fn a_blade_with_a_stray_edge_is_right_or_refused() {
             }
         }
     }
+}
+
+#[test]
+fn a_refused_solid_says_why() {
+    let windows = &[(3., window(10. * OPEN_SHELL, AREA), 2)][..];
+    let plain = Fault::default();
+    let leaky = cylinder(1., Fault { windows, ..plain });
+    // 0.1 thick, its top off its edges by what moves 40 of volume by 4.6%.
+    let mut thin = cube(10.);
+    thin.iter_mut()
+        .flatten()
+        .for_each(|corner| corner[0] *= 0.005);
+    let plate = shifted(&thin, 0.046 * 0.1 / (2. / 3. - 0.046));
+    let sheet = include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step");
+    let sheet = crate::step::read_step(sheet).unwrap();
+    #[rustfmt::skip]
+    let cases = [
+        (leaky, "its faces don't close"),
+        (polyhedron(&cube(10.)[..5], 0.), "edges 0, 7, 9, 10 have only one face"),
+        (polyhedron(&cube(10.)[..2], 0.), "edges 0, 1, 2, 3, 4 and 3 more have only one face"),
+        (shifted_top(20., 1.25 * WIDE_STRIPS * 60.), "gaps too large, 1 in 400 of its surface"),
+        (plate, "closing the gaps changes the volume by 4.6%"),
+        (sheet, "its closing strips don't run to the nearest points of its faces"),
+    ];
+    for (part, why) in cases {
+        let line = format!("solid 0 has no volume: {why}");
+        assert_eq!(part.solid_refusal(0), Some(line));
+    }
+    assert_eq!(cylinder(1., plain).solid_refusal(0), None);
 }
