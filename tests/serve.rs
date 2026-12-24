@@ -204,7 +204,13 @@ fn a_part_without_a_frame_is_reported_as_a_warning() {
     // A whole ball bounded only by a point is a valid solid, so the frame is all there is to say.
     let part = quiddity::read_step_file(std::path::Path::new(&path)).unwrap();
     assert!(part.solid_is_geometrically_valid(0));
-    assert_eq!(response["result"]["document"]["records"], json!([]));
+    // It is recognised where it stands: one turned body, 20 across.
+    let records = response["result"]["document"]["records"]
+        .as_array()
+        .unwrap();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["family"], "turned_bodies");
+    assert_eq!(records[0]["parameters"]["od"], json!(20.0));
     assert_eq!(warnings.len(), 1);
     assert!(
         warnings[0]
