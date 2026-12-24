@@ -3,7 +3,7 @@ use super::*;
 use crate::brep::{Edge, Face, RawCurve2d, Solid, TrimCarrier};
 use crate::geom::Frame;
 use crate::nurbs::{NurbsCurve, NurbsSurface};
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 impl Shell {
     /// Round `z = height` at `radius`, from angle `a` to `b`.
@@ -1102,4 +1102,363 @@ fn a_refused_solid_says_why() {
         assert_eq!(part.solid_refusal(0), Some(line));
     }
     assert_eq!(cylinder(1., plain).solid_refusal(0), None);
+}
+
+#[test]
+fn a_closed_box_has_no_gaps() {
+    let gaps = polyhedron(&cube(20.), 0.).solid_gaps(0).unwrap();
+    assert_eq!(gaps.unmeasured_edges, 0);
+    for size in [
+        gaps.largest_gap,
+        gaps.largest_corner_gap,
+        gaps.surface_share,
+    ] {
+        assert!(size.unwrap().abs() < 1e-12, "{gaps:?}");
+    }
+}
+
+/// The top's plane is off its four edges, each 2c long. The sides are on theirs.
+#[test]
+fn a_shifted_faces_gaps_are_as_wide_as_the_shift() {
+    let c = 20.;
+    for off in [0.05, -0.05, 1e-6] {
+        let gaps = shifted_top(c, off).solid_gaps(0).unwrap();
+        let strips = 8. * c * f64::abs(off);
+        close(gaps.largest_gap.unwrap(), off.abs(), 1e-6);
+        close(gaps.surface_share.unwrap(), strips / (24. * c * c), 1e-6);
+        assert_eq!(gaps.unmeasured_edges, 0);
+    }
+}
+
+/// The plate of [`SolidGaps`]: 8 by 10 and 0.1 thick, its top 0.001 off its edges. A small share,
+/// and a hundredth of the volume.
+#[test]
+fn a_small_share_can_be_much_of_a_thin_plates_volume() {
+    let mut faces = cube(1.);
+    for p in faces.iter_mut().flatten() {
+        *p = [0.05 * p[0], 4. * p[1], 5. * p[2]];
+    }
+    let part = shifted(&faces, 0.001);
+    close(part.solid_mass(0).unwrap().0, 8.08, 1e-9);
+    let share = part.solid_gaps(0).unwrap().surface_share.unwrap();
+    close(share, 0.036 / 163.6, 1e-3);
+}
+
+/// Three thin sheets whose strips run from the other leg, a sheet's thickness away. The gap is the
+/// edges' own distance: 1.5e-7, 1.2e-7 and 0.17 at most, as they were made. The strips' share is of
+/// false strips, and is not told.
+#[test]
+fn a_gap_is_measured_to_the_nearest_place_and_not_to_the_other_leg() {
+    let sheets = [
+        (
+            include_bytes!("../../../tests/fixtures/thin_fold_slanting_ends.step").as_slice(),
+            1.5e-7,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/thin_sheet_true_edges.step").as_slice(),
+            1.2e-7,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/thin_fold_stray_edge.step").as_slice(),
+            0.17,
+        ),
+    ];
+    for (step, most) in sheets {
+        let gaps = crate::step::read_step(step).unwrap().solid_gaps(0).unwrap();
+        assert!(gaps.largest_gap.unwrap() <= 1.05 * most, "{gaps:?}");
+        assert_eq!(gaps.surface_share, None, "{gaps:?}");
+    }
+}
+
+/// Two thin skins, a profile drawn out square to its plane. Their caps' edges run on a copy of the
+/// profile whose control points are moved by 0.00033 and 0.0136. How far that lies from the profile
+/// is a problem in the plane, solved apart from haecceity. [`nearest_foot`] finds 0.167 on the one of
+/// five flat pieces and 0.0174 on the smooth one.
+#[test]
+fn a_gap_is_measured_to_the_nearest_place_past_a_sharp_fold() {
+    let skins = [
+        (
+            include_bytes!("../../../tests/fixtures/thin_fold_five_flats.step").as_slice(),
+            3.3e-4,
+        ),
+        (
+            include_bytes!("../../../tests/fixtures/thin_skin_smooth_bends.step").as_slice(),
+            1.3078e-2,
+        ),
+    ];
+    for (step, off) in skins {
+        let part = crate::step::read_step(step).unwrap();
+        assert!(part.solid_mass(0).is_some());
+        close(part.solid_gaps(0).unwrap().largest_gap.unwrap(), off, 0.02);
+    }
+}
+
+/// A hairpin whose skin is a single knot span with the bend inside it, made and solved the same way.
+/// The search by knot span alone finds the other leg, 0.0723 away.
+#[test]
+fn a_gap_is_measured_to_the_nearest_place_past_a_bend_within_a_span() {
+    let hairpin = include_bytes!("../../../tests/fixtures/thin_hairpin_in_one_span.step");
+    let part = crate::step::read_step(hairpin).unwrap();
+    let told = part.solid_gaps(0).unwrap().largest_gap.unwrap();
+    close(told, 1.4155e-3, 0.02);
+}
+
+/// The same 3 m from the origin and turned. (The strips close this box in their first sums. Where a
+/// solid only just closes, the share can be gone at such a distance.)
+#[test]
+fn the_gaps_go_with_the_part() {
+    let part = shifted_top(20., 0.05);
+    let ((s, c), (t, d)) = (0.7f64.sin_cos(), 0.4f64.sin_cos());
+    let far = [
+        [c, -s * d, s * t, 2100.],
+        [s, c * d, -c * t, -1800.],
+        [0., t, d, 1100.],
+    ];
+    let gaps = [part.transformed(&far).unwrap().fresh_copy(), part];
+    let [there, here] = gaps.map(|part| part.solid_gaps(0).unwrap());
+    close(there.largest_gap.unwrap(), 0.05, 1e-6);
+    close(
+        there.surface_share.unwrap(),
+        here.surface_share.unwrap(),
+        1e-6,
+    );
+    let corners = [there, here].map(|gaps| gaps.largest_corner_gap.unwrap());
+    assert!(corners.iter().all(|&gap| gap < 1e-9), "{corners:?}");
+    assert_eq!(there.unmeasured_edges, 0);
+}
+
+/// The share is the one the volume is refused by, and is still told then.
+#[test]
+fn the_share_told_is_the_share_judged() {
+    let c = 20.;
+    for share in [0.99, 1.01] {
+        let part = shifted_top(c, share * WIDE_STRIPS * 3. * c);
+        let told = part.solid_gaps(0).unwrap().surface_share.unwrap();
+        close(told, share * WIDE_STRIPS, 1e-6);
+        close(told, shares(&part).1.unwrap(), 1e-12);
+        assert_eq!(told > WIDE_STRIPS, share > 1.);
+        assert_eq!(part.solid_mass(0).is_none(), told > WIDE_STRIPS);
+    }
+}
+
+/// A box without its lid: the lid's four edges are of one face only, and no strip is applied, so
+/// there is no share. A box whose strips do not close it has none either, but they have an area.
+/// And of a lone face not one edge can be measured.
+#[test]
+fn a_solid_refused_for_another_reason_tells_its_gaps() {
+    let open = polyhedron(&cube(20.)[1..], 0.);
+    refused(&open);
+    let gaps = open.solid_gaps(0).unwrap();
+    assert_eq!(gaps.unmeasured_edges, 4);
+    assert!(gaps.largest_gap.unwrap() < 1e-12);
+    assert_eq!(gaps.surface_share, None);
+
+    let lift = 10. * REJECTED_STRIPS;
+    let loose = loose_tetrahedron(0.1 * OPEN_SHELL, 0., lift);
+    assert!(!closing(&loose).closes);
+    refused(&loose);
+    let gaps = loose.solid_gaps(0).unwrap();
+    assert!(gaps.largest_gap.unwrap() > 0.5 * lift);
+    assert_eq!((gaps.surface_share, gaps.unmeasured_edges), (None, 0));
+
+    assert_eq!(polyhedron(&cube(20.)[..1], 0.).solid_gaps(0), None);
+}
+
+/// An eight-sided prism without two opposite sides, whose openings cancel. The strips of a shifted
+/// side close the rest, but there is no share where a face is missing: the volume is refused before
+/// it is compared. (That side keeps all its edges. On a box none would, and no strip be applied.)
+#[test]
+fn a_solid_that_lacks_a_face_has_no_share() {
+    let off = 0.05;
+    let at = |k: usize, z: f64| {
+        let (s, c) = ((k % 8) as f64 * FRAC_PI_4).sin_cos();
+        [20. * c, 20. * s, z]
+    };
+    let side = |k| vec![at(k, 0.), at(k + 1, 0.), at(k + 1, 30.), at(k, 30.)];
+    let mut faces: Vec<Vec<V3>> = [2, 1, 3, 5, 6, 7].map(side).to_vec();
+    faces.push((0..8).map(|k| at(k, 30.)).collect());
+    faces.push((0..8).rev().map(|k| at(k, 0.)).collect());
+    let part = shifted(&faces, off);
+    refused(&part);
+    let shell = closing(&part);
+    assert!(shell.closes && shell.left < 1e-9);
+    let gaps = part.solid_gaps(0).unwrap();
+    close(gaps.largest_gap.unwrap(), off, 1e-6);
+    assert_eq!((gaps.surface_share, gaps.unmeasured_edges), (None, 8));
+}
+
+/// A whole box whose top is off its edges, one other edge drawn anew by either of its faces. It has
+/// a volume, and the share that was compared for it. The two edges with one face are only counted.
+/// Where every face draws its own edges, no gap is measured, and the volume is there all the same.
+#[test]
+fn edges_drawn_twice_are_counted_and_not_measured() {
+    let (sides, c, off) = (cube(20.), 20., 0.05);
+    let mut shell = Shell::default();
+    for (i, corners) in sides.iter().enumerate() {
+        if i == 4 {
+            let own = |v: usize| {
+                let p = shell.points[v];
+                sides[2].contains(&p) && corners.contains(&p)
+            };
+            let lines = shell.lines.iter().copied();
+            shell.lines = lines.filter(|&(a, b, _)| !(own(a) && own(b))).collect();
+        }
+        shell.polygon(corners, 0.);
+    }
+    let mut part = shell.build();
+    if let Surface::Plane { frame } = &mut part.faces[0].surface {
+        frame.origin[0] += off;
+    }
+    let part = part.fresh_copy();
+    assert!(part.solid_mass(0).is_some());
+    let gaps = part.solid_gaps(0).unwrap();
+    close(gaps.largest_gap.unwrap(), off, 1e-6);
+    let share = 8. * c * off / (24. * c * c);
+    close(gaps.surface_share.unwrap(), share, 1e-6);
+    assert_eq!(gaps.unmeasured_edges, 2);
+
+    let mut apart = Shell::default();
+    for corners in &sides {
+        apart.polygon(corners, 0.);
+        apart.lines.clear();
+    }
+    let part = apart.build();
+    assert!(part.solid_mass(0).is_some());
+    assert_eq!(part.solid_gaps(0), None);
+}
+
+/// Every edge is on its faces, or its strips are small, but a window in the side stays open: that
+/// is not told as closed.
+#[test]
+fn a_solid_left_open_has_no_share() {
+    let cut = Fault {
+        windows: &[(3., window(20. * OPEN_SHELL, AREA), 2)],
+        ..Default::default()
+    };
+    let flared = flared(20. * OPEN_SHELL, 5. * OPEN_SHELL);
+    for (part, wide) in [(cylinder(1., cut), false), (flared, true)] {
+        refused(&part);
+        let gaps = part.solid_gaps(0).unwrap();
+        assert_eq!(gaps.surface_share, None, "{gaps:?}");
+        assert_eq!(gaps.largest_gap.unwrap() > 1e-6, wide, "{gaps:?}");
+    }
+}
+
+/// The edges stop 0.001 short of the corners, on their faces: only the corners' gap tells.
+#[test]
+fn a_gap_at_the_corners_is_told_apart() {
+    let part = polyhedron(&tetrahedron(), 1e-3);
+    assert!(part.solid_mass(0).is_some());
+    let gaps = part.solid_gaps(0).unwrap();
+    close(gaps.largest_corner_gap.unwrap(), 1e-3, 1e-9);
+    assert!(gaps.largest_gap.unwrap() < 1e-12);
+    assert!(gaps.surface_share.unwrap() < 1e-12 && gaps.unmeasured_edges == 0);
+}
+
+/// Corners open enough to refuse the volume.
+#[test]
+fn wide_corners_leave_a_solid_open() {
+    let part = open_tetrahedron(10. * OPEN_SHELL);
+    refused(&part);
+    let gaps = part.solid_gaps(0).unwrap();
+    assert!(gaps.largest_corner_gap.unwrap() > 1e-3, "{gaps:?}");
+    assert_eq!(gaps.surface_share, None, "{gaps:?}");
+}
+
+/// Neither has a gap at its corners, and neither is told, or measured, as closed. The first is
+/// refused for what it leaves open: a window in its side, every edge on its faces. Of the second the
+/// top rim is one spline of one vertex and stops 0.001 short of it, with both ends found at the
+/// vertex. It bounds no lid, so that has no area, and it is not the solid that is refused.
+#[test]
+fn a_solid_with_no_gap_at_its_corners_can_be_open() {
+    let cut = Fault {
+        windows: &[(3., window(20. * OPEN_SHELL, AREA), 2)],
+        ..Default::default()
+    };
+    let part = cylinder(1., cut);
+    refused(&part);
+    let gaps = part.solid_gaps(0).unwrap();
+    assert!(gaps.largest_corner_gap.unwrap() < 1e-9, "{gaps:?}");
+    assert_eq!(gaps.surface_share, None, "{gaps:?}");
+
+    let mut part = cylinder(1., Fault::default());
+    let ring = [
+        [1., 0.],
+        [1., 1.],
+        [0., 1.],
+        [-1., 1.],
+        [-1., 0.],
+        [-1., -1.],
+        [0., -1.],
+        [1., -1.],
+        [1., -0.0002],
+    ];
+    let poles = ring.map(|[x, y]| [5. * x, 5. * y, 10.]).to_vec();
+    let weights = (0..9).map(|i| [1., FRAC_PI_4.cos()][i % 2]).collect();
+    let knots = [0., 0., 0., 1., 1., 2., 2., 3., 3., 4., 4., 4.].to_vec();
+    let rim = Curve::Nurbs(NurbsCurve::new(2, poles, weights, knots).unwrap());
+    let edge = &mut part.edges[1];
+    edge.samples = (0..=32).map(|i| rim.value(i as f64 / 8.)).collect();
+    edge.curve = rim;
+    assert!(edge.is_closed() && edge.curve.period().is_none());
+    let part = part.fresh_copy();
+    assert_eq!(part.face_mass(1), None);
+    assert_eq!(part.solid_mass(0), None);
+    assert_eq!(part.volume_centroid(), None);
+    assert_eq!(part.solid_inertia(0), None);
+    assert!(!part.solid_volume_refused(0));
+    let gaps = part.solid_gaps(0).unwrap();
+    assert!(gaps.largest_corner_gap.unwrap() < 1e-9, "{gaps:?}");
+    assert_eq!(gaps.surface_share, None, "{gaps:?}");
+}
+
+/// A cavity in a box, both with a face off its edges: together they are judged by the area of
+/// both, and each shell by itself has the same strips and faces.
+#[test]
+fn a_cavitys_gaps_count_with_its_solids() {
+    let (outer, inner, off) = (20., 5., 0.01);
+    let mut void = shifted_top(inner, off);
+    void.reverse_faces(&all(&void), true);
+    let part = with_void(shifted_top(outer, off), void);
+    let gaps = part.solid_gaps(0).unwrap();
+    let strips = 8. * (outer + inner) * off;
+    let area = 24. * (outer * outer + inner * inner);
+    close(gaps.surface_share.unwrap(), strips / area, 1e-3);
+}
+
+/// Whichever is asked first, the volume and the gaps are the same.
+#[test]
+fn asking_for_the_gaps_changes_no_volume() {
+    let parts = [
+        polyhedron(&cube(20.), 0.),
+        shifted_top(20., 0.05),
+        shifted_top(20., 2. * WIDE_STRIPS * 60.),
+        polyhedron(&cube(20.)[1..], 0.),
+        torus(0.),
+        slotted(0.02, 0),
+        blade(0.1, 20., 0),
+    ];
+    for (i, part) in parts.iter().enumerate() {
+        let (first, then) = (part.fresh_copy(), part.fresh_copy());
+        let mass = first.solid_mass(0);
+        let after = first.solid_gaps(0);
+        let before = then.solid_gaps(0);
+        let same = then.solid_mass(0);
+        assert_eq!(mass.is_some(), same.is_some(), "{i}");
+        if let (Some((v, a)), Some((w, b))) = (mass, same) {
+            close(w, v, 1e-12);
+            close(b, a, 1e-12);
+        }
+        let (before, after) = (before.unwrap(), after.unwrap());
+        assert_eq!(before.unmeasured_edges, after.unmeasured_edges, "{i}");
+        for (b, a) in [
+            (before.largest_gap, after.largest_gap),
+            (before.largest_corner_gap, after.largest_corner_gap),
+            (before.surface_share, after.surface_share),
+        ] {
+            assert_eq!(b.is_some(), a.is_some(), "{i}");
+            assert!((b.unwrap_or(0.) - a.unwrap_or(0.)).abs() < 1e-12, "{i}");
+        }
+        assert_eq!(first.solid_mass(0).is_some(), mass.is_some(), "{i}");
+    }
 }
