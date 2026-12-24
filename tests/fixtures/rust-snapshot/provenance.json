@@ -477,6 +477,8 @@
     "tests/fixtures/grooved_bores.README.md": "1db22d06293a55c396288abdcf506a09f56b312f19db8c2eaf3a1f140014ca45",
     "tests/fixtures/gvp/README.md": "a0e080a1fc523195d275bd1020f569ee56e5de5c832e5757701695436bc552a7",
     "tests/fixtures/gvp/nist/nist_stc_08_asme1_ap242-e3.stp.gz": "696530365041490bab0810b3ec4c7e5036f90debed120a2e1e8e69bd8ac0c302",
+    "tests/fixtures/half_round_groove.README.md": "8cbfbf36c2f54678dcca418c571fb317928327cdd8f6119bf46a563ec24216df",
+    "tests/fixtures/half_round_groove.step": "8e62a6ef5a191aba93a0203445c6298e2aadbbc58a2ebb01c7fed438750cc645",
     "tests/fixtures/held_side_knot.step": "108af28d08e6974d599932131f73705f88c49a29f102da600990370976bf0c29",
     "tests/fixtures/helical_springs/bolt_circle.step.gz": "32b593515108f59b3db98f9ae4e02d9052543a227d663b55ecf74ad9bd8ac429",
     "tests/fixtures/helical_springs/pin_row.step.gz": "655735a4cef78b206c9f1eec5b53f9f9d01a61cdadd0fb53116aa1eb035dfc8e",
@@ -956,6 +958,8 @@
     "tests/fixtures/truck_pub_shaft_only.step.gz": "ab04d3c73d7716506cfd4cd21ab09afbf0394ac2f0728d74757de82cecf9fe2a",
     "tests/fixtures/turned.step": "971dca9ef243320b93a340e612cfe18bd7b99efd261a78e1bb0fd08ffc23d513",
     "tests/fixtures/turned_body_disc.step": "ca872dd9d70953c5393bb74bcc9ab3b409f9974edf4899104183c8e90dbf5a31",
+    "tests/fixtures/turned_outlines.README.md": "bd6202fb905e1043f5ced69f8116ef1fae717e73ef55903f35c25cc10a1a5056",
+    "tests/fixtures/turned_outlines.step.gz": "cee5510847227c33f72618ed13223103fc1cfb8080cf9e7e2c1200e5061f91ec",
     "tests/fixtures/turned_rot37.step": "b23d45b080e362d9c53b67b2b76d3f44458861376742026edcf817fa2f1fa762",
     "tests/fixtures/turned_with_sphere.step": "91cbff2f07e0b721de4b1f3d2574372ad99127201b6d88ae9680987ee0e98327",
     "tests/fixtures/two_channels.step": "85cbc1f175588f0eaa1cd654a6b9e1c7e8fc95bda26ddb186db21ffb6e6330b9",
@@ -979,9 +983,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "faf28b8712787b055f76c42d4fd72c3dee3e98d0ad07884d1ae2557115d69163",
-    "planner_parity.json.gz": "29ca390e2820fdff93f322fd0970078c242c7d2b509f3112ce814d1b5bc999c1",
+    "corpus_summary.json.gz": "68a426ccce67ebb3a66b3c6925f35245110ce10265ec0d4a59bce12ff0148996",
+    "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "8a9a0b30039bdeba0000fa0480a849a8c39c9596"
+  "source_commit": "e4a3fca8f9b2f1b987c35f3e2af9630cae916114"
 }

@@ -2183,12 +2183,12 @@ fn a_spline_seam_follows_its_own_pcurve_each_way() {
         .flat_map(|order| [1e-6_f64, -1e-6, 1e-4, -1e-4, 1e-2, -1e-2].map(|off| (order, off)))
     {
         let file = edit(file, pair, order);
-        let moved = format!("#461 = CARTESIAN_POINT('',(0.,{off:?}));");
+        let moved = format!("#461 = CARTESIAN_POINT('',(0.,{off:.6E}));");
         let bent = format!(
             "#460 = B_SPLINE_CURVE_WITH_KNOTS('',2,(#99001,#99002,#99003),.UNSPECIFIED.,\
              .F.,.F.,(3,3),(0.,1.),.UNSPECIFIED.);\n\
              #99001 = CARTESIAN_POINT('',(0.,0.));\n\
-             #99002 = CARTESIAN_POINT('',(0.5,{:?}));\n\
+             #99002 = CARTESIAN_POINT('',(0.5,{:.6E}));\n\
              #99003 = CARTESIAN_POINT('',(1.,0.));",
             2. * off
         );

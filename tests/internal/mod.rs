@@ -104,6 +104,8 @@ pub(crate) mod face_grooves;
 mod round_grooves;
 #[path = "turned_bodies.rs"]
 mod turned_bodies;
+#[path = "turned_steps.rs"]
+mod turned_steps;
 
 #[path = "edge_trimming.rs"]
 mod edge_trimming;
