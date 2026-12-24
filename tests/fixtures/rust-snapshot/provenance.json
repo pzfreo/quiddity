@@ -529,6 +529,7 @@
     "tests/fixtures/multi_solid/rounded_pocket.stp.gz": "b9fb3dff9de96b02a707ced50766055b4fc603d20f5619fbbc8777dad0417e00",
     "tests/fixtures/multi_solid/sphere_and_box.step.gz": "a1de70a1596008b30f71776fd3146f2ed349aa215924988d43d021acf7b509a1",
     "tests/fixtures/multi_solid/two_boxes.step.gz": "1883a75d8f8965f09ac22d64e21329c30a66389e7eedaffddbaaa870b8d9568e",
+    "tests/fixtures/narrow_knot_span_bar.step": "b623f12a92108556041a95de2b58ec5b98c5eb100637300bc2e5355381e01884",
     "tests/fixtures/nist_ctc_02_asme1_ap242-e2.stp.gz": "07d46072b0c80ea1545392b3c23a33ca50b9c6be76da3a87f8f53c3ecdf59aee",
     "tests/fixtures/nist_ftc_07_asme1_ap242-e2.stp.gz": "641c42c53a2b5c8ea79d15a99c5ee4fc7d511b9edcbc4970ffa25a7807370af4",
     "tests/fixtures/nonprincipal_37.step": "bdf987ad2a890562a733c0d6c29b2a0c62ad22540796271e8e514765064f7d70",
@@ -989,5 +990,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "5c48824348a6c6655f7ee519a9d94a4923e3f834"
+  "source_commit": "c50d5045f0dc2d2fb45b1ede2ab6b56095599936"
 }
