@@ -355,10 +355,12 @@ pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
 ///
 /// With *limit* 0 several solids are first asked one by one: their union leaves the probe empty
 /// exactly if each of them does, and one solid can be measured beside curved faces where a
-/// union cannot. Where one gives no answer, or has a face lines cannot meet, the union is asked.
+/// union cannot. Where one gives no answer, is not closed or has a face lines cannot meet, the
+/// union is asked.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     if limit == 0.0
         && let Some(members) = solid.members.as_deref().filter(|m| !m.is_empty())
+        && (0..solid.rays().part.solids.len()).all(|s| solid.rays().part.solid_is_valid(s))
         && (members.iter()).all(|m| m.rays().intersectable && fills_at_most(m, probe, 0.0))
     {
         return true;
@@ -3792,17 +3794,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_wedge_beside_a_ball_is_empty_whatever_lies_far_away() {
-        // Every point of the wedge is more than 5.5 from the centre of the radius 5 ball.
-        let wedge = corner_wedge();
+    fn a_wedge_above_a_dome_is_empty_whatever_lies_far_away() {
+        // Under the wedge the dome reaches z = 10.6 at most.
+        let wedge = flat_prism_part(&[[1., 1.], [3., 1.], [1., 3.]], 11., 13.);
         let probe = Probe::Solid(RayCaster::for_solid(&wedge, 0));
         let far = box_part([100.; 3], [101.; 3]);
-        let mut part = compound([test_ball([0.; 3], 5.), far]);
-        let all = |p: &crate::Part| fills_at_most(&Classifier::new(p), &probe, 0.);
-        assert!(all(&part));
+        let mut part = compound([far, fixture("spline_dome_block.step")]);
+        let empty = |p: &crate::Part| fills_at_most(&Classifier::new(p), &probe, 0.);
+        assert!(empty(&part));
         // Lines cannot meet a face of the far block: that solid is not proved to stay out.
-        part.faces[1].surface = Surface::Other { kind: "TEST" };
-        assert!(!all(&part));
+        part.faces[0].surface = Surface::Other { kind: "TEST" };
+        assert!(!empty(&part));
     }
 
     #[test]
@@ -3823,6 +3825,20 @@ pub(crate) mod tests {
             let part = compound(parts);
             assert!(!fills_at_most(&Classifier::new(&part), &probe, 0.));
         }
+        // A box without its top, the wedge across the opening, and a dome beside it. Its shell is
+        // open, so asked by itself it could read as empty.
+        let mut open = box_part([-0.95, -0.85, 0.35], [0.4, 1.2, 1.45]);
+        open.faces
+            .retain(|f| !matches!(f.surface, Surface::Plane { frame } if frame.origin[2] > 1.4 && frame.z[2].abs() > 0.5));
+        assert_eq!(open.faces.len(), 5);
+        let beside = [[1., 0., 0., -0.75], [0., 1., 0., -0.8], [0., 0., 1., -10.4]];
+        let dome = fixture("spline_dome_block.step")
+            .transformed(&beside)
+            .unwrap();
+        let part = compound([open, dome]);
+        let wedge = flat_prism_part(&[[0., 0.1], [-0.45, 0.1], [0.3, -0.5]], 0.5, 2.05);
+        let probe = Probe::Solid(RayCaster::for_solid(&wedge, 0));
+        assert!(!fills_at_most(&Classifier::new(&part), &probe, 0.));
     }
 
     #[test]
