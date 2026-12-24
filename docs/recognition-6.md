@@ -1510,7 +1510,8 @@ the dimension planner still read it as 0.7.3 did. So a face can be listed under
 `unmeasured_face_refusals`, and the frame refused as `unmeasured-face`, although
 `Part::face_mass` gives its area: recognition did not use that area. The areas of datum
 faces, and the check in `congruent` that two parts' faces cover each other, use haecceity's new
-reading.
+reading. A solid written inside out with such a face is now turned round at import, as others are;
+its features are then those of the same part written correctly.
 
 `tools/make_pocket_floor_fillets.py --near-misses-only` reproduces the independent
 review constructions as small compressed STEP controls. The open blind slot,
