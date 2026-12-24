@@ -7834,6 +7834,115 @@ mod tests {
         crate::step::read_step(e.finish(f).as_bytes()).unwrap()
     }
 
+    /// A comb: a rectangle whose top is one spline edge with `teeth` straight pieces, the stored
+    /// origin of its plane `away` along the plane; and its exact centroid.
+    fn comb(teeth: usize, away: f64) -> (Part, V3) {
+        let top: Vec<V3> = (0..=teeth)
+            .map(|i| {
+                let height = if i % 2 == 1 {
+                    20. + 0.05 * i as f64
+                } else {
+                    20.
+                };
+                [80. * i as f64 / teeth as f64, height, 5.]
+            })
+            .collect();
+        let corners = [[0., 0., 5.], [80., 0., 5.], top[teeth], top[0]];
+        let (mut area, mut x, mut y) = (0., 0., 0.);
+        for pair in top.windows(2) {
+            let ([x0, y0, _], [x1, y1, _]) = (pair[0], pair[1]);
+            let step = x1 - x0;
+            area += step * (y0 + y1) / 2.;
+            x += step * (x0 * (2. * y0 + y1) + x1 * (y0 + 2. * y1)) / 6.;
+            y += step * (y0 * y0 + y0 * y1 + y1 * y1) / 6.;
+        }
+        let mut e = Entities::new();
+        let v = corners.map(|p| e.vertex(p));
+        let ids: Vec<usize> = top.iter().map(|&p| e.point(p)).collect();
+        let spline = e.polyline(&ids);
+        let sides = [
+            e.line(corners[0], [1., 0., 0.]),
+            e.line(corners[1], [0., 1., 0.]),
+            e.line(corners[0], [0., 1., 0.]),
+        ];
+        let edges = [
+            e.edge(v[0], v[1], sides[0], true),
+            e.edge(v[1], v[2], sides[1], true),
+            e.edge(v[3], v[2], spline, false),
+            e.edge(v[0], v[3], sides[2], false),
+        ];
+        let edges = edges.map(|s| format!("#{s}")).join(",");
+        let lp = e.add(format!("EDGE_LOOP('',({edges}))"));
+        let bound = e.add(format!("FACE_OUTER_BOUND('',#{lp},.T.)"));
+        let origin = e.point([0.6 * away, -0.8 * away, 5.]);
+        let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{origin},$,$)"));
+        let plane = e.add(format!("PLANE('',#{frame})"));
+        let face = e.add(format!("ADVANCED_FACE('',(#{bound}),#{plane},.T.)"));
+        let part = crate::step::read_step(e.finish(face).as_bytes()).unwrap();
+        (part, [x / area, y / area, 5.])
+    }
+
+    /// 32 pieces an edge, whatever its knots, with moments about the plane's stored origin put
+    /// this centre millimetres off, the farther the origin the more.
+    #[test]
+    fn a_flat_faces_centre_is_exact_wherever_its_planes_origin_lies() {
+        for away in [0., 1e3, 1e4, 1e5] {
+            let (part, exact) = comb(201, away);
+            let centre = part.face_centre(0).unwrap();
+            assert!(geom::dist(centre, exact) < 1e-9, "{away}: {centre:?}");
+        }
+    }
+
+    /// The anchor is the exact centre too, and the points 0.7.3 gave for these four files, at the
+    /// wrong centre or, where that fell outside, in a triangle of the mesh, still lie on the face.
+    /// Where two holes overlap the face has no centre, and its anchor stays where 0.7.3 put it.
+    #[test]
+    fn an_anchor_saved_by_an_earlier_version_still_finds_its_face() {
+        let saved = [
+            (0., [47.870829652473624, 6.602169145084955, 5.]),
+            (1e3, [39.93367513020837, 6.666795094807981, 5.]),
+            (1e4, [39.93367513020803, 6.6667950948076395, 5.]),
+            (1e5, [39.93367513021076, 6.666795094803092, 5.]),
+        ];
+        for (away, old) in saved {
+            let (part, exact) = comb(201, away);
+            let anchor = part.face_anchor(0).unwrap();
+            assert!(geom::dist(anchor.point, exact) < 1e-9, "{away}: {anchor:?}");
+            let (u, v) = part.faces[0].surface.parameters(old, None).unwrap();
+            assert!(part.domain(0).unwrap().contains(u, v), "{away}: {old:?}");
+        }
+
+        let mut e = Entities::new();
+        let corners = [[0., 0., 5.], [60., 0., 5.], [60., 30., 5.], [0., 30., 5.]];
+        let v = corners.map(|p| e.vertex(p));
+        let sides: Vec<String> = (0..4)
+            .map(|i| {
+                let ends = [corners[i], corners[(i + 1) % 4]].map(|p| e.point(p));
+                let side = e.polyline(&ends);
+                format!("#{}", e.edge(v[i], v[(i + 1) % 4], side, true))
+            })
+            .collect();
+        let mut loops = vec![e.add(format!("EDGE_LOOP('',({}))", sides.join(",")))];
+        for x in [8., 14.] {
+            let p = e.point([x, 8., 5.]);
+            let frame = e.add(format!("AXIS2_PLACEMENT_3D('',#{p},$,$)"));
+            let circle = e.add(format!("CIRCLE('',#{frame},5.)"));
+            let v = e.vertex([x + 5., 8., 5.]);
+            let edge = e.edge(v, v, circle, false);
+            loops.push(e.add(format!("EDGE_LOOP('',(#{edge}))")));
+        }
+        let part = plane_face(e, &loops);
+        assert_eq!((part.face_mass(0), part.face_centre(0)), (None, None));
+        // 0.7.3 took both holes off whole.
+        let hole = 25. * std::f64::consts::PI;
+        let left = |all: f64, holes: f64| (1800. * all - hole * holes) / (1800. - 2. * hole);
+        let old = [left(30., 22.), left(15., 16.), 5.];
+        let anchor = part.face_anchor(0).unwrap();
+        assert!(geom::dist(anchor.point, old) < 1e-3, "{anchor:?}");
+        let (site, _) = crate::pmi::sites::face_site(&part, 0).unwrap();
+        assert!(geom::dist(site, old) < 1e-3, "{site:?}");
+    }
+
     #[test]
     fn planar_point_loop_has_zero_mass() {
         for kind in ["spline", "line", "vertex", "out and back"] {
