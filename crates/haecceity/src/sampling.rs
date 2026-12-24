@@ -82,7 +82,7 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
 
 /// A B-spline's knots strictly inside `interval`, ascending, repeated a period on for a closed
 /// curve an edge runs across; empty for other curves.
-fn interior_breaks(curve: &Curve, (a, b): (f64, f64)) -> Vec<f64> {
+pub(crate) fn interior_breaks(curve: &Curve, (a, b): (f64, f64)) -> Vec<f64> {
     let Curve::Nurbs(n) = curve else {
         return vec![];
     };

@@ -460,94 +460,114 @@ impl Part {
     }
 
     /// ∮ (x dy − y dx)/2, ∮ x² dy/2 and −∮ y² dx/2 along one edge in the plane of *frame*, by
-    /// Gauss–Legendre quadrature on short pieces of the exact curve.
+    /// Gauss–Legendre quadrature on `pieces` pieces of each knot span of the exact curve, and
+    /// where the curve starts and ends.
     fn edge_moments(
         &self,
         edge: usize,
         forward: bool,
-        frame: &crate::geom::Frame,
-    ) -> (f64, f64, f64) {
-        const NODES: [(f64, f64); 8] = [
-            (-0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
-            (-0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
-            (-0.525_532_409_916_329, 0.313_706_645_877_887_3),
-            (-0.183_434_642_495_649_8, 0.362_683_783_378_362),
-            (0.183_434_642_495_649_8, 0.362_683_783_378_362),
-            (0.525_532_409_916_329, 0.313_706_645_877_887_3),
-            (0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
-            (0.960_289_856_497_536_3, 0.101_228_536_290_376_26),
-        ];
+        frame: &Frame,
+        pieces: usize,
+    ) -> ([f64; 3], [V3; 2]) {
         let ed = &self.edges[edge];
-        let (mut t0, mut t1) = crate::sampling::edge_interval(
+        let (t0, t1) = crate::sampling::edge_interval(
             &ed.curve,
             ed.start,
             ed.end,
             ed.same_sense,
             ed.is_closed(),
         );
-        if !forward {
-            std::mem::swap(&mut t0, &mut t1);
+        let mut cuts = crate::sampling::interior_breaks(&ed.curve, (t0, t1));
+        cuts.insert(0, t0.min(t1));
+        cuts.push(t0.max(t1));
+        if (t1 < t0) == forward {
+            cuts.reverse();
         }
-        let pieces = match ed.curve {
-            crate::geom::Curve::Line { .. } => 1,
-            _ => 32,
-        };
-        let local = |t: f64| {
-            let l = frame.to_local(ed.curve.value(t));
-            (l[0], l[1])
-        };
-        let (mut a, mut mx, mut my) = (0.0, 0.0, 0.0);
-        for k in 0..pieces {
-            let (lo, hi) = (
-                t0 + (t1 - t0) * k as f64 / pieces as f64,
-                t0 + (t1 - t0) * (k + 1) as f64 / pieces as f64,
-            );
-            let (half, centre) = (0.5 * (hi - lo), 0.5 * (hi + lo));
-            let h = 1e-6 * half.abs().max(1e-12);
-            for (x, w) in NODES {
-                let t = centre + half * x;
-                let (px, py) = local(t);
-                let (p1, p0) = (local(t + h), local(t - h));
-                let (dx, dy) = ((p1.0 - p0.0) / (2.0 * h), (p1.1 - p0.1) / (2.0 * h));
-                let weight = w * half;
-                a += weight * 0.5 * (px * dy - py * dx);
-                mx += weight * 0.5 * px * px * dy;
-                my -= weight * 0.5 * py * py * dx;
+        let local = |t: f64| frame.to_local(ed.curve.value(t));
+        let mut sum = [0.0; 3];
+        for w in cuts.windows(2) {
+            let half = 0.5 * (w[1] - w[0]) / pieces as f64;
+            for k in 0..pieces {
+                let centre = w[0] + (2 * k + 1) as f64 * half;
+                for &(x, weight) in crate::mass::gauss_nodes() {
+                    let t = centre + half * x;
+                    let [x, y, _] = local(t);
+                    let [dx, dy, _] = frame.dir_to_local(ed.curve.derivative(t));
+                    let weight = 0.5 * weight * half;
+                    sum[0] += weight * (x * dy - y * dx);
+                    sum[1] += weight * x * x * dy;
+                    sum[2] -= weight * y * y * dx;
+                }
             }
         }
-        (a, mx, my)
+        (sum, [local(cuts[0]), local(cuts[cuts.len() - 1])])
     }
 
     /// build123d's `Face.center()`: the area centroid of a planar face, otherwise the surface
-    /// point at the middle of the face's parameter range.
+    /// point at the middle of the face's parameter range. `None` for a planar face neither
+    /// [`Part::face_moments`] nor its outline gives a checked centroid.
     pub fn face_centre(&self, face: usize) -> Option<V3> {
         let f = &self.faces[face];
         let Surface::Plane { frame } = f.surface else {
             let (u0, u1, v0, v1) = self.uv_bounds(face)?;
             return Some(f.surface.value(0.5 * (u0 + u1), 0.5 * (v0 + v1)));
         };
-        // Green's theorem along each loop's exact edge curves, in plane coordinates; the largest
-        // loop is the outer boundary and the rest are holes in it (loop orientation is not
-        // relied on). Polyline shoelaces would carry the samples' chord error.
-        let mut loops: Vec<(f64, f64, f64)> = f
-            .loops
-            .iter()
-            .filter(|lp| !lp.edges.is_empty())
-            .map(|lp| {
-                let (mut a, mut mx, mut my) = (0.0, 0.0, 0.0);
+        self.face_moments(face)
+            .map(|m| m.centroid)
+            .or_else(|| self.outline_centre(face, &frame))
+    }
+
+    /// The centroid inside a flat face's outline, by Green's theorem along each loop's exact edge
+    /// curves about a point of the face; the largest loop is the outer boundary and the rest are
+    /// holes in it (loop orientation is not relied on). Each knot span is cut finer until two
+    /// levels agree. Gaps between neighbouring edges are closed by chords; what a file means there
+    /// is not known, which leaves about gap × length × distance / area open. `None` where either
+    /// error is not shown to be small beside the face, or its holes overlap.
+    pub(super) fn outline_centre(&self, face: usize, frame: &Frame) -> Option<V3> {
+        /// Both of the face's size.
+        const AGREE: f64 = 1e-9;
+        const OPEN: f64 = 1e-6;
+        const LEVELS: u32 = 8;
+        if self.face_has_hole_overlap(face) {
+            return None;
+        }
+        let (at, size) = self.moment_frame(face)?;
+        let mut frame = *frame;
+        frame.origin = geom::add(at, geom::scale(frame.z, -frame.to_local(at)[2]));
+        let at_level = |pieces: usize| -> Option<V3> {
+            let (mut loops, mut gaps) = (Vec::new(), 0.0);
+            for lp in &self.faces[face].loops {
+                let mut sum = [0.0; 3];
+                let mut ends: Vec<[V3; 2]> = Vec::new();
                 for &(e, forward) in &lp.edges {
-                    let (da, dmx, dmy) = self.edge_moments(e, forward, &frame);
-                    (a, mx, my) = (a + da, mx + dmx, my + dmy);
+                    let (part, end) = self.edge_moments(e, forward, &frame, pieces);
+                    sum = geom::add(sum, part);
+                    ends.push(end);
                 }
-                (a.abs(), mx / a, my / a)
-            })
-            .collect();
-        loops.sort_by(|a, b| b.0.total_cmp(&a.0));
-        let (outer, holes) = loops.split_first()?;
-        let area = outer.0 - holes.iter().map(|h| h.0).sum::<f64>();
-        let cx = (outer.0 * outer.1 - holes.iter().map(|h| h.0 * h.1).sum::<f64>()) / area;
-        let cy = (outer.0 * outer.2 - holes.iter().map(|h| h.0 * h.2).sum::<f64>()) / area;
-        Some(frame.to_world([cx, cy, 0.0]))
+                for (this, next) in ends.iter().zip(ends.iter().cycle().skip(1)) {
+                    let ([x, y, _], [p, q, _]) = (this[1], next[0]);
+                    let (dx, dy) = (p - x, q - y);
+                    gaps += dx.hypot(dy);
+                    sum[0] += 0.5 * (x * dy - y * dx);
+                    sum[1] += dy * (x * x + x * p + p * p) / 6.0;
+                    sum[2] -= dx * (y * y + y * q + q * q) / 6.0;
+                }
+                loops.push(if sum[0] < 0.0 { sum.map(|x| -x) } else { sum });
+            }
+            loops.sort_by(|a, b| b[0].total_cmp(&a[0]));
+            let (outer, holes) = loops.split_first()?;
+            let [area, x, y] = holes.iter().fold(*outer, |sum, hole| geom::sub(sum, *hole));
+            (area > 0.0 && gaps * size <= OPEN * area).then(|| [x / area, y / area, 0.0])
+        };
+        let mut last = at_level(1)?;
+        for level in 1..=LEVELS {
+            let next = at_level(1 << level)?;
+            if geom::dist(last, next) <= AGREE * size {
+                return Some(frame.to_world(next));
+            }
+            last = next;
+        }
+        None
     }
 
     /// The face's trimmed region in parameter space.
