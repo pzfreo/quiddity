@@ -1189,6 +1189,134 @@ impl NurbsSurface {
     }
 }
 
+/// A knot span of a surface: its sides in u and in v, and the box of its control points.
+pub(crate) type KnotSpan = ([f64; 2], [f64; 2], [V3; 2]);
+
+impl NurbsSurface {
+    /// The surface's knot spans of any size, for [`Self::distance_by_span`].
+    pub(crate) fn knot_spans(&self) -> Vec<KnotSpan> {
+        let along = |knots: &[f64], degree: usize| -> Vec<(usize, [f64; 2])> {
+            (degree..knots.len() - degree - 1)
+                .filter(|&k| knots[k] < knots[k + 1])
+                .map(|k| (k, [knots[k], knots[k + 1]]))
+                .collect()
+        };
+        let across = along(&self.knots_v, self.degree_v);
+        let mut spans = Vec::new();
+        for (i, u) in along(&self.knots_u, self.degree_u) {
+            for &(j, v) in &across {
+                let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+                for row in &self.control_points[i - self.degree_u..=i] {
+                    for c in &row[j - self.degree_v..=j] {
+                        for k in 0..3 {
+                            (lo[k], hi[k]) = (lo[k].min(c[k]), hi[k].max(c[k]));
+                        }
+                    }
+                }
+                spans.push((u, v, [lo, hi]));
+            }
+        }
+        spans
+    }
+
+    /// The distance from *p* to the surface, if it is less than `best`, sought in each of its
+    /// `spans` by itself: across a sharp fold a search that starts on one leg does not come over to
+    /// the other. A span is passed over where its control points' box is no nearer than what is
+    /// found, and the rest once that is no more than `enough`.
+    pub(crate) fn distance_by_span(
+        &self,
+        spans: &[KnotSpan],
+        p: V3,
+        mut best: f64,
+        enough: f64,
+    ) -> f64 {
+        let boxed = |[lo, hi]: &[V3; 2]| {
+            geom::norm([0, 1, 2].map(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0)))
+        };
+        let mut near: Vec<_> = spans.iter().map(|span| (boxed(&span.2), span)).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (least, &(u, v, _)) in near {
+            if best <= enough || least >= best {
+                break;
+            }
+            best = best.min(self.distance_in(p, u, v));
+        }
+        best
+    }
+
+    /// The distance from *p* to the surface within one knot span, by Newton's method held within the
+    /// span's sides. One start is not enough: a search can stop at a side far from the nearest place.
+    /// So from the six nearest of a few places.
+    fn distance_in(&self, p: V3, u: [f64; 2], v: [f64; 2]) -> f64 {
+        // (At its upper end a span's partials are those of the next.)
+        let [u, v] = [u, v].map(|[a, b]| [a, b - 1e-12 * (b - a)]);
+        let along = |[a, b]: [f64; 2]| [0.02, 0.25, 0.5, 0.75, 0.98].map(|x| a + (b - a) * x);
+        let mut starts: Vec<_> = (along(u).into_iter())
+            .flat_map(|x| along(v).map(|y| (geom::dist(self.value(x, y), p), x, y)))
+            .collect();
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ends = starts
+            .iter()
+            .take(6)
+            .map(|&start| self.descend(p, start, u, v));
+        ends.fold(f64::INFINITY, f64::min)
+    }
+
+    /// The least distance from *p* that the way down from one start ends at, within the sides.
+    fn descend(
+        &self,
+        p: V3,
+        (mut best, mut u, mut v): (f64, f64, f64),
+        [u0, u1]: [f64; 2],
+        [v0, v1]: [f64; 2],
+    ) -> f64 {
+        let off = |u: f64, v: f64| geom::dist(self.value(u, v), p);
+        for _ in 0..50 {
+            let ((s, su, sv), [suu, suv, svv]) = self.partials::<true>(u, v);
+            let r = geom::sub(p, s);
+            let (gu, gv) = (geom::dot(su, r), geom::dot(sv, r));
+            // How the distance curves, or the metric alone where it curves away from a least one.
+            let metric = [geom::dot(su, su), geom::dot(su, sv), geom::dot(sv, sv)];
+            let [a, b, c] =
+                [(0, suu), (1, suv), (2, svv)].map(|(k, d)| metric[k] - geom::dot(r, d));
+            let whole = a > 0.0 && c > 0.0 && a * c - b * b > 1e-14 * a * c;
+            let [a, b, c] = if whole { [a, b, c] } else { metric };
+            let step = |g: f64, d: f64| if d > 0.0 { g / d } else { 0.0 };
+            // A side that the point pulls beyond holds its parameter; the other moves on along it.
+            let held =
+                |x: f64, g: f64, lo: f64, hi: f64| x <= lo && g <= 0.0 || x >= hi && g >= 0.0;
+            let det = a * c - b * b;
+            let (du, dv) = match (held(u, gu, u0, u1), held(v, gv, v0, v1)) {
+                (true, true) => break,
+                (true, false) => (0.0, step(gv, c)),
+                (false, true) => (step(gu, a), 0.0),
+                _ if det > 1e-14 * a * c => ((c * gu - b * gv) / det, (a * gv - b * gu) / det),
+                _ if a >= c => (step(gu, a), 0.0),
+                _ => (0.0, step(gv, c)),
+            };
+            // Half the step while it leads no nearer: at a tight bend it can be far too long.
+            let mut part = 1.0;
+            let moved = loop {
+                let (x, y) = ((u + part * du).clamp(u0, u1), (v + part * dv).clamp(v0, v1));
+                let there = off(x, y);
+                if there < best {
+                    let moved = (x - u).abs() / (u1 - u0) + (y - v).abs() / (v1 - v0);
+                    (best, u, v) = (there, x, y);
+                    break moved;
+                }
+                part *= 0.5;
+                if part * (du.abs() / (u1 - u0) + dv.abs() / (v1 - v0)) < 1e-12 {
+                    break 0.0;
+                }
+            };
+            if moved < 1e-12 {
+                break;
+            }
+        }
+        best
+    }
+}
+
 impl Chart<'_> {
     pub fn invert(&self, p: V3, hint: Option<(f64, f64)>) -> (f64, f64) {
         self.invert_with(p, hint, &mut |u, v| self.value_and_partials(u, v))

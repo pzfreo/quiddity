@@ -647,3 +647,30 @@ Made for this repository, by the scripts of the review of #815:
 - `dome_hole_reversed.step.gz`, `vase_side_loop_reversed.step.gz` — build123d solids written by Open CASCADE 7.8, one face bound's flag turned.
 - `hairpin_fin_senses_turned.step.gz` — a 50 mm cube with a fin 0.02 mm thick, every face's sense turned.
 - `thin_fin_moments_lose_a_strip.step.gz`, `thin_fold_quarter_turn.step.gz`, `tube_rims_miss_closing.step.gz`, `thin_hairpin_far_away.step.gz` — a fin 0.02 mm thick on a trimmed skin, a quarter turn of a fold 0.01 mm wide, a tube whose surface misses closing by 1e-8 mm, and a hairpin 0.03 mm thick, 400 mm from the origin. Made for these tests.
+- `thin_fold_five_flats.step`, `thin_skin_smooth_bends.step`, `thin_hairpin_in_one_span.step` — a closed skin of five flat pieces 0.011 mm apart, a smooth one 0.9 mm thick and a hairpin 0.6 mm thick of one knot span, each between two flat caps whose edges run beside the skin's own. Written from random dimensions by a Python script.
+
+## Probes beside curved faces whose turning points are not known
+
+`spline_dome_block.step`, `spline_round_bar.step`, `hexagon_socket_straight.step` and
+`hexagon_socket_turned.step` are original Quiddity fixtures under Apache-2.0, written from
+dimensions by a standard-library Python script. The dome is a 40 x 20 mm block under one
+biquadratic B-spline face, z = 10 + 1e-4 x (40 - x) y (20 - y). The bar has radius 15 and height
+40; its round side is one rational B-spline surface, closed in u. The socket parts have a collar of
+radius 12 with a 2 mm rounded rim, and on it a chamfered head of radius 6 with a hexagon socket, 6 mm
+across corners and 8 mm deep: in line with the collar, or turned 7 degrees from it, that part then
+turned and moved about 2 m from the origin.
+
+`spline_spike_block.step`, `two_humps_one_cut_open.step`, `dome_with_opening.step`,
+`arch_with_pocket.step` and `leaning_lead_in_socket.step` come from the same script and licence.
+They are 40 x 20 mm blocks under one B-spline face: with a spike 0.6 mm wide; with two equal humps,
+the first cut open by a 7 x 8 mm opening right through; under the same dome with a 14 x 5 mm opening
+through it; and under z = 10 + 0.01 x (40 - x) with a 12 x 6 mm pocket down to z = 5. The last is a
+head of radius 10 with a hexagon socket, 8 mm across corners, whose conical lead-in leans by one
+degree.
+
+`spline_halves_bar.step` is the same bar with its side in two B-spline faces, neither surface closed.
+`arch_rim_off_the_face.step` is the block with the 12 x 6 mm pocket, the pocket's rim lying up to
+0.00999 mm above the curved face; `arch_lip_in_the_mouth.step` has instead a lip 0.005 mm wide along
+one side of the pocket from z = 8 up. Both declare an uncertainty of 0.01 mm.
+`arch_face_off_its_edges_8.step` and `arch_face_off_its_edges_2.step` have a 14 x 8 mm opening right
+through instead, and their curved face lies 0.008 and 0.002 mm above its own edges.

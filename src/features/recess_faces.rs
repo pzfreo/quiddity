@@ -5,8 +5,8 @@
 
 use super::graph;
 use super::recess_records::Recess;
-use crate::kernel::brep::Part;
-use crate::kernel::geom::{Bounds, Curve, Surface, V3};
+use crate::kernel::brep::{Loop, Part};
+use crate::kernel::geom::{Bounds, Curve, Surface, V3, dist};
 
 /// What "the same coordinate" means across the recess modules (`_MERGE_TOL`), in mm.
 pub const MERGE_TOL: f64 = 0.5;
@@ -31,13 +31,15 @@ pub struct Face {
     pub normal: V3,
     pub axis: Option<usize>,
     pub bb: Bounds,
-    /// Bounded only by lines and arcs, at least one line and at most one arc (`_is_wall`).
+    /// Bounded only by lines and arcs, at least one line and at most one arc, which may be drawn
+    /// in several edges (`_is_wall`).
     pub wall: bool,
     pub node: usize,
 }
 
 /// Bounded only by straight and circular edges, with at least one straight edge and at most
 /// one arc (`_is_wall`): a turned groove's annulus has two concentric arcs and never qualifies.
+/// One arc may be drawn in several edges: a cylinder's seam that ends on it splits it (#858).
 fn is_wall(part: &Part, face: usize) -> bool {
     let edges = part.face_edges(face);
     let (mut lines, mut circles) = (0, 0);
@@ -48,7 +50,30 @@ fn is_wall(part: &Part, face: usize) -> bool {
             _ => return false,
         }
     }
-    !edges.is_empty() && lines >= 1 && circles <= 1
+    lines >= 1 && (circles <= 1 || arcs(part, face) == 1)
+}
+
+/// How many arcs bound a face, one circle's edges that follow one another in a loop taken as one.
+fn arcs(part: &Part, face: usize) -> usize {
+    let in_loop = |lp: &Loop| {
+        let circle = |i: usize| match &part.edges[lp.edges[i % lp.edges.len()].0].curve {
+            Curve::Circle { frame, radius } => Some((frame.origin, *radius)),
+            _ => None,
+        };
+        let goes_on = |i: &usize| {
+            circle(*i)
+                .zip(circle(i + 1))
+                .is_some_and(|((c, r), (d, s))| {
+                    let near = 1e-6 * r.max(1.0);
+                    dist(c, d) <= near && (r - s).abs() <= near
+                })
+        };
+        let edges = (0..lp.edges.len()).filter(|&i| circle(i).is_some()).count();
+        // (All of a whole circle's edges go on in the next.)
+        let joints = (0..lp.edges.len()).filter(goes_on).count();
+        (edges - joints).max(edges.min(1))
+    };
+    part.faces[face].loops.iter().map(in_loop).sum()
 }
 
 internal_entry! {
