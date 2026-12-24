@@ -4907,6 +4907,10 @@ impl Part {
                 }
             });
         }
+        #[cfg(test)]
+        if cheaper.is_none() && tests::STALLS_IN_FULL.get() {
+            STALLED_FOOT.set(true);
+        }
         if let Some(indices) = rule.observe_mass {
             let mass_floor = 1e-11 * passes.iter().map(|p| p.1.1).sum::<f64>();
             let mut mass = [0.0; 5];
@@ -10475,6 +10479,9 @@ mod tests {
         /// Whether the full pass records a witness that refuses the walk.
         pub(super) static WITNESS_STRAYS_IN_FULL: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
+        /// Whether a foot stalls in the full pass, before the mass is settled.
+        pub(super) static STALLS_IN_FULL: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
         /// How many masses seen among the moments were taken, not measured again.
         pub(super) static TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
@@ -10861,6 +10868,107 @@ mod tests {
                 assert_eq!(answers(&fresh), all[0]);
             }
         }
+    }
+
+    /// When both trials are rejected and the full pass finds no mass (here the split estimate stays
+    /// unresolved and the re-centred retry is refused, with no exception setting the pass apart),
+    /// the seen `None` is taken over and published as when the mass is measured alone.
+    #[test]
+    fn a_legitimate_none_seen_in_the_full_pass_is_taken() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                STOCK_UNRESOLVED.set(false);
+                RETRY_REFUSED.set(false);
+            }
+        }
+        let _reset = Reset;
+        let with_hole = steep_face(4, 160.0, None, Some(([0.11, 0.34], [0.35, 0.8])));
+        let whole = steep_in_v_face(4, 160.0);
+        STOCK_UNRESOLVED.set(true);
+        RETRY_REFUSED.set(true);
+        for (text, has_fallback) in [(&with_hole, false), (&whole, true)] {
+            let part = || crate::step::read_step(text.as_bytes()).unwrap();
+            let ask = |part: &Part| {
+                let _ = part.face_moments(0);
+                assert!(part.cache[0].trial_refused((27, true, false)));
+                assert!(part.cache[0].trial_refused((5, false, false)));
+            };
+            let alone = same_mass_asked_either_way(part, true, ask);
+            assert_eq!(alone.is_some(), has_fallback);
+        }
+    }
+
+    /// A foot that stalls in the full pass before the mass is settled (after both trials were
+    /// rejected) is carried over when the seen mass is taken, so what is published matches asking
+    /// for the mass first.
+    #[test]
+    fn a_foot_that_stalls_in_the_full_pass_is_kept_with_the_mass() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                STALLS_IN_FULL.set(false);
+            }
+        }
+        let _reset = Reset;
+        let with_hole = steep_face(4, 160.0, None, Some(([0.11, 0.34], [0.35, 0.8])));
+        let whole = steep_in_v_face(4, 160.0);
+        STALLS_IN_FULL.set(true);
+        for (text, has_fallback) in [(&whole, true), (&with_hole, false)] {
+            let part = || crate::step::read_step(text.as_bytes()).unwrap();
+            let ask = |part: &Part| {
+                let _ = part.face_moments(0);
+                assert!(part.cache[0].trial_refused((27, true, false)));
+                assert!(part.cache[0].trial_refused((5, false, false)));
+            };
+            let alone = same_mass_asked_either_way(part, true, ask);
+            assert_eq!(alone.is_some(), has_fallback);
+            if has_fallback {
+                let check = part();
+                let _ = check.face_moments(0);
+                assert_eq!(
+                    check.cache[0].mass.get().unwrap().method,
+                    BoundaryMethod::Rectangle(Rectangle::FullPatch)
+                );
+            }
+        }
+    }
+
+    /// When a budget lasts until the mass is taken over in the joint moment pass, then runs out in
+    /// a separate moments retry (forced here by a foot stalling in the moments' first trial), the
+    /// budget names the face and every public measurement of the face and its solid is `None`.
+    #[test]
+    fn a_budget_that_runs_out_in_a_moments_retry_refuses_the_face() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                STALLS_IN_TRIAL.set(0);
+            }
+        }
+        let _reset = Reset;
+        let part = crate::step::read_step(steep_in_v_face(4, 160.0).as_bytes()).unwrap();
+        let fresh = part.fresh_copy();
+        let before = TAKEN.get();
+        STALLS_IN_TRIAL.set(1);
+        let (joint, limit) = count_integration_work(|| fresh.raw_group_integral(0, true, true));
+        STALLS_IN_TRIAL.set(0);
+        assert!(joint.is_none());
+        assert_eq!(TAKEN.get(), before + 1);
+
+        let before = TAKEN.get();
+        STALLS_IN_TRIAL.set(1);
+        let short = part.with_integration_budget(limit);
+        STALLS_IN_TRIAL.set(0);
+        assert_eq!(TAKEN.get(), before + 1);
+
+        let budget = short.integration_budget().unwrap();
+        assert_eq!(budget.limit, limit);
+        assert_eq!(budget.refused, vec![0]);
+        assert!(short.integration_refused(0));
+        assert!(short.face_mass(0).is_none());
+        assert!(short.raw_face_terms(0).is_none());
+        assert!(short.face_moments(0).is_none());
+        assert!(short.solid_mass(0).is_none());
     }
 
     #[test]
