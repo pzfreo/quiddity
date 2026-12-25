@@ -590,13 +590,9 @@ pub struct Part {
     pub(super) measure_trims: std::collections::BTreeMap<usize, Option<(TrimCarrier, RawCurve2d)>>,
     pub(super) measure_uncertainty: std::collections::BTreeMap<usize, f64>,
     pub(super) boundary_policy: super::mass::BoundaryPolicy,
-    /// Only a copy to place a frame by ([`Part::for_frame`]): the walk may cross narrow knot spans.
-    pub(super) only_for_frame: bool,
-    /// Temporary, for 0.7.4 (#858): only recognition's view of a part with a spline face closed
-    /// in one parameter. It reads the trims of such faces as 0.7.3 did, so what recognition sees
-    /// of them, and refuses, is unchanged. To go once recognition in a part's own frame reads as
-    /// much as in the file's axes.
-    pub(super) strips_as_before: bool,
+    /// Only on a copy to place a frame by ([`Part::for_frame`]): the faces, ascending, that are
+    /// walked past the knot cells, as 0.7.3 walked them.
+    pub(super) walked_as_before: Vec<usize>,
     // Sorted public refusals carried into the recognition view.
     pub(super) overlap_refusals: Vec<usize>,
     pub(super) master_deviations: OnceLock<super::mass::EdgeDeviations>,
@@ -675,8 +671,7 @@ impl Part {
             measure_trims: Default::default(),
             measure_uncertainty: Default::default(),
             boundary_policy: Default::default(),
-            only_for_frame: false,
-            strips_as_before: false,
+            walked_as_before: Vec::new(),
             overlap_refusals: Vec::new(),
             master_deviations: OnceLock::new(),
             recognition_view: OnceLock::new(),
@@ -727,8 +722,7 @@ impl Part {
         part.native_faces = self.native_faces.clone();
         part.native_edges = self.native_edges.clone();
         part.boundary_policy = policy;
-        part.only_for_frame = self.only_for_frame;
-        part.strips_as_before = self.strips_as_before;
+        part.walked_as_before = self.walked_as_before.clone();
         part.overlap_refusals = if policy == self.boundary_policy {
             self.overlap_refusals.clone()
         } else {
@@ -762,7 +756,7 @@ impl Part {
             .collect()
     }
 
-    fn needs_recognition_boundaries(&self) -> bool {
+    fn needs_recognition_view(&self) -> bool {
         self.boundary_policy == super::mass::BoundaryPolicy::Master
             && (!self.measure_trims.is_empty()
                 || self.faces.iter().enumerate().any(|(i, face)| {
@@ -772,58 +766,20 @@ impl Part {
                 }))
     }
 
-    /// Whether recognition still has to be given the old reading of a spline face that closes in
-    /// v only, or in one point at a side ([`Part::strips_as_before`]): the faces #858 changes.
-    fn needs_strips_as_before(&self) -> bool {
-        !self.strips_as_before
-            && (0..self.faces.len()).any(|face| {
-                self.faces[face].surface.chart().is_some() && {
-                    let (u, v) = self.face_closed_spans(face);
-                    v.is_finite() && !u.is_finite()
-                        || self.face_collapsed_sides(face) != (None, None)
-                }
-            })
-    }
-
-    fn needs_recognition_view(&self) -> bool {
-        self.needs_recognition_boundaries() || self.needs_strips_as_before()
-    }
-
     /// Geometry with its own recognition caches, for quiddity's inventory and frame.
-    /// Public mass queries on the original part keep their STEP boundary, and read a spline face
-    /// closed in one parameter by its trims ([`Part::strips_as_before`]).
+    /// Public mass queries on the original part keep their STEP boundary.
     #[doc(hidden)]
     pub fn recognition_part(&self) -> &Self {
         if !self.needs_recognition_view() {
             return self;
         }
         self.recognition_view.get_or_init(|| {
-            let mut part = self.copy_with_boundary(self.recognition_policy());
-            part.read_strips_as_before(self);
+            let part = self.copy_with_boundary(super::mass::BoundaryPolicy::Recognition);
             std::sync::Arc::new(match &self.integration_budget {
                 Some(budget) => part.with_integration_budget(budget.limit),
                 None => part,
             })
         })
-    }
-
-    fn recognition_policy(&self) -> super::mass::BoundaryPolicy {
-        if self.needs_recognition_boundaries() {
-            super::mass::BoundaryPolicy::Recognition
-        } else {
-            self.boundary_policy
-        }
-    }
-
-    /// Takes the old reading where *source* needs it, for its integrals' source too.
-    fn read_strips_as_before(&mut self, source: &Self) {
-        if source.needs_strips_as_before() {
-            self.strips_as_before = true;
-            self.integral_origin = source
-                .integral_origin
-                .as_ref()
-                .map(super::mass::IntegralOrigin::for_recognition);
-        }
     }
 
     pub(super) fn recognition_source(&self) -> std::sync::Arc<Self> {
@@ -840,14 +796,10 @@ impl Part {
         if !self.needs_recognition_view() {
             return self;
         }
-        let (policy, before) = (self.recognition_policy(), self.needs_strips_as_before());
-        if policy != self.boundary_policy {
-            self.overlap_refusals = self.public_overlaps();
-        }
+        self.overlap_refusals = self.public_overlaps();
         self.cache = self.faces.iter().map(|_| FaceCache::default()).collect();
         self.net = Default::default();
-        self.boundary_policy = policy;
-        self.strips_as_before |= before;
+        self.boundary_policy = super::mass::BoundaryPolicy::Recognition;
         self.integral_origin = self
             .integral_origin
             .as_ref()
@@ -1191,7 +1143,6 @@ impl Part {
         part.native_faces = native_faces;
         part.native_edges = native_edges;
         part.boundary_policy = self.boundary_policy;
-        part.strips_as_before = self.strips_as_before;
         part.overlap_refusals = self.overlap_refusals.clone();
         part.master_deviations = self.master_deviations.clone();
         part.integration_budget = self.integration_budget.clone();
@@ -1229,21 +1180,16 @@ impl Part {
     /// dimensioning planner still asks for every face's mass (`solid_mass`, through its body
     /// keys) and some faces' areas, but not the higher moments, whose carrying was most of the
     /// move's cost on a trimmed part (#553). Otherwise the recognition view is the moved part itself, and the
-    /// integrals are carried as `transformed_carrying_integrals` carries them. Either way the moved
-    /// part reads spline faces closed in one parameter as recognition does
-    /// ([`Part::strips_as_before`]).
+    /// integrals are carried as `transformed_carrying_integrals` carries them.
     #[doc(hidden)]
     pub fn transformed_for_recognition_view(
         &self,
         placement: &super::step::Placement,
     ) -> Result<Self, super::step::StepError> {
-        let view = self.recognition_part();
-        if view.boundary_policy == self.boundary_policy {
-            return view.transformed_carrying_integrals(placement);
+        if std::ptr::eq(self.recognition_part(), self) {
+            return self.transformed_carrying_integrals(placement);
         }
-        let mut part = self.transformed_geometry(placement)?;
-        part.strips_as_before = view.strips_as_before;
-        Ok(part)
+        self.transformed_geometry(placement)
     }
 
     // Keep native geometry for placed instances so later rigid motions compose their
@@ -1848,30 +1794,6 @@ impl Part {
                 let (u0, u1, v0, v1) = surface.domain();
                 let n = 12;
                 let h = (1e-6 * (u1 - u0), 1e-6 * (v1 - v0));
-                // A side that collapses to a point lies on the domain's boundary, which `holds`
-                // leaves to the edges; a cap closed by no edge there reaches it all the same.
-                let (ends_u, ends_v) = if self.strips_as_before {
-                    Default::default()
-                } else {
-                    crate::mass::collapsed_ends(&f.surface)
-                };
-                let reached = |at: &dyn Fn(f64) -> (f64, f64)| {
-                    (0..64).any(|k| {
-                        let (u, v) = at((k as f64 + 0.5) / 64.0);
-                        domain.contains(u, v)
-                    })
-                };
-                let beside = |c: f64, lo: f64, hi: f64| c + 1e-4 * (lo + hi - 2.0 * c);
-                for u in ends_u.into_iter().flatten() {
-                    if reached(&|t| (beside(u, u0, u1), v0 + (v1 - v0) * t)) {
-                        out.push(f.surface.value(u, v0));
-                    }
-                }
-                for v in ends_v.into_iter().flatten() {
-                    if reached(&|t| (u0 + (u1 - u0) * t, beside(v, v0, v1))) {
-                        out.push(f.surface.value(u0, v));
-                    }
-                }
                 let mut held = Vec::new();
                 for i in 0..=n {
                     for j in 0..=n {
