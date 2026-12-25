@@ -590,9 +590,8 @@ pub struct Part {
     pub(super) measure_trims: std::collections::BTreeMap<usize, Option<(TrimCarrier, RawCurve2d)>>,
     pub(super) measure_uncertainty: std::collections::BTreeMap<usize, f64>,
     pub(super) boundary_policy: super::mass::BoundaryPolicy,
-    /// Only on a copy to place a frame by ([`Part::for_frame`]): the faces, ascending, that are
-    /// walked past the knot cells, as 0.7.3 walked them.
-    pub(super) walked_as_before: Vec<usize>,
+    /// Only a copy to place a frame by ([`Part::for_frame`]): the walk may cross narrow knot spans.
+    pub(super) only_for_frame: bool,
     // Sorted public refusals carried into the recognition view.
     pub(super) overlap_refusals: Vec<usize>,
     pub(super) master_deviations: OnceLock<super::mass::EdgeDeviations>,
@@ -671,7 +670,7 @@ impl Part {
             measure_trims: Default::default(),
             measure_uncertainty: Default::default(),
             boundary_policy: Default::default(),
-            walked_as_before: Vec::new(),
+            only_for_frame: false,
             overlap_refusals: Vec::new(),
             master_deviations: OnceLock::new(),
             recognition_view: OnceLock::new(),
@@ -722,7 +721,7 @@ impl Part {
         part.native_faces = self.native_faces.clone();
         part.native_edges = self.native_edges.clone();
         part.boundary_policy = policy;
-        part.walked_as_before = self.walked_as_before.clone();
+        part.only_for_frame = self.only_for_frame;
         part.overlap_refusals = if policy == self.boundary_policy {
             self.overlap_refusals.clone()
         } else {

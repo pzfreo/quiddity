@@ -342,15 +342,7 @@ fn material_origin(part: &Part) -> Result<(f64, V3), FrameRefusal> {
 pub fn infer_part_frame(part: &Part) -> Result<PartFrame, FrameRefusal> {
     let part = part.recognition_part();
     match frame_of(part) {
-        // Without a plane or a cylinder no copy can have a direction, so none is walked (#862).
-        Err(FrameRefusal::UnmeasuredFace)
-            if part.faces.iter().any(|face| {
-                matches!(
-                    face.surface,
-                    Surface::Plane { .. } | Surface::Cylinder { .. }
-                )
-            }) =>
-        {
+        Err(FrameRefusal::UnmeasuredFace) => {
             let copy = part.for_frame().ok_or(FrameRefusal::UnmeasuredFace)?;
             frame_of(&copy)
         }
