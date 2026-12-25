@@ -267,6 +267,9 @@ impl Part {
         else {
             return None;
         };
+        if self.walks_as_before(face) {
+            return None;
+        }
         let edges = &fc.loops[i].edges;
         // A lens may have only two edges. Both other sides must
         // collapse identically, including every intermediate control.
@@ -720,6 +723,9 @@ impl Part {
         face: usize,
         local: Option<&Surface>,
     ) -> Option<(Surface, f64)> {
+        if self.walks_as_before(face) {
+            return None;
+        }
         let fc = &self.faces[face];
         let Surface::Freeform {
             kind: "BSPLINE",
