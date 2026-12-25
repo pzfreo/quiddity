@@ -36,7 +36,7 @@ draftwright-editor's `npm run showcase:render`.*
 [How it's built](#how-its-built) · [Who uses it](#who-uses-it) · [Contributing](#contributing) ·
 [History](#history)
 
-Status: **0.7.3** (2026-12-16). See [CHANGELOG.md](CHANGELOG.md).
+Status: **0.7.4** (2026-12-26). See [CHANGELOG.md](CHANGELOG.md).
 
 ## Results
 
