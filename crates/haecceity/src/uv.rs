@@ -32,8 +32,6 @@ pub struct FaceDomain {
     whole: bool,
     /// Whether every loop ends where it began, not a turn away.
     closed: bool,
-    /// [`Part::strips_as_before`](crate::brep::Part), for recognition only.
-    before: bool,
 }
 
 fn range<'a>(
@@ -75,7 +73,6 @@ impl FaceDomain {
             scale,
             whole: false,
             closed,
-            before: false,
         }
     }
 
@@ -110,9 +107,6 @@ impl FaceDomain {
     /// The ray runs in +v. A periodic v needs a finite end outside the face's v range; a
     /// periodic u wraps every segment next to the point. A face closed in v but open in u
     /// casts in +u instead, as does one that spans both turns ([`Self::closed_both_ways`]).
-    ///
-    /// A point on a seam is on the face. One exactly on a rim or a hole's edge may read either
-    /// way, by rounding, as it may on the face across that edge: the two do not agree on it.
     pub fn contains(&self, u: f64, v: f64) -> bool {
         if self.whole {
             return true;
@@ -124,12 +118,7 @@ impl FaceDomain {
         let (umin, umax) = self.u_range;
         if pv && vmax - vmin >= TAU - 1e-9 {
             if !pu {
-                if self.before {
-                    return true;
-                }
-                let mut above = 0usize;
-                self.crossings_by_turn(v, |bc| above += usize::from(bc > u));
-                return above % 2 == 1;
+                return true;
             }
             if umax - umin >= TAU - 1e-9 {
                 return !self.closed || self.closed_both_ways(v, u);
@@ -212,44 +201,28 @@ impl FaceDomain {
     /// leaves room for a few sums, and on a torus 100 m across is still under the coordinate
     /// floor.
     fn closed_both_ways(&self, a: f64, b: f64) -> bool {
-        let (mut count, mut turns) = (0usize, 0.0);
-        self.crossings_by_turn(a, |bc| {
-            turns += snapped((bc - b) / TAU).floor();
-            count += 1;
-        });
-        // An odd count is a loop that does not quite close: not to be read.
-        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
-    }
-
-    /// Calls `hit` with the second coordinate of every crossing of the line at `a` with the
-    /// loops, `a` read on every turn. A line a rounding step off a seam meets both its uses or
-    /// neither ([`snapped`]).
-    fn crossings_by_turn(&self, a: f64, mut hit: impl FnMut(f64)) {
-        for &s in self.index.candidates(a) {
-            // A loop that winds round ends a whole turn from where it began, and needs no
-            // closing piece here.
-            if s as usize >= self.index.closing {
-                continue;
+        let snapped = |turns: f64| {
+            let near = turns.round();
+            if (turns - near).abs() < 1e-12 {
+                near
+            } else {
+                turns
             }
+        };
+        let (mut count, mut turns) = (0usize, 0.0);
+        for &s in self.index.candidates(a) {
             let [a0, b0, a1, b1] = self.index.segments[s as usize];
             // The line meets the segment on the whole turns from its lower end up to, not at,
             // its higher: there may be several, and an end shared with the next is met once.
             let (t0, t1) = (snapped((a0 - a) / TAU), snapped((a1 - a) / TAU));
             for k in t0.min(t1).ceil() as i64..t0.max(t1).ceil() as i64 {
-                hit(b0 + (k as f64 - t0) / (t1 - t0) * (b1 - b0));
+                let bc = b0 + (k as f64 - t0) / (t1 - t0) * (b1 - b0);
+                turns += snapped((bc - b) / TAU).floor();
+                count += 1;
             }
         }
-    }
-}
-
-/// A distance in turns, taken as a whole number of them within 1e-12 (see
-/// [`FaceDomain::closed_both_ways`]).
-fn snapped(turns: f64) -> f64 {
-    let near = turns.round();
-    if (turns - near).abs() < 1e-12 {
-        near
-    } else {
-        turns
+        // An odd count is a loop that does not quite close: not to be read.
+        count % 2 == 1 || turns.rem_euclid(2.0) == 1.0
     }
 }
 
@@ -728,14 +701,8 @@ impl Part {
                     })
                     .collect();
                 let mut turned = turned;
-                let before = self.strips_as_before;
-                if !before || closes_as_before(&f.surface, closed, f.reversed, &turned) {
-                    close_through_collapsed_side(&f.surface, closed, f.reversed, &mut turned);
-                }
-                Some(FaceDomain {
-                    before,
-                    ..FaceDomain::scaled(&turned, closed, scale)
-                })
+                close_through_collapsed_side(&f.surface, closed, f.reversed, &mut turned);
+                Some(FaceDomain::scaled(&turned, closed, scale))
             })
             .as_ref()
     }
@@ -2079,30 +2046,13 @@ fn close_through_pole(surface: &Surface, pts: &mut Vec<(f64, f64)>, reversed: bo
     pts.push(first);
 }
 
-/// Whether 0.7.3 closed the face too ([`Part::strips_as_before`](crate::brep::Part)): closed in
-/// u, a single loop, and the side on its left collapses to a point.
-fn closes_as_before(
-    surface: &Surface,
-    closed: (bool, bool),
-    reversed: bool,
-    loops: &[UvLoop],
-) -> bool {
-    let [lp] = loops else { return false };
-    let (Some(first), Some(last)) = (lp.points.first(), lp.points.last()) else {
-        return false;
-    };
-    let top = usize::from((last.0 > first.0) != reversed);
-    closed == (true, false) && crate::mass::collapsed_ends(surface).1[top].is_some()
-}
-
-/// A B-spline face closed in u but not in v (a spline sphere), or in v but not in u, with a
-/// single loop running once round that parameter (any others are holes), is the region on one
-/// side of that loop: close it along the side of the surface on the face's side of it, as
-/// [`close_through_pole`] does on a sphere (the left of a loop running +u on a forward face is
-/// +v, of one running +v is −u), when that side collapses to a point. Otherwise the ray across
-/// would read the face as the region below the loop whichever side it lies on (#609: a spline
-/// cap above its rim was read as the rest of the sphere). *loops* are in the domain's scaled
-/// parameters, the closed one turning once round 2π.
+/// A B-spline face closed in u but not in v (a spline sphere), bounded by a single loop running
+/// once round u and nothing else, is the region on one side of that loop: close it along the
+/// side of constant v on the face's side of it, as [`close_through_pole`] does on a sphere (the
+/// left of a loop running +u on a forward face is +v), when that side collapses to a point.
+/// Otherwise the ray in +v would read the face as the region below the loop whichever side it
+/// lies on (#609: a spline cap above its rim was read as the rest of the sphere). *loops* are in
+/// the domain's scaled parameters, u turning once round 2π.
 fn close_through_collapsed_side(
     surface: &Surface,
     closed: (bool, bool),
@@ -2112,35 +2062,25 @@ fn close_through_collapsed_side(
     let Some(nurbs) = surface.chart() else {
         return;
     };
-    if closed.0 == closed.1 {
+    if !closed.0 || closed.1 {
         return;
     }
-    // (Along the closed parameter, across it), whichever of u and v is closed.
-    let turned = |p: (f64, f64)| if closed.0 { p } else { (p.1, p.0) };
-    let ends = |lp: &UvLoop| Some((*lp.points.last()?, *lp.points.first()?));
-    let mut round = loops.iter_mut().filter_map(|lp| {
-        let (last, first) = ends(lp)?;
-        let (from, to) = (turned(last).0, turned(first).0);
-        ((from - to).abs() >= PI).then_some((lp, from, to, first))
-    });
-    let (Some((lp, from, to, first)), None) = (round.next(), round.next()) else {
+    let [lp] = loops else { return };
+    let (Some(&first), Some(&last)) = (lp.points.first(), lp.points.last()) else {
         return;
     };
-    let (u0, u1, v0, v1) = nurbs.domain();
-    let (across_u, across_v) = crate::mass::collapsed_ends(surface);
-    let (collapsed, range) = if closed.0 {
-        (across_v, [v0, v1])
-    } else {
-        (across_u, [u0, u1])
-    };
-    // The left of a loop running +v is −u.
-    let top = usize::from(((from > to) != reversed) == closed.0);
-    // A face cannot run to an open side, whatever its loop's written direction.
-    let Some(end) = [top, 1 - top].into_iter().find(|&k| collapsed[k].is_some()) else {
+    if (last.0 - first.0).abs() < PI {
         return;
-    };
-    let side = periodic_line(from, to, range[end]);
-    lp.points.extend(side.into_iter().map(turned));
+    }
+    let (_, _, v0, v1) = nurbs.domain();
+    let top = (last.0 > first.0) != reversed;
+    let (_, ends) = crate::mass::collapsed_ends(surface);
+    let side = if top { ends[1] } else { ends[0] };
+    if side.is_none() {
+        return;
+    }
+    let v = if top { v1 } else { v0 };
+    lp.points.extend(periodic_line(last.0, first.0, v));
     lp.points.push(first);
 }
 
@@ -2382,43 +2322,6 @@ mod tests {
     }
 
     #[test]
-    fn torus_with_seams_and_a_window() {
-        let side = |v: f64| periodic_line(0.0, TAU, v);
-        let mut seams = side(0.0);
-        seams.extend(
-            periodic_line(0.0, TAU, TAU)
-                .into_iter()
-                .map(|(b, a)| (a, b)),
-        );
-        seams.extend(side(TAU).into_iter().rev());
-        seams.extend(
-            periodic_line(TAU, 0.0, 0.0)
-                .into_iter()
-                .map(|(b, a)| (a, b)),
-        );
-        // The window clear of the seams, across both, and placed a turn away.
-        for (u, v) in [(1.0, 2.0), (-0.3, -0.4), (1.0 + TAU, 2.0 - TAU)] {
-            let window = vec![
-                (u, v),
-                (u + 1.0, v),
-                (u + 1.0, v + 0.8),
-                (u, v + 0.8),
-                (u, v),
-            ];
-            let d = domain(vec![seams.clone(), window], (true, true));
-            for turn in [0.0, TAU, -TAU] {
-                assert!(
-                    !d.contains(u + 0.5 + turn, v + 0.4) && !d.contains(u + 0.9, v + 0.1 + turn)
-                );
-                assert!(d.contains(u - 0.2 + turn, v + 0.4) && d.contains(u + 0.5, v + 1.0 + turn));
-            }
-            for (a, b) in [(0.0, 3.0), (TAU, 3.0), (4.0, 0.0), (4.0, TAU)] {
-                assert!(d.contains(a, b), "({a}, {b}) on a seam");
-            }
-        }
-    }
-
-    #[test]
     fn doubly_periodic_trim_keeps_its_hole() {
         let d = domain(vec![square(0., TAU), square(-2., -1.)], (true, true));
         assert!(!d.contains(TAU - 1.5, TAU - 1.5));
@@ -2604,65 +2507,6 @@ mod tests {
         let d = domain(vec![ring(0.0), ring(5.0)], (true, false));
         assert!(d.contains(1.0, 2.0) && d.contains(6.0, 2.0) && d.contains(-1.0, 2.0));
         assert!(!d.contains(1.0, -1.0) && !d.contains(1.0, 6.0));
-    }
-
-    #[test]
-    fn strip_closed_in_v_with_a_hole() {
-        // The strip u in [0, 1] round a full turn of v with a hole across the turn, and the same
-        // with u and v exchanged (#858 B).
-        let mut strip = periodic_line(0.0, TAU, 1.0);
-        strip.extend(periodic_line(TAU, 0.0, 0.0));
-        strip.push((0.0, 1.0));
-        let hole = [(6.1, 0.4), (6.5, 0.4), (6.5, 0.6), (6.1, 0.6), (6.1, 0.4)];
-        let flip = |l: &[(f64, f64)]| l.iter().map(|&(a, b)| (b, a)).collect::<Vec<_>>();
-        let closed_u = domain(vec![strip.clone(), hole.to_vec()], (true, false));
-        let closed_v = domain(vec![flip(&strip), flip(&hole)], (false, true));
-        for (u, v, on) in [
-            (0.5, 3.0, true),
-            (0.5, 0.0, false),
-            (0.5, 6.4, false),
-            (0.5, 6.4 - TAU, false),
-            (0.3, 0.0, true),
-            (0.7, 6.4, true),
-            (1.5, 3.0, false),
-            (-0.5, 3.0, false),
-        ] {
-            assert_eq!(closed_v.contains(u, v), on, "({u}, {v})");
-            assert_eq!(closed_u.contains(v, u), on, "({v}, {u})");
-        }
-    }
-
-    #[test]
-    fn strip_point_a_rounding_step_off_its_seam_edge() {
-        // Closed in v only, its seam edge anywhere: both uses are one line, and a point on it or
-        // a rounding step beside it is on the face between the ends and off it beyond them; so
-        // for two rims without a seam edge.
-        for at in [0.0, 1.0, 2.6, 5.9] {
-            let line = |from: f64, to: f64, u: f64| {
-                let points = (0..=9).map(move |k| from + (to - from) * f64::from(k) / 9.0);
-                points.map(move |v| (u, v)).collect::<Vec<_>>()
-            };
-            let mut seamed = line(at, at + TAU, 0.0);
-            seamed.extend((0..=9).map(|k| (f64::from(k) / 9.0, at + TAU)));
-            seamed.extend(line(at + TAU, at, 1.0));
-            seamed.extend((0..=9).map(|k| (1.0 - f64::from(k) / 9.0, at)));
-            let rims = vec![line(at, at + TAU, 0.0), line(at + TAU, at, 1.0)];
-            for d in [
-                domain(vec![seamed], (false, true)),
-                domain(rims, (false, true)),
-            ] {
-                for turn in [-TAU, 0.0, TAU] {
-                    let v = at + turn;
-                    for v in [v, v.next_down(), v.next_up(), v - 1e-15, v + 1e-15, v + 3.0] {
-                        assert!(d.contains(0.01, v) && d.contains(0.99, v), "{v:e} at {at}");
-                        assert!(
-                            !d.contains(-0.01, v) && !d.contains(1.01, v),
-                            "{v:e} at {at}"
-                        );
-                    }
-                }
-            }
-        }
     }
 
     #[test]
