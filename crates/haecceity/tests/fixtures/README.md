@@ -660,6 +660,28 @@ Made for this repository, by the scripts of the review of #815:
 - `thin_fin_moments_lose_a_strip.step.gz`, `thin_fold_quarter_turn.step.gz`, `tube_rims_miss_closing.step.gz`, `thin_hairpin_far_away.step.gz` — a fin 0.02 mm thick on a trimmed skin, a quarter turn of a fold 0.01 mm wide, a tube whose surface misses closing by 1e-8 mm, and a hairpin 0.03 mm thick, 400 mm from the origin. Made for these tests.
 - `thin_fold_five_flats.step`, `thin_skin_smooth_bends.step`, `thin_hairpin_in_one_span.step` — a closed skin of five flat pieces 0.011 mm apart, a smooth one 0.9 mm thick and a hairpin 0.6 mm thick of one knot span, each between two flat caps whose edges run beside the skin's own. Written from random dimensions by a Python script.
 
+## Spline sides closed in v, and in u
+
+`elliptic_bar_closed_v.step` and `bored_dome_closed_v.step`, with their `_u` controls (the same
+surface with u and v exchanged), are original Quiddity fixtures under Apache-2.0, written from
+dimensions by a standard-library Python script. The bar has semi-axes 20 and 12 and height 40;
+its side is one rational B-spline surface that runs 10 mm past both ends, has its seam edge a
+quarter turn from the surface's own seam, and is cut by a pocket x > 8, |y| < 3, 15 < z < 25.
+The dome is z = 30 (1 - (x² + y²)/225) above z = 0, with a round bore of radius 4 at x = 6
+right through it; its side runs past the rim, has no seam edge, and closes to a point at the top.
+
+`torus_pocket_seams.step`, from the bar's script, is a torus (radii 30 and 10) with its two seam
+edges and a pocket from u = 1 to 1.7 and v = 0.6 to 1.5 down to tube radius 6.
+
+`quarter_disc_senses_reversed.step` is an original Quiddity fixture under Apache-2.0, written from
+dimensions by a standard-library Python script: a quarter disc of radius 13 and height 8 whose
+top edge carries a fillet of radius 3, a torus face. Every loop is right and every face's
+`same_sense` is wrong, so the import has to repair the shell.
+
+`boss_rounded_no_seam.step` (#853) is an original Quiddity fixture under Apache-2.0, written from
+dimensions by a standard-library Python script: a boss of radius 8 and height 10 whose top edge is
+rounded at 2 by one rational B-spline patch closed in v, with two circles as rims and no seam edge.
+
 ## Conic prisms and a ball with no edges
 
 `tests/conic_prisms.rs` works their volumes out by hand.

@@ -5,6 +5,8 @@
 mod common;
 
 use haecceity::classify::{Classifier, State};
+use haecceity::cloud::FaceProbe;
+use haecceity::rays::RayCaster;
 use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
 
@@ -188,4 +190,129 @@ fn a_surface_model_beside_the_solid_bounds_no_material() {
     assert_eq!(part.faces.len(), 2);
     assert_eq!(part.faces.iter().filter(|f| f.solid.is_none()).count(), 1);
     assert_eq!(Classifier::new(&part).classify([0.0, 0.0, 0.0]), State::In);
+}
+
+/// A spline side closed in v is trimmed across u (#858 B): material past the face's ends, or in
+/// a hole through it, is not on the face. Each solid is checked against its formula, as is its
+/// control with u and v exchanged.
+#[test]
+fn spline_side_closed_in_v_ends_at_its_edges() {
+    type Inside = fn([f64; 3]) -> bool;
+    let bar: Inside = |[x, y, z]| {
+        let pocket = x > 8.0 && y.abs() < 3.0 && z > 15.0 && z < 25.0;
+        (x / 20.0).powi(2) + (y / 12.0).powi(2) < 1.0 && z > 0.0 && z < 40.0 && !pocket
+    };
+    let dome: Inside = |[x, y, z]| {
+        z > 0.0 && z < 30.0 * (1.0 - (x * x + y * y) / 225.0) && (x - 6.0).hypot(y) > 4.0
+    };
+    // Each solid's box, and points off its side with their distances from it: the pocket's side
+    // edges x = 20 sqrt(1 - 9/144) are 3 to each side of the mouth's middle.
+    let gap = 20.0 * (1.0 - (1.0_f64 - 0.0625).sqrt());
+    let bar_far = [
+        ([20.0, 0.0, 45.0], 5.0),
+        ([20.0, 0.0, -7.0], 7.0),
+        ([20.0, 0.0, 20.0], gap.hypot(3.0)),
+    ];
+    let dome_far = [([0.0, 15.0, -4.0], 4.0)];
+    for (name, inside, lo, hi, far) in [
+        (
+            "elliptic_bar",
+            bar,
+            [-20.0, -12.0, 0.0],
+            [20.0, 12.0, 40.0],
+            &bar_far[..],
+        ),
+        (
+            "bored_dome",
+            dome,
+            [-15.0, -15.0, 0.0],
+            [15.0, 15.0, 30.0],
+            &dome_far[..],
+        ),
+    ] {
+        for closed in ["v", "u"] {
+            let file = format!("tests/fixtures/{name}_closed_{closed}.step");
+            let part = read_step_file(std::path::Path::new(&file)).unwrap();
+            let b = part.bounds();
+            for k in 0..3 {
+                assert!(
+                    (b.min[k] - lo[k]).abs() < 1e-6 && (b.max[k] - hi[k]).abs() < 1e-6,
+                    "{file}: {b:?}"
+                );
+            }
+            let probe = FaceProbe::new(&part, 0);
+            for &(p, d) in far {
+                let found = probe.distance(p);
+                assert!(
+                    (found - d).abs() < 1e-6,
+                    "{file}: {found} from {p:?}, not {d}"
+                );
+            }
+            let classifier = Classifier::for_solid(&part, 0);
+            let rays = RayCaster::for_solid(&part, 0);
+            let along = haecceity::geom::unit([0.6, -0.5, 0.62]).unwrap();
+            let around = haecceity::geom::Bounds {
+                min: [lo[0] - 5.0, lo[1] - 5.0, -12.0],
+                max: [hi[0] + 5.0, hi[1] + 5.0, hi[2] + 12.0],
+            };
+            for p in common::sample_points(&around, 400, 858) {
+                let state = classifier.classify(p);
+                let wrong = if inside(p) { State::Out } else { State::In };
+                assert!(state != wrong, "{file}: {p:?} is {state:?}");
+                let crossings = rays.crossing_count(p, along, 200.0);
+                assert!(
+                    crossings.is_none_or(|n| (n % 2 == 1) == inside(p)),
+                    "{file}: {crossings:?} crossings from {p:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A torus face cut along its two seams spans a whole turn both ways, and a pocket in it is a
+/// hole (#858).
+#[test]
+fn torus_with_two_seams_and_a_pocket() {
+    let around = haecceity::geom::Bounds {
+        min: [-42.0, -42.0, -12.0],
+        max: [42.0, 42.0, 12.0],
+    };
+    let mut points = common::sample_points(&around, 400, 858);
+    let at = |u: f64, v: f64, r: f64| {
+        let l = 30.0 + r * v.cos();
+        [l * u.cos(), l * u.sin(), r * v.sin()]
+    };
+    for k in 0..200 {
+        let t = (f64::from(k) + 0.5) / 200.0;
+        points.push(at(1.0 + 0.7 * t, 0.65 + 0.8 * (7.3 * t).fract(), 9.0));
+        points.push(at(6.2 * t, 6.2 * (7.3 * t).fract(), 9.0));
+    }
+    let inside = |[x, y, z]: [f64; 3]| {
+        let (u, l) = (y.atan2(x), x.hypot(y) - 30.0);
+        let (v, r) = (z.atan2(l), l.hypot(z));
+        r < 10.0 && !(r > 6.0 && u > 1.0 && u < 1.7 && v > 0.6 && v < 1.5)
+    };
+    let part = read_step_file(std::path::Path::new(
+        "tests/fixtures/torus_pocket_seams.step",
+    ))
+    .unwrap();
+    let classifier = Classifier::for_solid(&part, 0);
+    let along = haecceity::geom::unit([0.6, -0.5, 0.62]).unwrap();
+    for &p in &points {
+        let right = if inside(p) { State::In } else { State::Out };
+        assert_eq!(classifier.classify(p), right, "{p:?}");
+        let crossings = classifier.rays().crossing_count(p, along, 200.0);
+        assert!(
+            crossings.is_none_or(|n| (n % 2 == 1) == inside(p)),
+            "{crossings:?} crossings from {p:?}"
+        );
+    }
+    // Over the skin (face 0), and over the middle of the pocket's mouth: the nearest point of the
+    // mouth there is on its edges at v = 0.6 and 1.5, 0.45 rad away on a circle of radius 10.
+    let probe = FaceProbe::new(&part, 0);
+    let over = probe.distance(at(4.0, 4.0, 12.0));
+    assert!((over - 2.0).abs() < 1e-9, "{over}");
+    let mouth = probe.distance(at(1.35, 1.05, 10.0));
+    let want = 20.0 * 0.225f64.sin();
+    assert!((mouth - want).abs() < 1e-6, "{mouth}, not {want}");
 }
