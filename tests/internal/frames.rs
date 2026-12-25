@@ -985,6 +985,52 @@ fn faces_crumpled_inside_leave_the_part_its_frame() {
     assert!(part.face_mass(1).is_none());
 }
 
+/// A column under a lid with open corners, with a spline in place of each plane, has nothing to take
+/// a direction from. No copy is walked for its frame then: the caller's budget would refuse that
+/// walk, and say so.
+#[test]
+fn a_part_without_a_plane_or_cylinder_walks_no_copy_for_a_frame() {
+    use quiddity::kernel::{brep::Part, geom::Surface, nurbs::NurbsSurface};
+    let path = common::fixtures().join("open_corners_warped_lid.step");
+    let column = quiddity::read_step_file(&path).unwrap();
+    let (mut faces, knots) = (column.faces, vec![-100., -100., 100., 100.]);
+    for face in &mut faces {
+        let Surface::Plane { frame } = face.surface else {
+            continue;
+        };
+        let at =
+            |u: f64, v: f64| [0, 1, 2].map(|i| frame.origin[i] + u * frame.x[i] + v * frame.y[i]);
+        let points = [-100., 100.]
+            .map(|u| vec![at(u, -100.), at(u, 100.)])
+            .to_vec();
+        let weights = vec![vec![1.; 2]; 2];
+        let sheet = NurbsSurface::new(1, 1, points, weights, knots.clone(), knots.clone());
+        face.surface = Surface::Freeform {
+            surface: Box::new(sheet.unwrap()),
+            kind: "BSPLINE",
+        };
+    }
+    let part = Part::new(faces, column.edges, column.solids);
+    let part = part.recognition_part();
+    // Only the lid is left without an area, and a copy could be walked.
+    assert!(part.face_mass(0).is_none());
+    assert!((1..part.faces.len()).all(|face| part.face_mass(face).is_some()));
+    let copy = part.for_frame().unwrap();
+    assert!(copy.face_mass(0).is_some());
+    let work = copy.with_integration_budget(u64::MAX);
+    let work = work.integration_budget().unwrap().work.clone();
+    let others = *work[1..].iter().max().unwrap();
+    assert!(work[0] > others, "{work:?}");
+    let bounded = part.with_integration_budget(others);
+    assert!(bounded.integration_budget().unwrap().refused.is_empty());
+    for part in [part, &bounded] {
+        assert_eq!(
+            infer_part_frame(part).unwrap_err(),
+            FrameRefusal::UnmeasuredFace
+        );
+    }
+}
+
 /// The search for a point on the folded floor stalls (#815). 0.7.3 took its area from the walk all
 /// the same, and put the frame of this prism a quarter of its size off its centre: it gets none.
 #[test]
