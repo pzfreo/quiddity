@@ -967,6 +967,24 @@ fn a_lid_with_open_corners_leaves_the_part_its_frame() {
     }
 }
 
+/// Both splines of this block are crumpled inside, though their edges meet exactly. The upper one
+/// is a whole net, the lower one a strip of a net that closes round below the block. Neither has an
+/// area, as the grid of their knots can't resolve the folds. Both are walked for the frame.
+#[test]
+fn faces_crumpled_inside_leave_the_part_its_frame() {
+    let path = common::fixtures().join("crumpled_inside_block.step");
+    let part = quiddity::read_step_file(&path).unwrap();
+    nothing_measured(&part);
+    assert!(part.face_mass(1).is_none() && part.face_moments(1).is_none());
+    let frame = infer_part_frame(&part).unwrap();
+    // Integrated from the control points in fractions, outside haecceity. With flat faces it would
+    // be 0.004 and 0.007 mm off in x and z.
+    let centre = [29.995833927148, 15.000036901342, 0.007495868553];
+    assert!(largest_difference(frame.origin, centre) < 1e-9, "{frame:?}");
+    nothing_measured(&part);
+    assert!(part.face_mass(1).is_none());
+}
+
 /// The search for a point on the folded floor stalls (#815). 0.7.3 took its area from the walk all
 /// the same, and put the frame of this prism a quarter of its size off its centre: it gets none.
 #[test]
