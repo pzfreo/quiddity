@@ -997,22 +997,42 @@ impl<'a> Chart<'a> {
             loop {
                 let us = grid_params(self.knots_u, self.degree_u, per_span[0]);
                 let vs = grid_params(self.knots_v, self.degree_v, per_span[1]);
-                let points: Vec<Vec<V3>> = us
-                    .iter()
-                    .map(|&u| vs.iter().map(|&v| self.value(u, v)).collect())
-                    .collect();
+                // Neighbouring cells share their edges' midpoints, so each is evaluated once; the
+                // point evaluator reuses a row's basis and keeps `value`'s arithmetic.
+                let mut exact = SurfacePointEvaluation::new(self.net);
+                let mut rows = |us: &[f64], vs: &[f64]| -> Vec<Vec<V3>> {
+                    us.iter()
+                        .map(|&u| {
+                            vs.iter()
+                                .map(|&v| match self.offset {
+                                    Some(_) => self.value(u, v),
+                                    None => exact.value(u, v),
+                                })
+                                .collect()
+                        })
+                        .collect()
+                };
+                let halfway =
+                    |t: &[f64]| -> Vec<f64> { t.windows(2).map(|w| 0.5 * (w[0] + w[1])).collect() };
+                let (ums, vms) = (halfway(&us), halfway(&vs));
+                let points = rows(&us, &vs);
+                let (along_u, along_v, centre) =
+                    (rows(&ums, &vs), rows(&us, &vms), rows(&ums, &vms));
+                let mid = |a: V3, b: V3| geom::scale(geom::add(a, b), 0.5);
                 let mut worst = [0.0f64; 3];
                 let deviation: Vec<Vec<f64>> = (0..us.len() - 1)
                     .map(|i| {
                         (0..vs.len() - 1)
                             .map(|j| {
-                                let quad = [
-                                    points[i][j],
-                                    points[i + 1][j],
-                                    points[i + 1][j + 1],
-                                    points[i][j + 1],
+                                let (a, b) = (points[i][j], points[i + 1][j]);
+                                let (c, e) = (points[i + 1][j + 1], points[i][j + 1]);
+                                let d = [
+                                    geom::dist(along_u[i][j], mid(a, b))
+                                        .max(geom::dist(along_u[i][j + 1], mid(c, e))),
+                                    geom::dist(along_v[i + 1][j], mid(b, c))
+                                        .max(geom::dist(along_v[i][j], mid(e, a))),
+                                    geom::dist(centre[i][j], mid(a, c)),
                                 ];
-                                let d = self.deviation([us[i], us[i + 1], vs[j], vs[j + 1]], &quad);
                                 (0..3).for_each(|k| worst[k] = worst[k].max(d[k]));
                                 d[0].max(d[1]).max(d[2])
                             })
@@ -2459,6 +2479,40 @@ mod tests {
             let fu = geom::scale(geom::sub(s.value(u + h, v), s.value(u - h, v)), 0.5 / h);
             let fv = geom::scale(geom::sub(s.value(u, v + h), s.value(u, v - h)), 0.5 / h);
             assert!(geom::dist(su, fu) < 1e-6 && geom::dist(sv, fv) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn seed_grid_matches_direct_evaluation_bit_for_bit() {
+        for s in [quarter_cylinder(), thin_arc_strip()] {
+            let s = s.chart();
+            let g = s.grid();
+            for (i, &u) in g.us.iter().enumerate() {
+                for (j, &v) in g.vs.iter().enumerate() {
+                    assert_eq!(
+                        g.points[i][j].map(f64::to_bits),
+                        s.value(u, v).map(f64::to_bits),
+                        "point {i}, {j}"
+                    );
+                }
+            }
+            for i in 0..g.us.len() - 1 {
+                for j in 0..g.vs.len() - 1 {
+                    let quad = [
+                        g.points[i][j],
+                        g.points[i + 1][j],
+                        g.points[i + 1][j + 1],
+                        g.points[i][j + 1],
+                    ];
+                    let cell = [g.us[i], g.us[i + 1], g.vs[j], g.vs[j + 1]];
+                    let direct = s.deviation(cell, &quad).into_iter().fold(0.0, f64::max);
+                    assert_eq!(
+                        g.deviation[i][j].to_bits(),
+                        direct.to_bits(),
+                        "cell {i}, {j}"
+                    );
+                }
+            }
         }
     }
 
