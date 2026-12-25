@@ -1499,7 +1499,8 @@ wrong, taken without the strips that close the shell. And a spline face that has
 for example because of a very narrow knot span, of edges that don't quite meet at a corner, or of folds inside it,
 is integrated in a simpler way to place the frame, if no face of the solids other than splines lacks an area
 (#862). The part still gets no frame where the search for a point on the face stalls, or where that simpler
-integral isn't resolved, as on some narrow folds.
+integral isn't resolved. So some folded faces, narrow ones above all, still leave the part without the frame 0.7.3
+gave it, even where that frame was right.
 The origin is then as good as 0.7.3's: it can be slightly off, by a few thousandths of the part's size where
 layers of the face lie closer together than the file's stated accuracy. It may depend on the edge the face's
 outline starts with, and is not a measured centre of mass. It is published as the frame's `origin` and is the origin
