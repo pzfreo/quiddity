@@ -47,3 +47,10 @@ clap = { version = "4.6.1", features = ["derive"] }
 haecceity = { path = "crates/haecceity", version = "=0.7.3", default-features = false, features = ["manifest"] }
 tempfile = "3"
 libc = "0.2"
+
+# Local edit-and-test builds (tools/quick_test.py): release's optimisation, but only the changed
+# parts are rebuilt. Its output is checked against release's; CI and releases use release.
+[profile.fast]
+inherits = "release"
+incremental = true
+codegen-units = 256
