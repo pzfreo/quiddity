@@ -389,7 +389,7 @@
     "tests/fixtures/correspondence/symmetric_tie.old.step.gz": "651acb88485dd90f2fb3b8a980a3687042c2d4cab9bdf5cf659a3fa943e8f88e",
     "tests/fixtures/countersink_split_by_slot.step": "7e29906d0a4c9ec3089790a3fe11f062ce3b75aa564a6d341258c2eb48056b12",
     "tests/fixtures/countersink_two_face.step.gz": "0e6528f6256e1e0f74a81fcaa1e603db3f9a6ba1189a20c6a61bd75023a78a91",
-    "tests/fixtures/crumpled_inside_block.step": "3853302c336aea754a2f85d7de80b08a32153e0f81a7188b6e215ce1bc31c71f",
+    "tests/fixtures/crumpled_inside_block.step": "beb733496ea0e6ce2d878f65ba7b5d482e0e102762e64448ac4c460140d9befd",
     "tests/fixtures/diff_end_recesses.step": "e9796ea08fede27244c14d42e14482781e3e0d2c126f91a62b85151d89f98c29",
     "tests/fixtures/edge_breaks/README.md": "f19e8069b7ed414b937ec71feb8920aca66d016f437cc589ada7e4cc8eccc12c",
     "tests/fixtures/edge_breaks/bicone.step": "a4d0773318aaf67efdbf4bc988d0f3d5f4d7fbd9d304de088fae5300d866a6df",
@@ -918,7 +918,7 @@
     "tests/fixtures/spoked_rim.step.gz": "37c9bad4d8dde0d140fec055557f8aa9e2d7e1f5d03e1e9ba822d90be8ce60c9",
     "tests/fixtures/spotface_outer_steps.step": "57d97bd5afeaae6b7bfe84b70fd96c49419f3a2c1ee71904429d86db8f1e70da",
     "tests/fixtures/stack.step": "1da640ef610f52637a8b898c744b44ac84b6d1051960f81437bc06a3448eaf38",
-    "tests/fixtures/stalled_foot_prism.step": "a153376f7d9f781901049ef733bf1bcff52a3b900b94c8ed2cd84f87925a25ac",
+    "tests/fixtures/stalled_foot_prism.step": "2849e4a55b9fd0a1296117783fa68b92126fe01a908e9697a16269761665618e",
     "tests/fixtures/stock_envelope.README.md": "e069cd1152d72f25b0fff132b6692f7b049b32cb510031f96ebcacc8923300ca",
     "tests/fixtures/stock_envelope_housing.step.gz": "59dabaa67ed0d4a8fa9863c0e4d48451114dd288754825daca12702c0614d94c",
     "tests/fixtures/stock_envelope_pad_allround.step.gz": "f4cd0be8cf5875fbb528e3711dd9352104154e8194ca06a10e96345eb17612e4",
@@ -994,5 +994,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "6f72c51d971c5879e488bfcc641f1d116f8e4cba"
+  "source_commit": "2cdd80c49b06d789590a58cda510bf98932fc803"
 }
