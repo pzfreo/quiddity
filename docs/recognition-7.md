@@ -68,7 +68,7 @@ differ from `solid_volumes[i]` on shells with small gaps.
 
 The version 6 document has a note on this under
 [Unmeasured faces](recognition-6.md#unmeasured-faces-for-303). It is new in 0.7.4 and applies to
-recognition/7: how the frame is placed over a face with a very narrow knot span (#862).
+recognition/7: how the frame is placed over a spline face that has no area (#862).
 
 ## Reading saved results
 
