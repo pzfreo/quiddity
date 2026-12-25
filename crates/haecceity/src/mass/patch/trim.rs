@@ -464,38 +464,35 @@ fn isoparametric(c: &Curve) -> bool {
 }
 
 impl Part {
-    /// A copy whose frame stands in for the part's where only the knot cells keep spline faces from
-    /// being measured (#862), by a narrow span or by edges that don't quite meet: there the copy
-    /// walks the face all the same, but refuses it where a foot stalls at a fold. Its area can be
-    /// wrong there and can depend on the edge a loop starts at, so nothing but the frame may be
-    /// taken from it. Only planes and cylinders vote for a frame's axes: such a face moves its
-    /// origin, and at a near tie the sense of an axis. `None` where every face has a mass, or where
-    /// a face of the solids that is no spline has none.
+    /// A copy whose frame stands in for the part's where only a narrow knot span keeps a face from
+    /// being measured (#862): there the copy walks the face all the same. What it measures can
+    /// depend on the edge a loop starts at, so nothing but the frame may be taken from it. `None`
+    /// where the part has no such face, or where another face of its solids has no mass either.
     /// An integration budget holds for each face of the copy too, but the part's
     /// [`Part::integration_budget`] does not count the copy's work.
     #[doc(hidden)]
     pub fn for_frame(&self) -> Option<Part> {
-        let mut faces: Vec<usize> = self.solids.iter().flat_map(|s| &s.faces).copied().collect();
-        faces.sort_unstable();
-        faces.dedup();
-        faces.retain(|&face| self.raw_face_terms(face).is_none());
-        let spline = |&face: &usize| self.faces[face].surface.chart().is_some();
-        if faces.is_empty() || !faces.iter().all(spline) {
+        let unmeasured = |&face: &usize| self.raw_face_terms(face).is_none();
+        let narrow = |&face: &usize| {
+            matches!(&self.faces[face].surface, Surface::Freeform { surface, .. } if has_narrow_band(surface))
+                && self.declared_boundary(face).is_none()
+        };
+        let faces: Vec<_> = (0..self.faces.len())
+            .filter(|face| narrow(face) && unmeasured(face))
+            .collect();
+        let mut others = self.solids.iter().flat_map(|solid| &solid.faces);
+        if faces.is_empty() || others.any(|face| !faces.contains(face) && unmeasured(face)) {
             return None;
         }
         let mut copy = self.copy_integral_source();
-        for &face in &faces {
+        copy.only_for_frame = true;
+        for face in faces {
             copy.cache[face] = Default::default();
         }
-        copy.walked_as_before = faces;
         Some(match self.integration_budget() {
             Some(budget) => copy.with_integration_budget(budget.limit),
             None => copy,
         })
-    }
-
-    pub(in crate::mass) fn walks_as_before(&self, face: usize) -> bool {
-        self.walked_as_before.binary_search(&face).is_ok()
     }
 
     pub(in crate::mass) fn trim_grid(
@@ -512,15 +509,12 @@ impl Part {
         else {
             return None;
         };
-        if self.walks_as_before(face)
-            || !eligible(s)
-            || fc.loops.is_empty()
-            || fc.loops.iter().any(|lp| lp.edges.is_empty())
-        {
+        if !eligible(s) || fc.loops.is_empty() || fc.loops.iter().any(|lp| lp.edges.is_empty()) {
             return None;
         }
         let guarded = || {
-            has_narrow_band(s).then(|| Grid {
+            let guarded = boundary.is_some() || !self.only_for_frame;
+            (guarded && has_narrow_band(s)).then(|| Grid {
                 rim: if boundary.is_none() {
                     rim::Rim::checked(self, face, s)
                 } else {
