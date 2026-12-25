@@ -787,17 +787,19 @@ fn assert_bar_frame(frame: &PartFrame, at: &Placement) {
     );
 }
 
+/// Face 0 has no area and the solid no volume, centre, inertia or body key.
+fn nothing_measured(part: &quiddity::kernel::brep::Part) {
+    assert!(part.face_mass(0).is_none() && part.face_moments(0).is_none());
+    assert!(part.face_projected_moments(0, [0., 0., 1.]).is_none());
+    assert!(part.solid_mass(0).is_none() && part.solid_mass_open_ok(0).is_none());
+    assert!(part.solid_mass_for_key(0).is_none() && part.solid_inertia(0).is_none());
+    assert!(part.volume_centroid().is_none());
+}
+
 /// #862. The top has no area and the solid no volume, but the part has its frame.
 #[test]
 fn a_face_with_a_narrow_knot_span_leaves_the_part_its_frame() {
     let part = quiddity::read_step_file(std::path::Path::new(NARROW_SPAN)).unwrap();
-    let nothing_measured = |part: &quiddity::kernel::brep::Part| {
-        assert!(part.face_mass(0).is_none() && part.face_moments(0).is_none());
-        assert!(part.face_projected_moments(0, [0., 0., 1.]).is_none());
-        assert!(part.solid_mass(0).is_none() && part.solid_mass_open_ok(0).is_none());
-        assert!(part.solid_mass_for_key(0).is_none() && part.solid_inertia(0).is_none());
-        assert!(part.volume_centroid().is_none());
-    };
     let moved = part.transformed(&generic_motion()).unwrap();
     // The copy for the frame leaves nothing behind on the part or on its recognition view.
     for (part, at) in [(&part, IDENTITY), (&moved, generic_motion())] {
@@ -887,6 +889,92 @@ fn a_second_unmeasured_face_beside_a_narrow_knot_span_leaves_no_frame() {
     let part = Part::new(faces, bar.edges, bar.solids);
     assert!(part.face_mass(5).is_none());
     assert!(part.for_frame().is_none());
+    assert_eq!(
+        infer_part_frame(&part).unwrap_err(),
+        FrameRefusal::UnmeasuredFace
+    );
+}
+
+/// The true centre of a column from z = -10 up to a spline lid: x from 3 to 55 mm, y from 4 to 27.
+/// The lid is bilinear between the heights given over its uneven grid.
+fn column_centre(heights: impl Fn(usize, usize) -> f64) -> [f64; 3] {
+    let (xs, ys) = ([0., 10., 40., 60.], [0., 20., 30.]);
+    let (mut volume, mut first) = (0., [0.; 3]);
+    for i in 0..3 {
+        for j in 0..2 {
+            let (x0, x1) = (f64::max(xs[i], 3.), f64::min(xs[i + 1], 55.));
+            let (y0, y1) = (f64::max(ys[j], 4.), f64::min(ys[j + 1], 27.));
+            // Two Gauss nodes each way: exact, as no integrand is above quadratic in x or y.
+            for (p, q) in [(-1., -1.), (-1., 1.), (1., -1.), (1., 1.)] {
+                let x = 0.5 * (x0 + x1 + p * (x1 - x0) / 3_f64.sqrt());
+                let y = 0.5 * (y0 + y1 + q * (y1 - y0) / 3_f64.sqrt());
+                let (u, v) = (
+                    (x - xs[i]) / (xs[i + 1] - xs[i]),
+                    (y - ys[j]) / (ys[j + 1] - ys[j]),
+                );
+                let z = (1. - u) * ((1. - v) * heights(i, j) + v * heights(i, j + 1))
+                    + u * ((1. - v) * heights(i + 1, j) + v * heights(i + 1, j + 1));
+                let weight = 0.25 * (x1 - x0) * (y1 - y0);
+                volume += weight * (z + 10.);
+                first[0] += weight * (z + 10.) * x;
+                first[1] += weight * (z + 10.) * y;
+                first[2] += weight * 0.5 * (z * z - 100.);
+            }
+        }
+    }
+    first.map(|m| m / volume)
+}
+
+/// The edges of these lids end 0.05 mm short of their corners, so the knot cells give the lid no
+/// area and the solid gets no volume (#806). The part has its frame about its true centre all the
+/// same, on a flat lid and on a warped one, and nothing measured for it gets out.
+#[test]
+fn a_lid_with_open_corners_leaves_the_part_its_frame() {
+    let flat = |i: usize, j: usize| 0.3 * [0., 10., 40., 60.][i] + 0.1 * [0., 20., 30.][j];
+    let warped = |i: usize, j: usize| [0., 6., 2., 9.][i] * [1., 0.2, 1.3][j];
+    for (name, centre) in [
+        ("open_corners_flat_lid.step", column_centre(flat)),
+        ("open_corners_warped_lid.step", column_centre(warped)),
+    ] {
+        let part = quiddity::read_step_file(&common::fixtures().join(name)).unwrap();
+        let moved = part.transformed(&generic_motion()).unwrap();
+        for (part, at) in [(&part, IDENTITY), (&moved, generic_motion())] {
+            nothing_measured(part);
+            let frame = infer_part_frame(part).unwrap();
+            // The corners are worth 1e-5 mm of the centre.
+            let off = largest_difference(frame.origin, apply(&at, centre, true));
+            assert!(off < 1e-4, "{name}: {off}");
+            let walls = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|a| apply(&at, a, false));
+            for axis in [frame.x, frame.y, frame.z] {
+                let along = |wall: &[f64; 3]| {
+                    (0..3).map(|i| axis[i] * wall[i]).sum::<f64>().abs() > 1. - 1e-9
+                };
+                assert!(walls.iter().any(along), "{name}: {frame:?}");
+            }
+            nothing_measured(part);
+        }
+        let found = quiddity::recognise_with(&part, &quiddity::RecognitionOptions::default());
+        let document = quiddity::recognition::document(&found, part.faces.len());
+        let refused = document
+            .records
+            .iter()
+            .filter(|r| r.family == "unmeasured_face_refusals");
+        assert_eq!(
+            refused.map(|r| r.faces.clone()).collect::<Vec<_>>(),
+            [vec![0]],
+            "{name}"
+        );
+    }
+}
+
+/// The search for a point on the folded floor stalls (#815). 0.7.3 took its area from the walk all
+/// the same, and put the frame of this prism a quarter of its size off its centre: it gets none.
+#[test]
+fn a_stalled_search_leaves_no_frame() {
+    let path = common::fixtures().join("stalled_foot_prism.step");
+    let part = quiddity::read_step_file(&path).unwrap();
+    nothing_measured(&part);
+    assert!(part.recognition_part().for_frame().is_some());
     assert_eq!(
         infer_part_frame(&part).unwrap_err(),
         FrameRefusal::UnmeasuredFace

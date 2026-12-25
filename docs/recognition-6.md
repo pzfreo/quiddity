@@ -1495,8 +1495,10 @@ except in the `blends` and `helical_springs` families, whose values use a consul
 area. The part frame is refused too (`unmeasured-face`), and records are in file coordinates,
 where the face has no area at all, or it is a plane or cylinder. There are two exceptions. A spline face that was
 integrated but does not agree with its edges leaves the frame: its origin is then placed by a volume that may be
-wrong, taken without the strips that close the shell. And a spline face refused only for a very narrow
-knot span is integrated all the same to place the frame, if every other face of the solids has an area (#862).
+wrong, taken without the strips that close the shell. And a spline face that has no area because
+of a very narrow knot span, or because its edges don't quite meet at a corner, is integrated all the same to
+place the frame, if every other face of the solids has an area (#862). Where the search for a point on the face
+stalls, the part gets no frame.
 The origin is then as good as 0.7.3's: it can be slightly off, may depend on the edge the face's outline
 starts with, and is not a measured centre of mass. It is published as the frame's `origin` and is the origin
 that `step_levels` records name. Schema `/6` is unchanged, following the other
