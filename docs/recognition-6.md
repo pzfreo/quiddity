@@ -1502,28 +1502,6 @@ starts with, and is not a measured centre of mass. It is published as the frame'
 that `step_levels` records name. Schema `/6` is unchanged, following the other
 additive discovery-refusal families.
 
-**Spline faces that close in one parameter (#858), until 0.7.5.** haecceity's own answers and
-recognition differ on a B-spline face that closes in v only, or that closes in a point at one
-side. `Part::face_mass`, `Part::solid_mass`, rays, distances, boxes, inside/outside and
-`quiddity brep` read such a face by its trims. Recognition, `quiddity evidence`, fingerprints and
-the dimension planner still read it as 0.7.3 did. So a face can be listed under
-`unmeasured_face_refusals`, and the frame refused as `unmeasured-face`, although
-`Part::face_mass` gives its area: recognition did not use that area.
-
-These use the new reading as well, on sound parts too: `placement::placements` (so `opens_on` can
-name a direction where it was empty), the areas in `datums::candidates`, and the check in
-`congruent` that two parts' faces cover each other. A solid written inside out,
-or with some faces turned, that has such a face is now turned round at import, as others are; its
-features are then those of the same part written correctly. Where only some senses of such a part are wrong, a face's anchor can lie elsewhere on
-the same plane than before.
-
-One case can be refused differently than before: a Rust caller who gives a part with such a face an
-integration budget (`Part::with_integration_budget`) and moves it afterwards. Recognition then
-measures the moved part against the budget again instead of keeping the verdicts it had, so
-the verdicts can differ: for example, one face more is refused and a feature on it is missing. `quiddity FILE`, `quiddity evidence`,
-`quiddity serve`, the Python functions and `RecognitionOptions::integration_budget` set the budget
-on recognition's own view and are not affected.
-
 `tools/make_pocket_floor_fillets.py --near-misses-only` reproduces the independent
 review constructions as small compressed STEP controls. The open blind slot,
 island boss, floor through-hole, mouth-rim fillet and sloped floor do not receive

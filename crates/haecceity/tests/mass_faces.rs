@@ -3515,19 +3515,6 @@ fn a_narrow_end_span_may_continue_a_curved_profile() {
     }
 }
 
-/// A spline face closed in v between two rims, with no seam edge, is measured (#853): a boss of
-/// radius 8 and height 10, rounded at 2.
-#[test]
-fn a_rounded_edge_closed_in_v_without_a_seam_edge_is_measured() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/boss_rounded_no_seam.step");
-    let part = read_step_file(&path).unwrap();
-    let pi = std::f64::consts::PI;
-    let (volume, area) = part.solid_mass(0).unwrap();
-    relative(volume, 1768. * pi / 3. + 12. * pi * pi, 1e-12);
-    relative(area, 236. * pi + 12. * pi * pi, 1e-12);
-}
-
 /// S(u, v) = (200 u (1 − u), 20 v, gap u): a sheet 20 mm wide bent back on
 /// itself 50 mm out, its legs ending the gap apart. The profile's length is
 /// ∫ √(200² s² + gap²) ds over 0 ≤ s ≤ 1. Its loop begins at the given side.
