@@ -11,7 +11,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **What you must do.** If you read quiddity's JSON or keep its fingerprints: the documents are now recognition/7 and evidence/2, freeform faces point to one shared list of groups, and fingerprints are /6. Earlier readers refuse the new output; `correspond` still reads fingerprints /4 and /5.
 - **What you gain.** Many volumes and areas that 0.7.3 gave wrongly, for solids that don't close, folded spline faces and overlapping holes, are now right or refused. Some made-up shapes are still wrong; the entries say which. Holes in closed curved faces are holes. Many curved solids have a volume for the first time. Several features no longer depend on the last digit or on where a face's outline starts. On 1,000 supplier CAD models (NX exports, not public), 332 areas and 121 volumes are new.
 - **What you lose.** On the same models 41 areas, 23 volumes, two pockets and two chamfer corners that 0.7.3 gave are missing, and some step levels are now read as risers. See Known losses. A missing area or volume means not known, never zero.
-- **Time.** TOTAL_AGAINST_073 SLOWEST_AGAINST_073
+- **Time.** On 1,000 supplier CAD models (NX exports, not public), all files together take 5–11% fewer processor instructions than with 0.7.3, depending on the command. Some models take longer: of those that take over a second, 10 or 11 per command cost over 25% more, at worst about 2 to 3 times as much.
 
 ### Changed
 
