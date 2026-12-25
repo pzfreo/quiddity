@@ -66,11 +66,9 @@ differ from `solid_volumes[i]` on shells with small gaps.
 
 ## Spline faces read differently by haecceity and recognition
 
-The version 6 document has two notes on this under
-[Unmeasured faces](recognition-6.md#unmeasured-faces-for-303). They are new in 0.7.4 and apply to
-recognition/7: how the frame is placed over a face with a very narrow knot span (#862), and
-which answers use the corrected reading of a spline face that closes in one parameter (#858) until
-0.7.5.
+The version 6 document has a note on this under
+[Unmeasured faces](recognition-6.md#unmeasured-faces-for-303). It is new in 0.7.4 and applies to
+recognition/7: how the frame is placed over a face with a very narrow knot span (#862).
 
 ## Reading saved results
 
