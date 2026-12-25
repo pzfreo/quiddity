@@ -6946,8 +6946,35 @@ impl Part {
         self.part_volume_centroid(true)
     }
 
+    /// Fill the spline faces' caches of [`Part::face_raw_moments`] on several threads. Each
+    /// face's integration is its own, so this changes when a face is measured, never its value.
+    fn warm_spline_moments(&self) {
+        // The work meter counts on its own thread, so metered work stays there.
+        if work_meter_active() {
+            return;
+        }
+        let mut faces: Vec<usize> = self
+            .solids
+            .iter()
+            .flat_map(|solid| solid.faces.iter().copied())
+            .filter(|&f| {
+                matches!(self.faces[f].surface, Surface::Freeform { .. })
+                    && self.cache[f].raw_moments.get().is_none()
+            })
+            .collect();
+        faces.sort_unstable();
+        faces.dedup();
+        // On one thread the caller measures each face as it needs it, and stops at a refusal.
+        if crate::hlr::threads_for(faces.len()) > 1 {
+            crate::hlr::parallel(&faces, |face| {
+                self.face_raw_moments(face);
+            });
+        }
+    }
+
     fn part_volume_centroid(&self, use_chart: bool) -> Option<(f64, V3)> {
         let (c0, length) = self.integral_reference()?;
+        self.warm_spline_moments();
         let (volume, offset) = self.centroid_flux(
             self.solids.iter().map(|solid| solid.faces.as_slice()),
             c0,
@@ -10216,6 +10243,65 @@ mod tests {
         });
         assert!(moments.iter().all(Option::is_some));
         assert_eq!(again, 0, "face_moments after volume_centroid");
+    }
+
+    /// A part with twelve spline faces.
+    fn spline_shaft() -> Part {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/truck_master_shaft_hole.step.gz");
+        crate::step::read_step_file(&path).unwrap()
+    }
+
+    fn spline_faces(part: &Part) -> Vec<usize> {
+        (0..part.faces.len())
+            .filter(|&f| matches!(part.faces[f].surface, Surface::Freeform { .. }))
+            .collect()
+    }
+
+    /// Spline faces measured on several threads hold, to the bit, what one thread measures.
+    #[test]
+    fn spline_faces_measure_the_same_on_several_threads() {
+        let bits = |part: &Part, face: usize| {
+            let raw = part.face_raw_moments(face);
+            (
+                raw.local.map(|v| v.map(f64::to_bits)),
+                raw.centre.map(|v| v.map(f64::to_bits)),
+                part.raw_face_terms(face).map(|v| v.map(f64::to_bits)),
+            )
+        };
+        let serial = spline_shaft();
+        let faces = spline_faces(&serial);
+        assert!(faces.len() > 4);
+        let expected: Vec<_> = faces.iter().map(|&f| bits(&serial, f)).collect();
+        assert!(expected.iter().any(|(_, centre, _)| centre.is_some()));
+        for _ in 0..4 {
+            let part = spline_shaft();
+            part.warm_spline_moments();
+            let got: Vec<_> = faces.iter().map(|&f| bits(&part, f)).collect();
+            assert_eq!(got, expected);
+        }
+    }
+
+    /// The work meter counts on the calling thread, so metered work is not handed to others.
+    #[test]
+    fn metered_spline_faces_stay_on_the_metering_thread() {
+        let part = spline_shaft();
+        let (_, handed) = count_integration_work(|| part.warm_spline_moments());
+        assert_eq!(handed, 0);
+        let faces = spline_faces(&part);
+        assert!(
+            faces
+                .iter()
+                .all(|&f| part.cache[f].raw_moments.get().is_none())
+        );
+        let (_, own) = count_integration_work(|| {
+            for &f in &faces {
+                part.face_raw_moments(f);
+            }
+        });
+        let part = spline_shaft();
+        let (_, whole) = count_integration_work(|| part.volume_centroid());
+        assert!(own > 0 && whole >= own, "{whole} of at least {own}");
     }
 
     /// A face whose face-moment components cannot be integrated refuses its face moments
