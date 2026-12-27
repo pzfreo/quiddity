@@ -4,6 +4,13 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+- **`quiddity manifest` refuses a damaged product, not the whole assembly (For #941).** Since 0.7.4 one malformed record in one product refused the file. Now that product is listed with `"refused": true` and without `faces` or `edge_count`, `refusals` gives the reason with `"damaged": true`, and the other products are listed and read as usual. The command exits 0 and prints one line on stderr for each such product. **A program that reads manifests must look at `refused`: the entry has no `faces` key.**
+  - `recognise --manifest` writes the other products, records the refusal and exits 1; `--fallback-whole-file` isn't tried for a damaged product.
+  - Every product that needs the damaged record is refused. The file is still refused if the damage is in the header or the assembly structure, makes any placement uncertain, or lies inside geometry that several products share, or if no sound product is left.
+  - The whole read, such as `quiddity parts`, still refuses the whole file. The format stays `quiddity-manifest/2`, and the manifest of a sound file has no new fields.
+
 ## 0.7.4 (2026-12-26)
 
 **For users of 0.7.3.**

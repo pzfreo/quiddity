@@ -363,6 +363,53 @@ fn unsafe_manifest_ids_cannot_write_outside_products() {
     assert!(!dir.path().join("results").exists());
 }
 
+#[test]
+fn a_damaged_product_is_refused_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("damaged.step");
+    let source = std::fs::read_to_string(fixture()).unwrap();
+    let whole = StepFile::read(source.as_bytes()).unwrap();
+    std::fs::write(&path, source.replace("('',#979)", "('',$)")).unwrap();
+    let out = run(
+        dir.path(),
+        &["manifest", "damaged.step", "-o", "manifest.json"],
+    );
+    assert!(out.status.success() && out.stdout.is_empty());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("damaged.step: product p1 (#972 pin) refused: ")
+            && stderr.contains("#978 MANIFOLD_SOLID_BREP was dropped"),
+        "{stderr}"
+    );
+    let product = dir.path().join("results/products/p0.json");
+    // The whole read can't recover it, so the fallback isn't tried.
+    for extra in [&[][..], &["--fallback-whole-file"][..]] {
+        let out = recognise(dir.path(), &path, extra);
+        assert_eq!(out.status.code(), Some(1));
+        let refusals = refusal_values(dir.path());
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0]["product"], "p1");
+        assert_eq!(refusals[0]["recovered"], false);
+        let reason = refusals[0]["reason"].as_str().unwrap();
+        assert!(reason.contains("#978 MANIFOLD_SOLID_BREP") && !reason.contains("whole-file"));
+        assert_eq!(
+            value(&product)["document"]["face_count"],
+            whole.parts[0].faces.len()
+        );
+        assert!(!dir.path().join("results/products/p1.json").exists());
+        std::fs::remove_dir_all(dir.path().join("results")).unwrap();
+    }
+    success(recognise(dir.path(), &path, &["--parts", "p0"]));
+    assert_eq!(
+        value(&dir.path().join("results/assembly.json"))["instances"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
 #[path = "common/shared_geometry.rs"]
 mod shared_geometry;
 #[test]

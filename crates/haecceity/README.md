@@ -257,6 +257,12 @@ The common hash includes the original header bytes followed by the common range 
 Incompatible manifests report both reader versions; haecceity records only its own version.
 Gzip sources can be scanned, but range reads refuse them.
 
+A product that needs a damaged record is listed with `refused` set and without faces or edges;
+`refusals` says why, with `damaged` set. The other products are listed and read as usual. Damage
+in the assembly structure, in a placement or inside shared geometry refuses the file, as does
+damage in every product. Finding out takes three more passes
+over the source, however many products are damaged.
+
 Only contexts/units that several products' definitions or shape representations share go to
 `common`; it does not grow with the number of products or sub-assemblies. A context and its
 units (and a product's own product and definition contexts) that only one product reaches go
