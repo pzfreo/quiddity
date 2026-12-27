@@ -118,7 +118,7 @@ pub struct Product {
     pub entities: u64,
     pub bytes: u64,
     pub sha256: Option<String>,
-    /// Its own geometry is damaged: it can't be read, and [`Manifest::refusals`] says why. Its
+    /// Its geometry needs a damaged record: it can't be read, and [`Manifest::refusals`] says why. Its
     /// faces and edges are unknown, so `faces` is empty and `edge_count` is 0 here, and the JSON
     /// has neither.
     pub refused: bool,
@@ -212,7 +212,7 @@ pub struct Refusal {
     pub products: Vec<String>,
     pub entity: u64,
     pub reason: String,
-    /// The one product's own geometry is damaged ([`Product::refused`]), so the whole-file reader
+    /// The product needs a damaged record ([`Product::refused`]), so the whole-file reader
     /// refuses it too. Otherwise the products share geometry, which that reader can read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub damaged: bool,

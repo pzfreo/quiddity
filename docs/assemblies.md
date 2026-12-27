@@ -42,7 +42,7 @@ and coalesced across whitespace and comments.
 | `products[].name`, `product_id` | Product name and STEP PRODUCT identifier |
 | `products[].ranges`, `entities`, `bytes` | Records needed to read this product, their count and summed range lengths; includes the product definition chain |
 | `products[].sha256` | SHA-256 of product range bytes concatenated in ascending offset order |
-| `products[].refused` | `true` for a product whose own geometry is damaged; absent otherwise. See [Damaged products](#damaged-products) |
+| `products[].refused` | `true` for a product that needs a damaged record; absent otherwise. See [Damaged products](#damaged-products) |
 | `products[].faces` | Part face index → ADVANCED_FACE entity number; missing for a refused product |
 | `products[].edge_count` | Distinct EDGE_CURVE count, missing for a refused product; stage 1 does not publish an ordered edge map |
 | `assemblies` | Assembly `product_definition`, `name`, and `components` containing occurrence and child definition entity numbers |
@@ -115,9 +115,10 @@ others are listed as usual and can be read:
 - `recognise` writes the other products and a refusal for this one, and exits 1.
   Leave it out with `--parts` to exit 0. `--fallback-whole-file` can't recover it.
 
-The scan still refuses the file if the damage isn't in one product's own geometry
-(the header, the assembly structure, or records several products need), or if
-every product is damaged. The whole read (`quiddity parts`, `quiddity big.step`)
+Every product that needs the damaged record is refused, so a record that two
+products use refuses both. The scan still refuses the file if the damage is in the
+header or the assembly structure, if it makes any placement uncertain, if it lies
+inside geometry that several products share, or if no sound product is left. The whole read (`quiddity parts`, `quiddity big.step`)
 refuses a file with any damaged product.
 
 ## Shared geometry and fallback

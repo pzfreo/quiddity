@@ -126,6 +126,71 @@ fn the_json_of_a_refused_product_has_no_faces() {
     assert!(!sound.contains("refused") && !sound.contains("damaged"));
 }
 
+/// What the reader repairs is not lost, in a sound product or in a placement.
+#[test]
+fn repairs_elsewhere_do_not_refuse_the_file() {
+    let voids = include_str!("fixtures/plain-void-assembly.step");
+    let frame = damage(
+        ASSEMBLY,
+        "#17 = DIRECTION('',(0.,0.,1.))",
+        "#17 = DIRECTION('',(0,0,1))",
+    );
+    for (source, solid, id) in [
+        (voids, "#100033 = MANIFOLD_SOLID_BREP('',#100034)", 100033),
+        (&frame, "#978 = MANIFOLD_SOLID_BREP('',#979)", 978),
+    ] {
+        let sound = read(source).unwrap();
+        assert!(sound.refusals.is_empty());
+        let new = format!("{}$)", &solid[..solid.rfind('#').unwrap()]);
+        let m = read(&damage(source, solid, &new)).unwrap();
+        same_but_refused(&m, &sound, &["p1"]);
+        assert_eq!(m.refusals[0].entity, id);
+    }
+}
+
+/// Beside a damaged product, any doubt about where the others are placed refuses the file.
+#[test]
+fn a_damaged_placement_refuses_the_file() {
+    let axis = "#25 = DIRECTION('',(0.36483319454,-7.454276336658E-02,0.928084110731))";
+    let point = "#24 = CARTESIAN_POINT('',(30.,0.,5.))";
+    let transform = "#1269 = ITEM_DEFINED_TRANSFORMATION('','',#11,#23)";
+    for (old, new) in [
+        (axis, "#25 = DIRECTION('',$)"),
+        (axis, "#25 = DIRECTION('',(0.,0.,0.))"),
+        (axis, "#25 = DIRECTION('',(0.,1.))"),
+        // Parallel to the frame's other direction.
+        (
+            axis,
+            "#25=DIRECTION('',(0.813018687901,0.511291847175,-0.278534127417))",
+        ),
+        (point, "#24 = CARTESIAN_POINT('',$)"),
+        (point, "#24 = CARTESIAN_POINT('',(30.,5.))"),
+        (
+            transform,
+            "#1269 = ITEM_DEFINED_TRANSFORMATION('','',#11,$)",
+        ),
+        // The frame both products and every occurrence use.
+        (
+            "#11 = AXIS2_PLACEMENT_3D('',#12,",
+            "#11 = AXIS2_PLACEMENT_3D('',$,",
+        ),
+        (
+            "#12 = CARTESIAN_POINT('',(0.,0.,0.))",
+            "#12 = CARTESIAN_POINT('',$)",
+        ),
+        (
+            "NEXT_ASSEMBLY_USAGE_OCCURRENCE('3','pin','',#5,#972,$)",
+            "DIRECTION('',(0.,0.,1.))",
+        ),
+    ] {
+        assert_eq!(ASSEMBLY.matches(old).count(), 1, "{old}");
+        let placement = ASSEMBLY.replace(old, new);
+        for solid in ["('',#979)", "('',#42)"] {
+            assert!(read(&damage(&placement, solid, "('',$)")).is_err(), "{new}");
+        }
+    }
+}
+
 #[test]
 fn a_file_with_every_product_damaged_is_refused() {
     let pin = damage(ASSEMBLY, "('',#979)", "('',$)");

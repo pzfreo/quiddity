@@ -1054,6 +1054,14 @@ fn attempt<R: Read + Seek>(
             }
         }
     }
+    // A product's ranges have no presentation, so one whose geometry needs some can't be judged
+    // by reading it alone.
+    for &(from, _) in &index.presentation {
+        let tag = owners.labels[from as usize];
+        if index.kind(from).geometry() && tag >= 2 && tag & MULTI == 0 {
+            suspects.remove(&((tag - 2) as usize));
+        }
+    }
     if !suspects.is_empty() {
         *doubtful = Some(Doubtful {
             gzip,
@@ -1220,24 +1228,6 @@ fn attempt<R: Read + Seek>(
     let bytes = placement_document(&graph, &index, &extra, &fetch_set, &keep_items)?;
     drop(extra);
     let (model, report) = step_io::read(bytes.as_slice()).map_err(failure)?;
-    // The damage must not reach where the products are placed: a lost frame would read as none.
-    if !damaged.is_empty()
-        && report.dropped.iter().any(|(id, _)| {
-            index.lookup(*id).is_none_or(|slot| {
-                matches!(
-                    index.kind(slot),
-                    Kind::Assembly
-                        | Kind::Representation
-                        | Kind::Relation
-                        | Kind::Frame
-                        | Kind::Context
-                        | Kind::Protocol
-                )
-            })
-        })
-    {
-        return Err(failure("the assembly structure lost records"));
-    }
     let PlacedProducts {
         products,
         instances,
@@ -1257,6 +1247,25 @@ fn attempt<R: Read + Seek>(
             Some((index.max_id, index.first_reserved)),
         )?;
         drop(bytes);
+        // The damage must not reach where the products are placed: a frame still lost after the
+        // repairs would read as none.
+        if !damaged.is_empty()
+            && parsed.report.dropped.iter().any(|(id, _)| {
+                index.lookup(*id).is_none_or(|slot| {
+                    matches!(
+                        index.kind(slot),
+                        Kind::Assembly
+                            | Kind::Representation
+                            | Kind::Relation
+                            | Kind::Frame
+                            | Kind::Context
+                            | Kind::Protocol
+                    )
+                })
+            })
+        {
+            return Err(failure("the assembly structure lost records"));
+        }
         if plain_void || products.iter().any(|p| p.faces.is_empty() && !p.refused) {
             build(&parsed, Scope::Placed)?;
         } else if (products.is_empty() || findings.verify_build)
@@ -1510,6 +1519,8 @@ struct PlacementWalk<'a, 'b, G: RecordGraph> {
     seen: Vec<bool>,
     /// Products whose geometry was left out, so the scene shows no body for them.
     refused: Vec<bool>,
+    /// Refuse a placement that has no matrix, instead of taking it for none.
+    certain: bool,
     order: Vec<usize>,
     instances: Vec<Instance>,
     visited: usize,
@@ -1564,18 +1575,44 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
             let Some(child) = occurrence.definition() else {
                 continue;
             };
-            let local = occurrence
-                .transform()
-                .and_then(|t| t.matrix())
-                .map_or(IDENTITY, |m| {
-                    [0, 1, 2].map(|i| [m[i][0], m[i][1], m[i][2], m[i][3] * self.to_mm])
-                });
+            let transform = occurrence.transform();
+            let matrix = transform.as_ref().and_then(|t| t.matrix());
+            if self.certain && transform.is_some() && matrix.is_none() {
+                return Err(failure("an occurrence has no usable placement"));
+            }
+            let local = matrix.map_or(IDENTITY, |m| {
+                [0, 1, 2].map(|i| [m[i][0], m[i][1], m[i][2], m[i][3] * self.to_mm])
+            });
             path.push(key_id(self.ids, occurrence.key())?);
             self.visit(child, compose(&placement, &local), path)?;
             path.pop();
         }
         Ok(())
     }
+}
+/// Whether every 3D frame has three coordinates in its point and directions. The reader takes
+/// missing ones for zero, which would move what the frame places.
+fn whole_frames(graph: &impl RecordGraph) -> bool {
+    graph.ids().all(|id| {
+        let Some(frame) = graph.record(id) else {
+            return true;
+        };
+        let three = match frame.as_ref() {
+            RawEntity::Simple { name, .. } => name == "AXIS2_PLACEMENT_3D",
+            RawEntity::Complex { parts, .. } => {
+                parts.iter().any(|p| p.name == "AXIS2_PLACEMENT_3D")
+            }
+        };
+        !three
+            || references(&frame).into_iter().all(|to| {
+                graph.record(to).is_some_and(|r| match r.as_ref() {
+                    RawEntity::Simple { attributes, .. } => {
+                        matches!(attributes.get(1), Some(Attribute::List(c)) if c.len() == 3)
+                    }
+                    RawEntity::Complex { .. } => false,
+                })
+            })
+    })
 }
 struct PlacedProducts {
     products: Vec<Product>,
@@ -1589,6 +1626,12 @@ fn place_products(
     products: Vec<Product>,
     options: &ScanOptions,
 ) -> Result<PlacedProducts, StepError> {
+    // With a product refused, nothing else may be read as repaired in silence: where the others
+    // are placed must be certain.
+    let certain = products.iter().any(|p| p.refused);
+    if certain && !whole_frames(graph) {
+        return Err(failure("a placement frame is incomplete"));
+    }
     let mut ids = FileIds::new(graph, model, report);
     let dropped: HashSet<_> = report.dropped.iter().map(|(id, _)| *id).collect();
     ids.by_type.insert(
@@ -1611,6 +1654,7 @@ fn place_products(
             .collect(),
         seen: vec![false; products.len()],
         refused: products.iter().map(|p| p.refused).collect(),
+        certain,
         order: Vec::new(),
         instances: Vec::new(),
         visited: 0,
