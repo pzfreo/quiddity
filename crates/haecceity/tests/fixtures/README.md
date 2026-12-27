@@ -692,3 +692,14 @@ degree.
 one side of the pocket from z = 8 up. Both declare an uncertainty of 0.01 mm.
 `arch_face_off_its_edges_8.step` and `arch_face_off_its_edges_2.step` have a 14 x 8 mm opening right
 through instead, and their curved face lies 0.008 and 0.002 mm above its own edges.
+
+`pin_across_post_1_a.step`, `pin_across_post_1_b.step`, `pin_across_post_2_a.step` and
+`pin_across_post_2_b.step`: original STEP fixtures under Apache-2.0, written by a script for #861.
+In each pair a box overlaps a plate, and a pin of the one solid crosses a post of the other
+elsewhere. The volumes they share, 44.657322 and 0.1242387 mm³, were found by integration outside
+the library.
+
+`second_meeting/`: pairs of original STEP fixtures under Apache-2.0, written by scripts for #861. The
+two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two
+pins; `cone` and `ball` have such a face near the crossing, `ball_elsewhere` has its ball away from
+it.

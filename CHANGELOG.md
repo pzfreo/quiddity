@@ -15,6 +15,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Missing in 0.7.4:** between two solids that share nothing, such an edge beside a round face gave no answer instead of 0.
   - A spline counts as a line if its control points lie in order on its own chord, whatever its degree and weights, or if it lies within 1e-6 mm of the line that its two flat faces share. It must have no gap, and the edge's vertices must lie on it.
   - **No answer now:** a solid with any other spline edge between two flat faces, unless both lie in one plane. One such edge silences the whole solid, because it could make any of its volumes wrong. Asked over a whole assembly at once, it silences the assembly; asked solid by solid (`Classifier::for_solid`), the other solids keep their answers. None of our 947 test files loses a feature or an answer to this.
+- **haecceity: `volume::common_volume` and `fills_at_most` answer again for two solids whose cylinders aren't parallel (For #861).** 0.7.4 gave no answer there. 0.7.3 did, but often wrongly: for 265 pairs of made-up crossing rods it was right to 1e-5 on 17.
+  - **A volume** is given where every round face near the overlap is a cylinder, all their axes lie at right angles to one common line, and two measurements along different directions agree to a millionth of the probe. That is strong evidence, not a proof.
+  - **Zero** is given only when proved, also where the solids touch: by a plane between them, or by a round wall with one solid inside and the other outside. Solids up to a few millionths of a millimetre deep in each other count as touching. The proof covers solids with only flat and cylindrical faces.
+  - **Still no answer** in every other case: cylinders whose axes have no common line at right angles to all of them; a cone, ball, ring or spline face near the overlap; or a spline edge there, such as where two cylinders of one solid meet. Often also thin-walled tubes and parts with many round pins at an angle, and volumes within a millionth of none or all of the probe.
 
 ## 0.7.4 (2026-12-26)
 
