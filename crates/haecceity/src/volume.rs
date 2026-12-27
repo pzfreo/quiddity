@@ -308,6 +308,12 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// other volume only when two measurements along different axes agree to a
 /// millionth of the probe.
 ///
+/// An edge between two flat faces must be straight. One written as a spline counts as straight if
+/// it traces its own chord or stays within `COORD_FLOOR` of the line its faces share. Any other
+/// leaves its solid without an answer, unless both faces lie in one plane: every volume of the
+/// solid could be wrong. A classifier of several solids is silenced by one such edge in any of
+/// them, so ask solid by solid ([`Classifier::for_solid`]) where only some have one.
+///
 /// A ball against a ring sector is measured directly in meridian planes when
 /// its disks are nested. A pointed cone probe also checks an apparently empty
 /// tip on the original chords. On single curved parts the draw-in is
@@ -687,7 +693,7 @@ impl<'a> Side<'a> {
         }
         let edges = ids
             .into_iter()
-            .map(|e| Polyline::of(&part.edges[e]))
+            .map(|e| Polyline::in_part(part, e))
             .collect();
         Side {
             edges,
@@ -920,8 +926,173 @@ impl Side<'_> {
     }
 }
 
+/// Whether a spline runs from its first control point to its last without turning back, every
+/// control point and both of the edge's vertices no further than *tol* `off` a line, and the
+/// vertices between its ends. The control points bound the curve, so it is that line.
+fn runs_along(edge: &Edge, tol: f64, off: &dyn Fn(V3) -> f64) -> bool {
+    let Curve::Nurbs(curve) = &edge.curve else {
+        return false;
+    };
+    let points = curve.control_points();
+    // Where an inner knot is repeated more often than the degree, one piece ends at a control
+    // point and the next starts at the one after it: a gap, unless they are the same.
+    let (p, knots) = (curve.degree(), curve.knots());
+    let inner = &knots[p + 1..knots.len() - p - 1];
+    if inner
+        .windows(p + 1)
+        .enumerate()
+        .any(|(i, w)| w[0] == w[p] && geom::dist(points[i + p], points[i + p + 1]) > tol)
+    {
+        return false;
+    }
+    let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
+        return false;
+    };
+    let run = geom::sub(last, first);
+    let Some(dir) = geom::unit(run) else {
+        return false;
+    };
+    let length = geom::norm(run);
+    let along = |p: V3| geom::dot(geom::sub(p, first), dir);
+    // An unclamped curve ends short of its outer control points.
+    let (a, b) = curve.domain();
+    let (from, to) = (along(curve.value(a)), along(curve.value(b)));
+    let mut at = 0.;
+    points.iter().all(|&p| {
+        let t = along(p);
+        let onward = t >= at - tol && t <= length + tol;
+        at = t.max(at);
+        onward && off(p) <= tol
+    }) && [edge.start, edge.end].into_iter().all(|p| {
+        let t = along(p);
+        t >= from - COORD_FLOOR && t <= to + COORD_FLOOR && off(p) <= COORD_FLOOR
+    })
+}
+
+/// Whether a spline edge traces its own chord to round-off, whatever its degree and weights.
+fn on_own_chord(edge: &Edge) -> bool {
+    let Curve::Nurbs(curve) = &edge.curve else {
+        return false;
+    };
+    let (Some(&a), Some(&b)) = (
+        curve.control_points().first(),
+        curve.control_points().last(),
+    ) else {
+        return false;
+    };
+    let Some(dir) = geom::unit(geom::sub(b, a)) else {
+        return false;
+    };
+    let size = geom::dist(a, b) + geom::norm(a).max(geom::norm(b));
+    runs_along(edge, 64. * f64::EPSILON * size, &|p| {
+        geom::norm(geom::cross(geom::sub(p, a), dir))
+    })
+}
+
+/// How the faces along an edge lie, if all of them are flat.
+enum FlatFaces {
+    /// Two in one plane: an edge between them bounds no material.
+    Coplanar,
+    /// Two that meet in a line known this well: how far a point is off it, round-off included.
+    Meeting(Box<dyn Fn(V3) -> f64>),
+    Other,
+}
+
+/// Flat faces whose normals are this near parallel have no line of their own. Before that, the
+/// line's round-off, which grows as they come near parallel, passes [`COORD_FLOOR`].
+const PARALLEL_FACES: f64 = geom::SMOOTH_ARC_GAP;
+
+fn flat_faces(part: &crate::Part, edge: usize) -> Option<FlatFaces> {
+    let faces = &part.edge_faces()[edge];
+    let frames: Option<Vec<Frame>> = faces
+        .iter()
+        .map(|&f| match part.faces[f].surface {
+            Surface::Plane { frame } => Some(frame),
+            _ => None,
+        })
+        .collect();
+    let frames = frames?;
+    let &[a, b] = frames.as_slice() else {
+        return Some(FlatFaces::Other);
+    };
+    let (sine, cosine) = (geom::norm(geom::cross(a.z, b.z)), geom::dot(a.z, b.z));
+    let e = &part.edges[edge];
+    let heights = move |p: V3| [a, b].map(|q| geom::dot(geom::sub(p, q.origin), q.z));
+    if sine <= PARALLEL_FACES {
+        let one = [e.start, e.end]
+            .into_iter()
+            .all(|p| heights(p).iter().all(|h| h.abs() <= COORD_FLOOR));
+        return Some(if one {
+            FlatFaces::Coplanar
+        } else {
+            FlatFaces::Other
+        });
+    }
+    let size = [a.origin, b.origin, e.start, e.end]
+        .map(geom::norm)
+        .into_iter()
+        .fold(0., f64::max);
+    let roundoff = 16. * f64::EPSILON * size / sine;
+    Some(FlatFaces::Meeting(Box::new(move |p| {
+        let [x, y] = heights(p);
+        (x * x + y * y - 2. * x * y * cosine).max(0.).sqrt() / sine + roundoff
+    })))
+}
+
+/// Whether an edge between two flat faces lies on the line they share, within [`COORD_FLOOR`].
+fn on_common_line(part: &crate::Part, edge: usize) -> bool {
+    matches!(part.edges[edge].curve, Curve::Nurbs(_))
+        && matches!(flat_faces(part, edge), Some(FlatFaces::Meeting(off))
+            if runs_along(&part.edges[edge], COORD_FLOOR, &off))
+}
+
+/// Whether every spline edge between flat faces of the solid is proved straight. Rays cross the
+/// whole solid and count against the splines, while the breaks among flat faces come from
+/// straight edges only: with any other such edge the volume can be wrong (#944).
+fn flat_edges_proved(rays: &RayCaster<'_>) -> bool {
+    let part = rays.part;
+    let Some(edges) = part.ray_edges.get() else {
+        return false;
+    };
+    let bent = edges.bent.get_or_init(|| {
+        let proved = |e: usize| {
+            on_own_chord(&part.edges[e])
+                || match flat_faces(part, e) {
+                    None | Some(FlatFaces::Coplanar) => true,
+                    Some(FlatFaces::Meeting(off)) => runs_along(&part.edges[e], COORD_FLOOR, &off),
+                    Some(FlatFaces::Other) => false,
+                }
+        };
+        (0..part.edges.len())
+            .filter(|&e| matches!(part.edges[e].curve, Curve::Nurbs(_)) && !proved(e))
+            .collect()
+    });
+    let mine = |f: &usize| rays.faces.contains(f);
+    !bent.iter().any(|&e| part.edge_faces()[e].iter().any(mine))
+}
+
 impl<'a> Polyline<'a> {
+    fn in_part(part: &'a crate::Part, edge: usize) -> Self {
+        let e = &part.edges[edge];
+        if on_common_line(part, edge) {
+            Polyline::line(e)
+        } else {
+            Polyline::of(e)
+        }
+    }
+
+    fn line(edge: &Edge) -> Self {
+        Polyline {
+            points: vec![edge.start, edge.end].into(),
+            curve: None,
+            straight: true,
+        }
+    }
+
     fn of(edge: &'a Edge) -> Self {
+        if on_own_chord(edge) {
+            return Polyline::line(edge);
+        }
         let straight = matches!(edge.curve, Curve::Line { .. });
         let curve = (!straight).then_some(&edge.curve);
         Polyline {
@@ -1329,6 +1500,9 @@ fn measured_in_frame(
     let retry = remaining.is_some();
     let rays = solid.rays();
     let members = solid.members.as_deref()?;
+    if !flat_edges_proved(rays) || matches!(probe, Probe::Solid(p) if !flat_edges_proved(p)) {
+        return None;
+    }
     let (sb, pb) = (rays.bounds(), probe.bounds());
     let whole = probe_volume(probe)?;
     // A probe whose box meets no face's box is wholly inside or wholly outside. Its centre lies
@@ -2619,7 +2793,7 @@ fn line_edges<'a>(
     slabs: &[Slab],
 ) -> Vec<Polyline<'a>> {
     ids.filter(|&e| !box_misses_slabs(&rays.edge_boxes[e], slabs))
-        .map(|e| Polyline::of(&rays.part.edges[e]))
+        .map(|e| Polyline::in_part(rays.part, e))
         .collect()
 }
 
@@ -3667,6 +3841,151 @@ pub(crate) mod tests {
         let whole = probe_volume(&wide).unwrap();
         assert!(common_volume(&body, &wide).is_none_or(|v| (v - 49.3115).abs() < 1e-4 * whole));
         assert!(!fills_at_most(&body, &wide, 0.));
+    }
+
+    /// The straight edges written as splines through *inner* (fractions of the chord, and the
+    /// same offset off it for all): degree 1, or 3 for two inner points of uneven weight.
+    fn with_splines(name: &str, inner: &[f64], off: f64) -> crate::Part {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name);
+        let mut part = crate::step::read_step_file(&path).unwrap();
+        for e in &mut part.edges {
+            if !matches!(e.curve, Curve::Line { .. }) {
+                continue;
+            }
+            let (a, b) = (e.start, e.end);
+            let mut points = vec![a];
+            points.extend(inner.iter().map(|t| {
+                let p = geom::add(a, geom::scale(geom::sub(b, a), *t));
+                geom::add(p, [0.4 * off, 0.8 * off, -0.4 * off])
+            }));
+            points.push(b);
+            let n = points.len();
+            let (degree, knots) = if n == 4 {
+                (3, vec![0., 0., 0., 0., 1., 1., 1., 1.])
+            } else {
+                let mid = (1..n - 1).map(|i| i as f64);
+                let end = (n - 1) as f64;
+                let knots = [0., 0.].into_iter().chain(mid).chain([end, end]);
+                (1, knots.collect())
+            };
+            let weights = (0..n).map(|i| 1. + i as f64).collect();
+            let curve = crate::nurbs::NurbsCurve::new(degree, points, weights, knots).unwrap();
+            e.curve = Curve::Nurbs(curve);
+            e.samples = crate::sampling::sample_edge(&e.curve, a, b, true, false);
+        }
+        part
+    }
+    const GUSSET: &str = "golden_gusset_rib_patterns.step";
+    const GUSSET_BOX: Bounds = Bounds {
+        min: [-36.78592, -14.3274, 3.84384],
+        max: [-19.355976, 12.792175, 17.3027232],
+    };
+
+    #[test]
+    fn a_spline_on_its_own_chord_is_a_line() {
+        // Random points give 2740.8 +- 1.8; without the edges' breaks it read 2698.3 (#944).
+        let probe = Probe::Box(GUSSET_BOX);
+        for inner in [&[][..], &[0.5], &[0.2, 0.7], &[0.25, 0.25, 0.8]] {
+            let part = with_splines(GUSSET, inner, 0.);
+            let v = common_volume(&Classifier::for_solid(&part, 0), &probe).unwrap();
+            assert!((v - 2738.0003228).abs() < 1e-6, "{inner:?}: {v}");
+            // Round solids side by side: nothing shared, and no answer before (#861).
+            let part = with_splines("stack.step", inner, 0.);
+            let rays = RayCaster::for_solid(&part, 1);
+            let body = Classifier::for_solid(&part, 0);
+            assert_eq!(
+                common_volume(&body, &Probe::Solid(rays)),
+                Some(0.),
+                "{inner:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nearly_straight_spline_between_flat_faces_is_their_common_line() {
+        let probe = Probe::Box(GUSSET_BOX);
+        let answer = |off| {
+            let part = with_splines(GUSSET, &[0.5], off);
+            common_volume(&Classifier::for_solid(&part, 0), &probe)
+        };
+        // The offset is 0.98 of `off` long.
+        let v = answer(0.9e-6).unwrap();
+        assert!((v - 2738.0003228).abs() < 1e-3, "{v}");
+        for off in [2e-6, 1e-4, 1.] {
+            assert_eq!(answer(off), None, "{off}");
+        }
+        // Vertices off the spline: the faces' trims and the line between them differ.
+        let mut part = with_splines(GUSSET, &[], 0.);
+        for e in &mut part.edges {
+            (e.start[0], e.end[0]) = (e.start[0] + 0.5, e.end[0] + 0.5);
+        }
+        assert_eq!(
+            common_volume(&Classifier::for_solid(&part, 0), &probe),
+            None
+        );
+        // One line in two pieces, whole or with a gap; and unclamped, so that it ends halfway
+        // between its first two control points and its last two.
+        let joined = [0., 0., 0.5, 0.5, 1., 1.];
+        for (degree, points, knots, whole) in [
+            (1, [0., 0.4, 0.4, 1.], &joined[..], true),
+            (1, [0., 0.4, 0.6, 1.], &joined, false),
+            (2, [0., 0.4, 0.6, 1.], &[0., 1., 2., 3., 4., 5., 6.], false),
+            (
+                2,
+                [-0.1, 0.1, 0.9, 1.1],
+                &[0., 1., 2., 3., 4., 5., 6.],
+                true,
+            ),
+        ] {
+            let mut part = with_splines(GUSSET, &[], 0.);
+            for e in &mut part.edges {
+                let (a, b) = (e.start, e.end);
+                let points = points.map(|t| geom::add(a, geom::scale(geom::sub(b, a), t)));
+                let (points, knots) = (points.to_vec(), knots.to_vec());
+                let curve =
+                    crate::nurbs::NurbsCurve::new(degree, points, vec![1.; 4], knots).unwrap();
+                e.curve = Curve::Nurbs(curve);
+            }
+            let v = common_volume(&Classifier::for_solid(&part, 0), &probe);
+            assert_eq!(v.is_some(), whole, "{degree} {knots:?}: {v:?}");
+            assert!(v.is_none_or(|v| (v - 2738.0003228).abs() < 1e-6), "{v:?}");
+        }
+        // Beyond its end and back.
+        let part = with_splines(GUSSET, &[0.4, 1.3], 0.);
+        assert_eq!(
+            common_volume(&Classifier::for_solid(&part, 0), &probe),
+            None
+        );
+    }
+
+    #[test]
+    fn nearly_parallel_faces_have_no_certain_common_line() {
+        // 100 mm from the origin, the round-off of the line passes the floor at 3.6e-7 rad.
+        for (angle, certain) in [(1e-5, true), (5e-7, true), (2e-7, false), (0.9e-9, false)] {
+            let mut part = with_splines(GUSSET, &[], 0.);
+            let e = (0..part.edges.len())
+                .find(|&e| matches!(part.edge_faces()[e][..], [_, _]))
+                .unwrap();
+            let &[f, g] = part.edge_faces()[e].as_slice() else {
+                unreachable!()
+            };
+            let (a, x) = ([100., 0., 0.], [1., 0., 0.]);
+            for (face, t) in [(f, 0.), (g, angle)] {
+                let (s, c) = f64::sin_cos(t);
+                part.faces[face].surface = Surface::Plane {
+                    frame: Frame::new(a, x, [0., c, s], [0., -s, c]),
+                };
+            }
+            let b = [90., 0., 0.];
+            (part.edges[e].start, part.edges[e].end) = (a, b);
+            part.edges[e].curve = Curve::Nurbs(
+                crate::nurbs::NurbsCurve::new(1, vec![a, b], vec![1.; 2], vec![0., 0., 1., 1.])
+                    .unwrap(),
+            );
+            assert_eq!(on_common_line(&part, e), certain, "{angle}");
+        }
     }
 
     #[test]
