@@ -1380,7 +1380,8 @@ fn round_axes<'a>(rays: &'a RayCaster<'_>) -> impl Iterator<Item = V3> + 'a {
 ///   lowest line on a flat face), or on an edge of one solid: at a corner, where the edge turns,
 ///   or where it goes through a face of the other. All these heights are breaks, for edges that
 ///   are lines, circles or ellipses. Along the curve where two cylinders of different solids
-///   cross, the height turns only where one of the walls does.
+///   cross, the height turns only where one of the walls does. Two parallel cylinders cross in
+///   lines, level all along, and such a line ends on an edge.
 ///
 /// So another kind of face near the region, another kind of edge (the curve where two cylinders
 /// of one solid meet), or an axis not across the normal makes this false. A cylinder along the
