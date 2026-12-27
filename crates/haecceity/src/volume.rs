@@ -4165,6 +4165,47 @@ pub(crate) mod tests {
         assert!((rods_share(PI / 2., 0.) - 16000. / 3.).abs() < 1e-3);
     }
 
+    /// A box overlaps a plate, and a pin of the one crosses a post of the other elsewhere. Two
+    /// directions once agreed on a wrong value: seen along the pin, the heights where its circle
+    /// meets the sides of the post were no breaks. So each direction is asked by itself.
+    #[test]
+    fn every_direction_alone_measures_a_pin_across_a_post() {
+        for (name, exact) in [
+            ("pin_across_post_1", 44.6573222689),
+            ("pin_across_post_2", 0.1242386627338),
+        ] {
+            let [a, b] = ["a", "b"].map(|s| fixture(&format!("{name}_{s}.step")));
+            for (body, tool) in [(&a, &b), (&b, &a)] {
+                let body = Classifier::for_solid(body, 0);
+                let probe = Probe::Solid(RayCaster::for_solid(tool, 0));
+                let region = overlap(&body.rays().bounds(), &probe.bounds()).unwrap();
+                for turn in 0..3 {
+                    let free = Free {
+                        clear: &[],
+                        crossing: true,
+                        compared: true,
+                        turn,
+                        pieces: &[],
+                    };
+                    let (pair, _) = measured_in_frame(
+                        &body,
+                        &probe,
+                        (region, 0.),
+                        &|_| false,
+                        false,
+                        None,
+                        (None, Some(free)),
+                    )
+                    .unwrap();
+                    let v = pair[0];
+                    assert!((v / exact - 1.).abs() < 1e-8, "{name} {turn}: {v}");
+                }
+                let v = common_volume(&body, &probe).unwrap();
+                assert!((v / exact - 1.).abs() < 1e-8, "{name}: {v}");
+            }
+        }
+    }
+
     #[test]
     fn a_shared_volume_too_small_to_tell_from_none_gives_no_answer() {
         // The agreement limit is 0.126 mm³ of these rods' 125,664.
