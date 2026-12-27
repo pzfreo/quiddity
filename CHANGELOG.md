@@ -4,7 +4,18 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.5 (2026-12-28)
+
+**For users of 0.7.4.** Three things that 0.7.4 did worse than 0.7.3 are put right.
+
+- **What you must do.** If a program of yours reads assembly manifests: a product can now have `"refused": true`, and then has no `faces` or `edge_count`. Look at `refused` first. Manifests written by 0.7.4 must be made again, as after every release.
+- **What you gain.**
+  - One damaged part no longer stops `quiddity manifest` for the whole assembly. The damaged part is listed as refused, with the reason, and the others can be read.
+  - The volume two solids share is known again where straight edges are written as B-splines, and in many cases where the solids have cylinders that aren't parallel. Two measurements must agree there, which is strong evidence but not a proof. Solids that only touch are proved to share nothing where all their faces are flat or cylindrical.
+  - Some wrong volumes of 0.7.3 and 0.7.4 are gone: a box or probe that met such B-spline edges could read far too much or too little.
+- **What you lose.** A solid with a bent B-spline edge between two flat faces no longer gives any shared volume, because it could be wrong. No real part among our 947 test files has such an edge.
+- **What is still missing.** Solids with many round parts crossing at an angle often get no shared volume. No answer means not known, never zero.
+- **Time.** Recognising six large parts takes the same number of processor instructions as with 0.7.4, to within 0.2%. Asking all overlapping pairs of solids in our files for their shared volume takes about as long as before.
 
 - **`quiddity manifest` refuses a damaged product, not the whole assembly (For #941).** Since 0.7.4 one malformed record in one product refused the file. Now that product is listed with `"refused": true` and without `faces` or `edge_count`, `refusals` gives the reason with `"damaged": true`, and the other products are listed and read as usual. The command exits 0 and prints one line on stderr for each such product. **A program that reads manifests must look at `refused`: the entry has no `faces` key.**
   - `recognise --manifest` writes the other products, records the refusal and exits 1; `--fallback-whole-file` isn't tried for a damaged product.
