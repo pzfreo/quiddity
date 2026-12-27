@@ -4,6 +4,14 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+- **haecceity: `volume::common_volume` and `fills_at_most` measure straight edges written as B-splines as lines (For #944, #861).**
+  - **Wrong before:** on a solid with only flat faces such edges could make the volume wrong. One box in a gusset read 2,698.3 mm³ instead of 2,738.0, in 0.7.3 and 0.7.4.
+  - **Missing in 0.7.4:** between two solids that share nothing, such an edge beside a round face gave no answer instead of 0.
+  - A spline counts as a line if its control points lie in order on its own chord, whatever its degree and weights, or if it lies within 1e-6 mm of the line that its two flat faces share.
+  - **No answer now:** any other spline edge among flat faces, because the volume could be wrong.
+
 ## 0.7.4 (2026-12-26)
 
 **For users of 0.7.3.**
