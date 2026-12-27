@@ -182,6 +182,10 @@ fn a_damaged_placement_refuses_the_file() {
             "#23 = AXIS2_PLACEMENT_3D('',#24,#25,#26)",
             "#23 = DIRECTION('',(0.,0.,1.))",
         ),
+        (
+            "#23 = AXIS2_PLACEMENT_3D('',#24,#25,#26)",
+            "#23 = ( AXIS2_PLACEMENT_3D(#25,#26) GEOMETRIC_REPRESENTATION_ITEM() PLACEMENT(#24) REPRESENTATION_ITEM('') )",
+        ),
         // The frame both products and every occurrence use.
         (
             "#11 = AXIS2_PLACEMENT_3D('',#12,",

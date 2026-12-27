@@ -1598,10 +1598,11 @@ fn certain_placements(graph: &impl RecordGraph) -> bool {
         RawEntity::Simple { name, .. } => name == wanted,
         RawEntity::Complex { parts, .. } => parts.iter().any(|p| p.name == wanted),
     };
+    // The scene doesn't resolve a frame written as a complex record.
     let frame = |id| {
-        graph
-            .record(id)
-            .is_some_and(|r| has(&r, "AXIS2_PLACEMENT_3D"))
+        graph.record(id).is_some_and(
+            |r| matches!(r.as_ref(), RawEntity::Simple { name, .. } if name == "AXIS2_PLACEMENT_3D"),
+        )
     };
     let three = |id| {
         graph.record(id).is_some_and(|r| match r.as_ref() {
