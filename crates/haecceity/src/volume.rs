@@ -308,6 +308,12 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// other volume only when two measurements along different axes agree to a
 /// millionth of the probe.
 ///
+/// An edge between two flat faces must be straight. One written as a spline counts as straight if
+/// it traces its own chord or stays within `COORD_FLOOR` of the line its faces share. Any other
+/// leaves its solid without an answer, unless both faces lie in one plane: every volume of the
+/// solid could be wrong. A classifier of several solids is silenced by one such edge in any of
+/// them, so ask solid by solid ([`Classifier::for_solid`]) where only some have one.
+///
 /// A ball against a ring sector is measured directly in meridian planes when
 /// its disks are nested. A pointed cone probe also checks an apparently empty
 /// tip on the original chords. On single curved parts the draw-in is

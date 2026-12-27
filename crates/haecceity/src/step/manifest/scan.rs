@@ -377,6 +377,7 @@ fn plans(
                 entities: 0,
                 bytes: 0,
                 sha256: None,
+                refused: false,
                 faces,
                 edge_count: 0,
             },
@@ -609,9 +610,130 @@ fn suspect_shapes(
         .collect()
 }
 
+/// Products whose own geometry holds records the reader may lose, with what is needed to read
+/// each of them alone.
+struct Doubtful {
+    gzip: bool,
+    header: ByteRange,
+    common: Vec<ByteRange>,
+    products: Vec<Product>,
+    /// How many products the file has.
+    all: usize,
+}
+/// Why a product is refused, by its product definition: the record at fault and the reason.
+type Damaged = BTreeMap<u64, (u64, String)>;
+
 /// Two forward passes separated by one rewind. `Read + Seek` is needed only to replay the
 /// original source; gzip is decoded exactly once per pass, with no backwards decoded seeks.
+///
+/// Where the file can't be read because the geometry of some products is damaged, those products
+/// are refused and the others listed. That takes three more passes, however many are damaged.
 pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Manifest, StepError> {
+    let mut doubtful = None;
+    let error = match attempt(&mut reader, options, &Damaged::new(), &mut doubtful) {
+        Ok(manifest) => return Ok(manifest),
+        Err(e) => e,
+    };
+    let Some(doubtful) = doubtful else {
+        return Err(error);
+    };
+    let damaged = read_doubtful(&mut reader, &doubtful)?;
+    if damaged.len() == doubtful.all {
+        // A file of one product is refused as the whole read refuses it.
+        return Err(match doubtful.products.as_slice() {
+            [first, _, ..] => {
+                let (_, reason) = &damaged[&first.product_definition];
+                StepError::Incomplete(format!(
+                    "every product is damaged; the first is #{} {}: {reason}",
+                    first.product_definition, first.name
+                ))
+            }
+            _ => error,
+        });
+    }
+    if damaged.is_empty() {
+        return Err(error);
+    }
+    // Anything still lost without the damaged products isn't theirs alone.
+    attempt(&mut reader, options, &damaged, &mut None).map_err(|_| error)
+}
+
+/// Reads each doubtful product alone, from one forward pass over the source, and returns those
+/// that can't be read or don't agree with the scan.
+fn read_doubtful<R: Read + Seek>(reader: &mut R, d: &Doubtful) -> Result<Damaged, StepError> {
+    // Group 0 is the header with the common records, then one per product.
+    let mut events: Vec<(u64, bool, usize)> = Vec::new();
+    let groups = std::iter::once(&d.common).chain(d.products.iter().map(|p| &p.ranges));
+    for (group, ranges) in groups.enumerate() {
+        for r in ranges.iter().chain((group == 0).then_some(&d.header)) {
+            events.push((r[0], true, group));
+            events.push((r[1], false, group));
+        }
+    }
+    // Where one range ends and another starts, the end comes first.
+    events.sort_unstable();
+    let mut pieces: Vec<Vec<(u64, Vec<u8>)>> = Vec::new();
+    pieces.resize_with(d.products.len() + 1, Vec::new);
+    reader.seek(SeekFrom::Start(0)).map_err(io)?;
+    let mut source = decoded(reader, d.gzip);
+    let mut active = HashSet::new();
+    let mut buffer = vec![0; CHUNK];
+    let mut at = 0;
+    for (offset, starts, group) in events {
+        while at < offset {
+            let n = buffer.len().min((offset - at) as usize);
+            source.read_exact(&mut buffer[..n]).map_err(io)?;
+            for &g in &active {
+                let pieces: &mut Vec<(u64, Vec<u8>)> = &mut pieces[g];
+                if let Some((_, bytes)) = pieces.last_mut() {
+                    bytes.extend_from_slice(&buffer[..n]);
+                }
+            }
+            at += n as u64;
+        }
+        if starts {
+            active.insert(group);
+            pieces[group].push((offset, Vec::new()));
+        } else {
+            active.remove(&group);
+        }
+    }
+    let mut damaged = Damaged::new();
+    let mut pieces = pieces.into_iter();
+    let common = pieces.next().unwrap_or_default();
+    for (p, own) in d.products.iter().zip(pieces) {
+        // In file order, as `Manifest::read_product` cuts it.
+        let mut parts: Vec<_> = common.iter().chain(&own).collect();
+        parts.sort_unstable_by_key(|(start, _)| *start);
+        let mut bytes = Vec::new();
+        for (start, piece) in parts {
+            bytes.extend_from_slice(piece);
+            bytes.extend_from_slice(if *start == 0 { b"\nDATA;\n" } else { b"\n" });
+        }
+        bytes.extend_from_slice(END);
+        if let Err(reason) = read_alone(&bytes, p) {
+            let entity = first_record(&reason).unwrap_or(p.product_definition);
+            damaged.insert(p.product_definition, (entity, reason));
+        }
+    }
+    Ok(damaged)
+}
+/// The first `#N` a reason names.
+fn first_record(reason: &str) -> Option<u64> {
+    reason.split('#').skip(1).find_map(|s| {
+        let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        s[..end].parse().ok()
+    })
+}
+
+/// One scan. The products in `damaged` are listed as refused and their geometry is left out.
+/// `doubtful` is set, whatever the result, if products' own geometry may lose records.
+fn attempt<R: Read + Seek>(
+    mut reader: &mut R,
+    options: &ScanOptions,
+    damaged: &Damaged,
+    doubtful: &mut Option<Doubtful>,
+) -> Result<Manifest, StepError> {
     let gzip = compressed(&mut reader)?;
     let mut index = Index::new(options)?;
     let mut graph = BTreeMap::new();
@@ -680,7 +802,14 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     }
     let mut check = suspect_shapes(&index, &graph, findings.suspect);
     check.extend(findings.deep_curves);
-    let (plans, chains) = plans(&graph, &index, &mut check, &mut findings.verify_build)?;
+    let (mut plans, chains) = plans(&graph, &index, &mut check, &mut findings.verify_build)?;
+    for plan in &mut plans {
+        if damaged.contains_key(&plan.product.product_definition) {
+            plan.product.refused = true;
+            plan.product.faces.clear();
+            plan.plain_void = false;
+        }
+    }
     // Without placed shapes the scene falls back to standalone solids. Let
     // part_definitions distinguish an orphan body from genuinely empty data.
     if plans.is_empty() {
@@ -821,6 +950,29 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         }
     }
     let mut products: Vec<_> = plans.iter().map(|p| p.product.clone()).collect();
+    // The product that alone owns a geometry component, if one does.
+    let sole_owner = |root: u32| {
+        let tag = roots.get(&root).copied().unwrap_or_default();
+        (tag >= 2 && tag & MULTI == 0).then(|| (tag - 2) as usize)
+    };
+    if !damaged.is_empty() {
+        let refused = |root| sole_owner(root).is_some_and(|p: usize| products[p].refused);
+        check.retain(|&root| !refused(root));
+        graph.retain(|&id, _| {
+            index.lookup(id).is_none_or(|slot| {
+                !matches!(
+                    index.kind(slot),
+                    Kind::Solid
+                        | Kind::Voids
+                        | Kind::SurfaceModel
+                        | Kind::Shell
+                        | Kind::OrientedShell
+                ) || !refused(index.root_read(slot))
+            })
+        });
+    }
+    let mut suspects: std::collections::BTreeSet<usize> =
+        check.iter().filter_map(|&root| sole_owner(root)).collect();
     let mut common = Common::default();
     let mut unowned = Unowned::default();
     let mut previous = vec![usize::MAX; products.len() + 3];
@@ -874,7 +1026,8 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             });
         }
     }
-    for p in &mut products {
+    let mut unresolved_edge = None;
+    for (i, p) in products.iter_mut().enumerate() {
         p.bytes = p.ranges.iter().map(|r| r[1] - r[0]).sum();
         let mut stack: Vec<_> = p.faces.iter().filter_map(|id| index.lookup(*id)).collect();
         let mut seen = HashSet::new();
@@ -884,8 +1037,12 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             }
             if index.kind(slot) == Kind::Edge {
                 if let Some(kind) = findings.unresolved.get(&slot) {
-                    if !check.contains(&index.root_read(slot)) {
-                        return Err(unresolved_closed_curve(kind));
+                    let root = index.root_read(slot);
+                    if !check.contains(&root) {
+                        unresolved_edge.get_or_insert_with(|| unresolved_closed_curve(kind));
+                        if sole_owner(root) == Some(i) {
+                            suspects.insert(i);
+                        }
                     }
                     // A malformed wrapper may have no 3D reference. Let the
                     // component read diagnose dropped records before curves.
@@ -896,6 +1053,26 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 stack.extend(outgoing(&index.boundary, slot).iter().map(|e| e.1));
             }
         }
+    }
+    // A product's ranges have no presentation, so one whose geometry needs some can't be judged
+    // by reading it alone.
+    for &(from, _) in &index.presentation {
+        let tag = owners.labels[from as usize];
+        if index.kind(from).geometry() && tag >= 2 && tag & MULTI == 0 {
+            suspects.remove(&((tag - 2) as usize));
+        }
+    }
+    if !suspects.is_empty() {
+        *doubtful = Some(Doubtful {
+            gzip,
+            header: [0, header_end],
+            common: common.ranges.clone(),
+            products: suspects.iter().map(|&p| products[p].clone()).collect(),
+            all: products.len(),
+        });
+    }
+    if let Some(e) = unresolved_edge {
+        return Err(e);
     }
     // Only the skeleton's placement frames (not all geometric surface frames), and common
     // contexts/units, need bytes for the small placement document.
@@ -957,6 +1134,9 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                 continue;
             }
             let root = index.root_read(to);
+            if sole_owner(root).is_some_and(|p| products[p].refused) {
+                continue;
+            }
             if check.insert(root) {
                 // Index once, only if presentation crosses a component.
                 let links = component_links.get_or_insert_with(|| {
@@ -1055,7 +1235,7 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
     } = if plain_void
         || !check.is_empty()
         || !report.dropped.is_empty()
-        || (!products.is_empty() && products.iter().all(|p| p.faces.is_empty()))
+        || (!products.is_empty() && products.iter().all(|p| p.faces.is_empty() && !p.refused))
     {
         // A dropped placement frame can silently turn into identity. Share the
         // whole reader's retry, reserving ids even for records omitted here.
@@ -1067,7 +1247,26 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
             Some((index.max_id, index.first_reserved)),
         )?;
         drop(bytes);
-        if plain_void || products.iter().any(|p| p.faces.is_empty()) {
+        // The damage must not reach where the products are placed: a frame still lost after the
+        // repairs would read as none.
+        if !damaged.is_empty()
+            && parsed.report.dropped.iter().any(|(id, _)| {
+                index.lookup(*id).is_none_or(|slot| {
+                    matches!(
+                        index.kind(slot),
+                        Kind::Assembly
+                            | Kind::Representation
+                            | Kind::Relation
+                            | Kind::Frame
+                            | Kind::Context
+                            | Kind::Protocol
+                    )
+                })
+            })
+        {
+            return Err(failure("the assembly structure lost records"));
+        }
+        if plain_void || products.iter().any(|p| p.faces.is_empty() && !p.refused) {
             build(&parsed, Scope::Placed)?;
         } else if (products.is_empty() || findings.verify_build)
             && !check.is_empty()
@@ -1117,7 +1316,20 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
         let id = index.id(slot).ok_or_else(dangling)?;
         return Err(StepError::Incomplete(format!("#{id} {detail}")));
     }
-    let refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;
+    let mut refusals = refusals(&mut index, &plans, &shared_sets, &shared_edges, &old_to_new)?;
+    // Before the shared geometry: a product with both is refused for its damage.
+    refusals.splice(
+        0..0,
+        products.iter().filter_map(|p| {
+            let (entity, reason) = damaged.get(&p.product_definition)?;
+            Some(Refusal {
+                products: vec![p.id.clone()],
+                entity: *entity,
+                reason: reason.clone(),
+                damaged: true,
+            })
+        }),
+    );
     let mut manifest = Manifest {
         product_index: HashMap::new(),
         format: FORMAT.into(),
@@ -1305,6 +1517,10 @@ struct PlacementWalk<'a, 'b, G: RecordGraph> {
     ids: &'a FileIds<'b, G>,
     product_index: HashMap<u64, usize>,
     seen: Vec<bool>,
+    /// Products whose geometry was left out, so the scene shows no body for them.
+    refused: Vec<bool>,
+    /// Refuse a placement that has no matrix, instead of taking it for none.
+    certain: bool,
     order: Vec<usize>,
     instances: Vec<Instance>,
     visited: usize,
@@ -1334,7 +1550,13 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
             )));
         }
         let definition = self.ids.id(def.key())?;
-        if solids > 0 || def.surface_models().next().is_some() {
+        if solids > 0
+            || def.surface_models().next().is_some()
+            || self
+                .product_index
+                .get(&definition)
+                .is_some_and(|&p| self.refused[p])
+        {
             let &p = self
                 .product_index
                 .get(&definition)
@@ -1353,18 +1575,54 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
             let Some(child) = occurrence.definition() else {
                 continue;
             };
-            let local = occurrence
-                .transform()
-                .and_then(|t| t.matrix())
-                .map_or(IDENTITY, |m| {
-                    [0, 1, 2].map(|i| [m[i][0], m[i][1], m[i][2], m[i][3] * self.to_mm])
-                });
+            let transform = occurrence.transform();
+            let matrix = transform.as_ref().and_then(|t| t.matrix());
+            if self.certain && transform.is_some() && matrix.is_none() {
+                return Err(failure("an occurrence has no usable placement"));
+            }
+            let local = matrix.map_or(IDENTITY, |m| {
+                [0, 1, 2].map(|i| [m[i][0], m[i][1], m[i][2], m[i][3] * self.to_mm])
+            });
             path.push(key_id(self.ids, occurrence.key())?);
             self.visit(child, compose(&placement, &local), path)?;
             path.pop();
         }
         Ok(())
     }
+}
+/// Whether every transformation goes from one 3D frame to another, and every 3D frame has three
+/// coordinates in its point and directions. The reader takes a missing coordinate for zero and
+/// any other transformation for none, which would move what they place.
+fn certain_placements(graph: &impl RecordGraph) -> bool {
+    let has = |record: &RawEntity, wanted: &str| match record {
+        RawEntity::Simple { name, .. } => name == wanted,
+        RawEntity::Complex { parts, .. } => parts.iter().any(|p| p.name == wanted),
+    };
+    // The scene doesn't resolve a frame written as a complex record.
+    let frame = |id| {
+        graph.record(id).is_some_and(
+            |r| matches!(r.as_ref(), RawEntity::Simple { name, .. } if name == "AXIS2_PLACEMENT_3D"),
+        )
+    };
+    let three = |id| {
+        graph.record(id).is_some_and(|r| match r.as_ref() {
+            RawEntity::Simple { attributes, .. } => {
+                matches!(attributes.get(1), Some(Attribute::List(c)) if c.len() == 3)
+            }
+            RawEntity::Complex { .. } => false,
+        })
+    };
+    graph.ids().all(|id| {
+        let Some(record) = graph.record(id) else {
+            return true;
+        };
+        if has(&record, "ITEM_DEFINED_TRANSFORMATION") {
+            let items = references(&record);
+            items.len() == 2 && items.into_iter().all(frame)
+        } else {
+            !has(&record, "AXIS2_PLACEMENT_3D") || references(&record).into_iter().all(three)
+        }
+    })
 }
 struct PlacedProducts {
     products: Vec<Product>,
@@ -1378,6 +1636,12 @@ fn place_products(
     products: Vec<Product>,
     options: &ScanOptions,
 ) -> Result<PlacedProducts, StepError> {
+    // With a product refused, nothing else may be read as repaired in silence: where the others
+    // are placed must be certain.
+    let certain = products.iter().any(|p| p.refused);
+    if certain && !certain_placements(graph) {
+        return Err(failure("a placement is incomplete"));
+    }
     let mut ids = FileIds::new(graph, model, report);
     let dropped: HashSet<_> = report.dropped.iter().map(|(id, _)| *id).collect();
     ids.by_type.insert(
@@ -1399,6 +1663,8 @@ fn place_products(
             .map(|(i, p)| (p.product_definition, i))
             .collect(),
         seen: vec![false; products.len()],
+        refused: products.iter().map(|p| p.refused).collect(),
+        certain,
         order: Vec::new(),
         instances: Vec::new(),
         visited: 0,
@@ -1497,6 +1763,7 @@ fn refusals(
             products: products.iter().map(|&p| renumber[p].clone()).collect(),
             entity,
             reason: format!("shared geometry entity #{entity}; use the whole-file reader"),
+            damaged: false,
         });
     }
     out.sort_by_key(|r| r.entity);

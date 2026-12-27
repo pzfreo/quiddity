@@ -106,6 +106,7 @@ pub struct Common {
     pub sha256: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(into = "WireProduct", try_from = "WireProduct")]
 #[non_exhaustive]
 pub struct Product {
     pub id: String,
@@ -116,11 +117,80 @@ pub struct Product {
     pub ranges: Vec<ByteRange>,
     pub entities: u64,
     pub bytes: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    /// Its geometry needs a damaged record: it can't be read, and [`Manifest::refusals`] says why. Its
+    /// faces and edges are unknown, so `faces` is empty and `edge_count` is 0 here, and the JSON
+    /// has neither.
+    pub refused: bool,
     pub faces: Vec<u64>,
     /// Number of distinct EDGE_CURVE entities; edge order is reader-owned.
     pub edge_count: u64,
+}
+/// The JSON of a [`Product`]: only a refused one has no `faces` and no `edge_count`.
+#[derive(Serialize, Deserialize)]
+struct WireProduct {
+    id: String,
+    product_definition: u64,
+    shape: u64,
+    name: String,
+    product_id: String,
+    ranges: Vec<ByteRange>,
+    entities: u64,
+    bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    refused: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    faces: Option<Vec<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edge_count: Option<u64>,
+}
+impl From<Product> for WireProduct {
+    fn from(p: Product) -> Self {
+        Self {
+            id: p.id,
+            product_definition: p.product_definition,
+            shape: p.shape,
+            name: p.name,
+            product_id: p.product_id,
+            ranges: p.ranges,
+            entities: p.entities,
+            bytes: p.bytes,
+            sha256: p.sha256,
+            refused: p.refused,
+            faces: (!p.refused).then_some(p.faces),
+            edge_count: (!p.refused).then_some(p.edge_count),
+        }
+    }
+}
+impl TryFrom<WireProduct> for Product {
+    type Error = String;
+    fn try_from(w: WireProduct) -> Result<Self, String> {
+        let (faces, edge_count) = match (w.refused, w.faces, w.edge_count) {
+            (false, Some(faces), Some(edges)) => (faces, edges),
+            (true, None, None) => (Vec::new(), 0),
+            (false, None, _) => return Err(format!("product {}: missing field `faces`", w.id)),
+            (false, ..) => return Err(format!("product {}: missing field `edge_count`", w.id)),
+            (true, ..) => {
+                return Err(format!("refused product {} states faces or edges", w.id));
+            }
+        };
+        Ok(Self {
+            id: w.id,
+            product_definition: w.product_definition,
+            shape: w.shape,
+            name: w.name,
+            product_id: w.product_id,
+            ranges: w.ranges,
+            entities: w.entities,
+            bytes: w.bytes,
+            sha256: w.sha256,
+            refused: w.refused,
+            faces,
+            edge_count,
+        })
+    }
 }
 /// One occurrence of a product, placing all its solids and surface models together.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -142,6 +212,10 @@ pub struct Refusal {
     pub products: Vec<String>,
     pub entity: u64,
     pub reason: String,
+    /// The product needs a damaged record ([`Product::refused`]), so the whole-file reader
+    /// refuses it too. Otherwise the products share geometry, which that reader can read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
 }
 impl Refusal {
     pub fn new(products: Vec<String>, entity: u64, reason: String) -> Self {
@@ -149,6 +223,7 @@ impl Refusal {
             products,
             entity,
             reason,
+            damaged: false,
         }
     }
 }
@@ -205,6 +280,23 @@ impl TryFrom<WireManifest> for Manifest {
         )?;
         Ok(m)
     }
+}
+/// Reads the document cut from a product's ranges, and the index of its part there. The product
+/// must have the faces and the number of edges the scan found.
+fn read_alone(bytes: &[u8], p: &Product) -> Result<(StepFile, usize), String> {
+    let file = StepFile::read(bytes).map_err(|e| e.to_string())?;
+    let part = file
+        .parts
+        .iter()
+        .position(|d| d.product_definition == p.product_definition)
+        .ok_or("definition missing from extracted document")?;
+    if file.parts[part].faces != p.faces {
+        return Err("face entity order differs from manifest".into());
+    }
+    if file.parts[part].edges.len() as u64 != p.edge_count {
+        return Err("edge count differs from manifest".into());
+    }
+    Ok((file, part))
 }
 fn valid_product_id(id: &str) -> bool {
     id.starts_with('p') && id.len() > 1 && id[1..].bytes().all(|b| b.is_ascii_digit())
@@ -557,6 +649,9 @@ impl Manifest {
             })?;
             return Err(refuse(r.reason.clone()));
         }
+        if p.refused {
+            return Err(refuse("its geometry is damaged".into()));
+        }
         if file.metadata().map_err(io)?.len() != self.source.size {
             return Err(refuse("source size mismatch".into()));
         }
@@ -620,18 +715,8 @@ impl Manifest {
             }
         }
         bytes.extend_from_slice(END);
-        let file = StepFile::read(&bytes).map_err(|e| refuse(e.to_string()))?;
-        let def = file
-            .parts
-            .iter()
-            .find(|d| d.product_definition == p.product_definition)
-            .ok_or_else(|| refuse("definition missing from extracted document".into()))?;
-        if def.faces != p.faces {
-            return Err(refuse("face entity order differs from manifest".into()));
-        }
-        if def.edges.len() as u64 != p.edge_count {
-            return Err(refuse("edge count differs from manifest".into()));
-        }
+        let (file, part) = read_alone(&bytes, p).map_err(refuse)?;
+        let def = &file.parts[part];
         let part = own_part(&file.parsed, def).map_err(|e| refuse(e.to_string()))?;
         // Edge indices belong to the unchanged product reader. Normals-only shell repairs
         // can change traversal order; identity is checked by count and set, never by order.

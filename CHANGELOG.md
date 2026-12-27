@@ -6,11 +6,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **`quiddity manifest` refuses a damaged product, not the whole assembly (For #941).** Since 0.7.4 one malformed record in one product refused the file. Now that product is listed with `"refused": true` and without `faces` or `edge_count`, `refusals` gives the reason with `"damaged": true`, and the other products are listed and read as usual. The command exits 0 and prints one line on stderr for each such product. **A program that reads manifests must look at `refused`: the entry has no `faces` key.**
+  - `recognise --manifest` writes the other products, records the refusal and exits 1; `--fallback-whole-file` isn't tried for a damaged product.
+  - Every product that needs the damaged record is refused. The file is still refused if the damage is in the header or the assembly structure, makes any placement uncertain, or lies inside geometry that several products share, or if no sound product is left.
+  - The whole read, such as `quiddity parts`, still refuses the whole file. The format stays `quiddity-manifest/2`, and the manifest of a sound file has no new fields.
 - **haecceity: `volume::common_volume` and `fills_at_most` measure straight edges written as B-splines as lines (For #944, #861).**
-  - **Wrong before:** on a solid with only flat faces such edges could make the volume wrong. One box in a gusset read 2,698.3 mm³ instead of 2,738.0, in 0.7.3 and 0.7.4.
+  - **Wrong before:** where a box or probe meets flat faces that such edges join, the volume could be wrong, in 0.7.3 and 0.7.4. One box in a gusset read 2,698.3 mm³ instead of 2,738.0. In 24 brep-conformance files, 417 of 1,440 boxes read wrong in 0.7.4; all of them are now as with `LINE` edges. The volumes of whole solids (`solid_mass`) were not affected.
   - **Missing in 0.7.4:** between two solids that share nothing, such an edge beside a round face gave no answer instead of 0.
   - A spline counts as a line if its control points lie in order on its own chord, whatever its degree and weights, or if it lies within 1e-6 mm of the line that its two flat faces share. The edge's vertices must lie on it, too.
-  - **No answer now:** a solid with any other spline edge between two flat faces, unless both lie in one plane. Its volume could be wrong.
+  - **No answer now:** a solid with any other spline edge between two flat faces, unless both lie in one plane. One such edge silences the whole solid, because it could make any of its volumes wrong. Asked over a whole assembly at once, it silences the assembly; asked solid by solid (`Classifier::for_solid`), the other solids keep their answers. None of our 947 test files loses a feature or an answer to this.
 
 ## 0.7.4 (2026-12-26)
 

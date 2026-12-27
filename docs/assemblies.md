@@ -42,12 +42,13 @@ and coalesced across whitespace and comments.
 | `products[].name`, `product_id` | Product name and STEP PRODUCT identifier |
 | `products[].ranges`, `entities`, `bytes` | Records needed to read this product, their count and summed range lengths; includes the product definition chain |
 | `products[].sha256` | SHA-256 of product range bytes concatenated in ascending offset order |
-| `products[].faces` | Part face index → ADVANCED_FACE entity number |
-| `products[].edge_count` | Distinct EDGE_CURVE count; stage 1 does not publish an ordered edge map |
+| `products[].refused` | `true` for a product that needs a damaged record; absent otherwise. See [Damaged products](#damaged-products) |
+| `products[].faces` | Part face index → ADVANCED_FACE entity number; missing for a refused product |
+| `products[].edge_count` | Distinct EDGE_CURVE count, missing for a refused product; stage 1 does not publish an ordered edge map |
 | `assemblies` | Assembly `product_definition`, `name`, and `components` containing occurrence and child definition entity numbers |
 | `instances` | `product`, occurrence-chain `path`, and 3×4 `placement` matrix `[R \| t]`, translation in millimetres; one entry per assembly occurrence, placing all solids/surface models in the product |
 | `unowned.presentation`, `unowned.other` | Unread presentation/PMI and other records, as ranges and entity counts |
-| `refusals` | Shared geometry: affected `products`, shared `entity` number and `reason` |
+| `refusals` | Products that can't be read by range: affected `products`, `entity` number and `reason`. `damaged: true` marks a [damaged product](#damaged-products); without it the products share geometry |
 
 Product ids are local to this source and reader. They are worker selection keys,
 not persistent identities across revisions. The manifest is metadata, not a STEP
@@ -96,6 +97,30 @@ A source/manifest/IO error exits 1 with `quiddity: …` on stderr. Per-product
 refusals are written to `refusals/<id>.json`, also reported on stderr, and exit 1 after
 other selected products have been attempted. Success exits 0 with no stdout;
 clap usage errors exit 2. Outputs may be partial after an IO failure.
+
+## Damaged products
+
+A record of one product's geometry can be malformed or missing, for example an
+`EDGE_CURVE` without its curve. That product is then listed as refused, and the
+others are listed as usual and can be read:
+
+- Its entry has `"refused": true` and no `faces` or `edge_count`, because they
+  can't be counted. **A program that reads manifests must look at `refused`
+  first.** `ranges`, `entities`, `bytes` and `sha256` cover the records still reached.
+- `refusals` has an entry with `"damaged": true`, the product's id and the reason.
+  `entity` is the record the reason names first, or the product definition if it
+  names none.
+- Its instances are still listed.
+- `quiddity manifest` exits 0 and prints one line on stderr for each such product.
+- `recognise` writes the other products and a refusal for this one, and exits 1.
+  Leave it out with `--parts` to exit 0. `--fallback-whole-file` can't recover it.
+
+Every product that needs the damaged record is refused, so a record that two
+products use refuses both. The scan still refuses the file if the damage is in the
+header or the assembly structure, if it makes any placement uncertain, if it lies
+inside geometry that several products share, or if no sound product is left. A file
+whose damaged product mixes styles into its shape representation may be refused too. The whole read (`quiddity parts`, `quiddity big.step`)
+refuses a file with any damaged product.
 
 ## Shared geometry and fallback
 
@@ -150,7 +175,15 @@ then reads and recognises one at each iteration. Path manifests are read through
 Rust buffered reader; selections retain only requested products. The immutable
 handle is loaded once and reused for the whole iteration. Unknown ids and reader refusals
 raise `ValueError`; a refusal stops iteration at that product. Use individual
-calls to collect successes around refusals. These Python functions do not perform
+calls to collect successes around refusals, or leave damaged products out:
+
+```python
+readable = [p["id"] for p in m["products"] if not p.get("refused")]
+for product_id, result in quiddity.recognise_products("big.step", m, parts=readable):
+    ...
+```
+
+A damaged product has no `faces` key. These Python functions do not perform
 whole-file fallback. Scan, read and recognition run with the GIL released.
 
 ## Limits and scope
