@@ -1660,6 +1660,50 @@ fn meridian_contacts(one: &Surface, two: &Surface, z: V3, hs: &mut Vec<f64>) -> 
     Some(())
 }
 
+/// Adds the heights where outlines meet, seen along the lines: circles of the cylinders that run
+/// that way, and the sides of the strips the others show as.
+pub(super) fn outline_meets(a: &Side<'_>, b: &Side<'_>, frame: Frame, hs: &mut Vec<f64>) {
+    let Frame { x, y, z, .. } = frame;
+    let (mut circles, mut lines) = (Vec::new(), Vec::new());
+    for s in faces(a).chain(faces(b)) {
+        let Surface::Cylinder { frame: c, radius } = *s else {
+            continue;
+        };
+        if let Some(n) = unit(cross(c.z, y)).filter(|_| norm(cross(c.z, y)) > PARALLEL) {
+            let at = dot(c.origin, n);
+            lines.extend([-radius, radius].map(|r| (dot(n, x), dot(n, z), at + r)));
+        } else {
+            circles.push(Circle {
+                x: dot(c.origin, x),
+                y: dot(c.origin, z),
+                r: radius,
+            });
+        }
+    }
+    for (i, &(p, q, d)) in lines.iter().enumerate() {
+        for c in &circles {
+            let off = d - p * c.x - q * c.y;
+            if off.abs() < c.r {
+                let half = ((c.r - off) * (c.r + off)).sqrt();
+                hs.extend([-half, half].map(|t| c.y + q * off + p * t));
+            }
+        }
+        for &(u, v, e) in &lines[..i] {
+            let det = p * v - q * u;
+            if det.abs() > PARALLEL {
+                hs.push((p * e - u * d) / det);
+            }
+        }
+    }
+    for (i, a) in circles.iter().enumerate() {
+        for b in &circles[..i] {
+            if let Some(points) = a.meets(*b) {
+                hs.extend(points.map(|(_, h)| h));
+            }
+        }
+    }
+}
+
 // Where two parallel barrels meet, their common generators are corners
 // of every transverse section. Split at both, including where either one
 // meets a cap. A pair whose common curve we cannot bound must not give an

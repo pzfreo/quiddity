@@ -178,6 +178,8 @@ const MAX_UNION_PLANES: usize = 32;
 const MAX_UNION_LINES: usize = 65_536;
 /// A single curved solid can expose many separate bores in each slice.
 const MAX_CURVED_LINES: usize = 2_000_000;
+/// For one of the passes compared where cylinders cross: tubes have many outlines.
+const MAX_CROSSING_LINES: usize = 262_144;
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -705,6 +707,39 @@ impl<'a> Side<'a> {
             curved_faces,
             rays: Some(rays),
         }
+    }
+
+    /// The axes of the cylinders near the region.
+    fn round_axes(&self) -> impl Iterator<Item = V3> + '_ {
+        self.curved_faces
+            .iter()
+            .filter_map(|&f| match self.rays?.part.faces[f].surface {
+                Surface::Cylinder { frame, .. } => Some(frame.z),
+                _ => None,
+            })
+    }
+
+    /// Leaves out the seams of cylinders: a seam bounds nothing, and a break beside an outline
+    /// cuts off a panel too narrow to integrate.
+    fn without_seams(mut self) -> Self {
+        let Some(rays) = self.rays else {
+            return self;
+        };
+        let part = rays.part;
+        let seams: Vec<(V3, V3)> = self
+            .curved_faces
+            .iter()
+            .filter(|&&f| matches!(part.faces[f].surface, Surface::Cylinder { .. }))
+            .flat_map(|&f| part.face_edges(f))
+            .filter(|&e| {
+                matches!(part.edges[e].curve, Curve::Line { .. }) && part.edge_faces()[e].len() == 1
+            })
+            .map(|e| (part.edges[e].start, part.edges[e].end))
+            .collect();
+        self.edges.retain(|e| {
+            !(e.straight && seams.contains(&(e.points[0], e.points[e.points.len() - 1])))
+        });
+        self
     }
 
     /// Each planar face's extents in its own plane, for [`plane_breaks_in`]'s filter.
@@ -1297,6 +1332,8 @@ fn plate_panels(
 struct Free<'a> {
     /// Faces proved clear of the probe, left out altogether.
     clear: &'a [usize],
+    /// Whether a cylinder of the solid lies across one of the probe's.
+    crossing: bool,
     /// Whether the pass is one of two to be compared. Otherwise every face left, the probe's own
     /// too, must have its turning heights known.
     compared: bool,
@@ -1349,6 +1386,9 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
         _ => false,
     };
     let (doubtful, plain): (Vec<usize>, Vec<usize>) = faces.iter().partition(|f| doubtful(f));
+    let crossing = doubtful
+        .iter()
+        .any(|&f| matches!(rays.part.faces[f].surface, Surface::Cylinder { .. }));
     // Every line and point below trusts the faces' own trims, wherever on the solid they are.
     let trims = |&f: &usize| {
         let plain = matches!(
@@ -1395,6 +1435,7 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
     let pass = |inset: f64, turn: u8| {
         let free = Free {
             clear: &clear,
+            crossing,
             compared: clear.len() < doubtful.len(),
             turn,
             pieces: &pieces,
@@ -1470,7 +1511,7 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> Option<
         reach::volume(&spot) <= spare && across < 2 && plain.iter().all(proved)
     };
     let mut seen: Vec<f64> = Vec::new();
-    for turn in [0, 2, 1] {
+    for turn in if crossing { [1, 2, 0] } else { [0, 2, 1] } {
         let Some([m, _]) = pass(0., turn) else {
             continue;
         };
@@ -1546,6 +1587,9 @@ fn measured_in_frame(
         Probe::Solid(p) => Side::of_solid(p, &region, None, &[]),
         Probe::Prism(p) => Side::of_prism(p),
     };
+    if free.is_some_and(|f| f.crossing) {
+        (mine, theirs) = (mine.without_seams(), theirs.without_seams());
+    }
     // A fixed draw-in can consume a whole small body or a thin slab.
     // Keep it within both the local scale and the probe's calipers.
     let inset = if inset > 0. && members.is_empty() && (mine.curved || theirs.curved) {
@@ -1691,30 +1735,27 @@ fn measured_in_frame(
     };
     // The same measurement with its lines, and its slices, along other axes.
     let turned = free.map_or(0, |f| f.turn);
-    // Along the common normal of two cylinders across each other both show as strips. Their
-    // sides give the breaks (`line_breaks`): without them every line can miss a small crossing
-    // of long rods.
-    let crossing = (turned == 1)
-        .then(|| {
-            let axis = |side: &Side<'_>| {
-                side.curved_faces
-                    .iter()
-                    .filter_map(|&f| match side.rays?.part.faces[f].surface {
-                        Surface::Cylinder { frame, .. } => Some(frame.z),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let theirs = axis(&theirs);
-            axis(&mine).into_iter().find_map(|u| {
-                let v = *theirs.iter().find(|&&v| askew(u, v))?;
-                let z = geom::unit(geom::cross(u, v))?;
-                let y = geom::unit(geom::add(u, geom::scale(v, geom::dot(u, v).signum())))?;
-                Some((geom::cross(y, z), y, z))
+    // Two cylinders across each other have their own three ways round. Slices along the common
+    // normal of the axes, where both show as strips; and lines along either axis, where one is a
+    // circle and the other a strip. Every height at which an outline turns or meets another is
+    // then known: without them all lines can miss a small crossing of long rods.
+    let crossing = free.filter(|f| f.crossing).and_then(|_| {
+        let theirs: Vec<V3> = theirs.round_axes().collect();
+        mine.round_axes().find_map(|u| {
+            let v = *theirs.iter().find(|&&v| askew(u, v))?;
+            let n = geom::unit(geom::cross(u, v))?;
+            Some(match turned {
+                1 => {
+                    let y = geom::add(u, geom::scale(v, geom::dot(u, v).signum()));
+                    let y = geom::unit(y)?;
+                    (geom::cross(y, n), y, n)
+                }
+                2 => (n, u, geom::cross(n, u)),
+                _ => (n, v, geom::cross(n, v)),
             })
         })
-        .flatten();
-    let (frame, (h0, h1), across, start, reach) = if turned == 0 {
+    });
+    let (frame, (h0, h1), across, start, reach) = if turned == 0 && crossing.is_none() {
         (frame, (h0, h1), across, start, reach)
     } else {
         let Frame { x, y, z, .. } = frame;
@@ -1771,7 +1812,7 @@ fn measured_in_frame(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
-    let linear = strips.is_some() || crossing.is_some();
+    let linear = strips.is_some() || crossing.is_some() && turned == 1;
     let (section, tool_section) = match strips {
         Some((_, pair)) if mine.curved => (pair, None),
         Some((_, pair)) => (None, pair),
@@ -1836,7 +1877,9 @@ fn measured_in_frame(
             return [0.0, 0.0];
         }
         if bounded {
-            let budget = if internal || curved_union || free.is_some() {
+            let budget = if crossing.is_some() {
+                MAX_CROSSING_LINES
+            } else if internal || curved_union || free.is_some() {
                 MAX_UNION_LINES
             } else {
                 remaining.unwrap_or(MAX_CURVED_LINES)
@@ -1938,6 +1981,9 @@ fn measured_in_frame(
     } else {
         false
     };
+    if crossing.is_some() {
+        curved::outline_meets(&mine, &theirs, frame, &mut hs);
+    }
     if members.is_empty() && !mine.curved_faces.is_empty() && !theirs.curved_faces.is_empty() {
         let known = curved::contacts(&mine, &theirs, frame, &mut hs, &mut widths);
         if !free.is_some_and(|f| f.compared) {
@@ -1982,11 +2028,18 @@ fn measured_in_frame(
     // A sampled prism keeps every plane pair, but its chords are straight
     // in the ray query. Only a curved surface needs adaptive integration.
     let round = !mine.curved_faces.is_empty() || !theirs.curved_faces.is_empty();
+    // Two passes that need only agree to AGREEMENT can't use more than this. Round-off in a
+    // narrow panel would fail them otherwise.
+    let share = if crossing.is_some() {
+        1e-3 * AGREEMENT
+    } else {
+        2e-12
+    };
     let rule = if round && inset == 0. {
         // Scale the absolute error allowance with the volume of the
         // overlap box, so a change of length units rescales it cubically.
         Rule::Adaptive(
-            2e-12 * geom::sub(region.max, region.min).iter().product::<f64>(),
+            share * geom::sub(region.max, region.min).iter().product::<f64>(),
             unres,
         )
     } else {
@@ -4032,8 +4085,9 @@ pub(crate) mod tests {
     }
 
     /// Two rods of radius 10 and length 400: the second turned by *angle* about the common
-    /// normal of the axes and moved by *apart* along it, both then tilted.
-    fn rods(angle: f64, apart: f64) -> [crate::Part; 2] {
+    /// normal of the axes and moved by *apart* along it, both then tilted. Their seams first
+    /// lie on that normal, and are turned from it by *seams* about each rod's own axis.
+    fn rods(angle: f64, apart: f64, seams: [f64; 2]) -> [crate::Part; 2] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/rejected_cylinder.step");
         let part = crate::step::read_step_file(&path).unwrap();
@@ -4060,9 +4114,14 @@ pub(crate) mod tests {
             [s, c * d, -c * t, 0.],
             [0., t, d, 0.],
         ];
+        let [one, two] = seams.map(|t| {
+            let (s, c) = t.sin_cos();
+            let spin = [[c, -s, 0., 0.], [s, c, 0., 0.], [0., 0., 1., 0.]];
+            rod.transformed(&spin).unwrap()
+        });
         [
-            rod.transformed(&tilt).unwrap(),
-            rod.transformed(&turn).unwrap().transformed(&tilt).unwrap(),
+            one.transformed(&tilt).unwrap(),
+            two.transformed(&turn).unwrap().transformed(&tilt).unwrap(),
         ]
     }
 
@@ -4080,8 +4139,11 @@ pub(crate) mod tests {
 
     #[test]
     fn crossed_rods_share_what_two_directions_agree_on() {
-        for (angle, apart) in [(PI / 2., 0.), (0.3, 0.), (1.1, 7.), (2.5, 12.), (0.9, 19.)] {
-            let [a, b] = rods(angle, apart);
+        // A seam on an outline, just beside one, and anywhere.
+        let seams = [[0., 0.], [1e-3, -1e-3], [0.7, 2.4]];
+        let pairs = [(PI / 2., 0.), (0.3, 0.), (1.1, 7.), (2.5, 12.), (0.9, 19.)];
+        for ((angle, apart), seams) in pairs.into_iter().flat_map(|p| seams.map(|s| (p, s))) {
+            let [a, b] = rods(angle, apart, seams);
             let exact = rods_share(angle, apart);
             for (body, tool) in [(&a, &b), (&b, &a)] {
                 let body = Classifier::for_solid(body, 0);
@@ -4107,7 +4169,7 @@ pub(crate) mod tests {
         let mut seen = [0; 2];
         for i in 0..24 {
             let apart = 19.8 + 0.008 * i as f64;
-            let [a, b] = rods(PI / 2., apart);
+            let [a, b] = rods(PI / 2., apart, [0.7, 2.4]);
             let exact = rods_share(PI / 2., apart);
             let body = Classifier::for_solid(&a, 0);
             let probe = Probe::Solid(RayCaster::for_solid(&b, 0));
