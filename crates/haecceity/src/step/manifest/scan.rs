@@ -1590,28 +1590,37 @@ impl<G: RecordGraph> PlacementWalk<'_, '_, G> {
         Ok(())
     }
 }
-/// Whether every 3D frame has three coordinates in its point and directions. The reader takes
-/// missing ones for zero, which would move what the frame places.
-fn whole_frames(graph: &impl RecordGraph) -> bool {
+/// Whether every transformation goes from one 3D frame to another, and every 3D frame has three
+/// coordinates in its point and directions. The reader takes a missing coordinate for zero and
+/// any other transformation for none, which would move what they place.
+fn certain_placements(graph: &impl RecordGraph) -> bool {
+    let has = |record: &RawEntity, wanted: &str| match record {
+        RawEntity::Simple { name, .. } => name == wanted,
+        RawEntity::Complex { parts, .. } => parts.iter().any(|p| p.name == wanted),
+    };
+    let frame = |id| {
+        graph
+            .record(id)
+            .is_some_and(|r| has(&r, "AXIS2_PLACEMENT_3D"))
+    };
+    let three = |id| {
+        graph.record(id).is_some_and(|r| match r.as_ref() {
+            RawEntity::Simple { attributes, .. } => {
+                matches!(attributes.get(1), Some(Attribute::List(c)) if c.len() == 3)
+            }
+            RawEntity::Complex { .. } => false,
+        })
+    };
     graph.ids().all(|id| {
-        let Some(frame) = graph.record(id) else {
+        let Some(record) = graph.record(id) else {
             return true;
         };
-        let three = match frame.as_ref() {
-            RawEntity::Simple { name, .. } => name == "AXIS2_PLACEMENT_3D",
-            RawEntity::Complex { parts, .. } => {
-                parts.iter().any(|p| p.name == "AXIS2_PLACEMENT_3D")
-            }
-        };
-        !three
-            || references(&frame).into_iter().all(|to| {
-                graph.record(to).is_some_and(|r| match r.as_ref() {
-                    RawEntity::Simple { attributes, .. } => {
-                        matches!(attributes.get(1), Some(Attribute::List(c)) if c.len() == 3)
-                    }
-                    RawEntity::Complex { .. } => false,
-                })
-            })
+        if has(&record, "ITEM_DEFINED_TRANSFORMATION") {
+            let items = references(&record);
+            items.len() == 2 && items.into_iter().all(frame)
+        } else {
+            !has(&record, "AXIS2_PLACEMENT_3D") || references(&record).into_iter().all(three)
+        }
     })
 }
 struct PlacedProducts {
@@ -1629,8 +1638,8 @@ fn place_products(
     // With a product refused, nothing else may be read as repaired in silence: where the others
     // are placed must be certain.
     let certain = products.iter().any(|p| p.refused);
-    if certain && !whole_frames(graph) {
-        return Err(failure("a placement frame is incomplete"));
+    if certain && !certain_placements(graph) {
+        return Err(failure("a placement is incomplete"));
     }
     let mut ids = FileIds::new(graph, model, report);
     let dropped: HashSet<_> = report.dropped.iter().map(|(id, _)| *id).collect();

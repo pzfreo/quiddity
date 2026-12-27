@@ -169,6 +169,19 @@ fn a_damaged_placement_refuses_the_file() {
             transform,
             "#1269 = ITEM_DEFINED_TRANSFORMATION('','',#11,$)",
         ),
+        // Not a frame.
+        (
+            transform,
+            "#1269 = ITEM_DEFINED_TRANSFORMATION('','',#11,#13)",
+        ),
+        (
+            transform,
+            "#1269 = ITEM_DEFINED_TRANSFORMATION('','',#12,#23)",
+        ),
+        (
+            "#23 = AXIS2_PLACEMENT_3D('',#24,#25,#26)",
+            "#23 = DIRECTION('',(0.,0.,1.))",
+        ),
         // The frame both products and every occurrence use.
         (
             "#11 = AXIS2_PLACEMENT_3D('',#12,",

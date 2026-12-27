@@ -118,7 +118,8 @@ others are listed as usual and can be read:
 Every product that needs the damaged record is refused, so a record that two
 products use refuses both. The scan still refuses the file if the damage is in the
 header or the assembly structure, if it makes any placement uncertain, if it lies
-inside geometry that several products share, or if no sound product is left. The whole read (`quiddity parts`, `quiddity big.step`)
+inside geometry that several products share, or if no sound product is left. A file
+whose damaged product mixes styles into its shape representation may be refused too. The whole read (`quiddity parts`, `quiddity big.step`)
 refuses a file with any damaged product.
 
 ## Shared geometry and fallback
