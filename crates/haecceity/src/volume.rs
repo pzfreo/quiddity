@@ -933,13 +933,18 @@ fn runs_along(edge: &Edge, tol: f64, off: &dyn Fn(V3) -> f64) -> bool {
     let Curve::Nurbs(curve) = &edge.curve else {
         return false;
     };
-    // An inner knot repeated more often than the degree leaves a gap.
+    let points = curve.control_points();
+    // Where an inner knot is repeated more often than the degree, one piece ends at a control
+    // point and the next starts at the one after it: a gap, unless they are the same.
     let (p, knots) = (curve.degree(), curve.knots());
     let inner = &knots[p + 1..knots.len() - p - 1];
-    if inner.windows(p + 1).any(|w| w[0] == w[p]) {
+    if inner
+        .windows(p + 1)
+        .enumerate()
+        .any(|(i, w)| w[0] == w[p] && geom::dist(points[i + p], points[i + p + 1]) > tol)
+    {
         return false;
     }
-    let points = curve.control_points();
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
         return false;
     };
@@ -949,6 +954,9 @@ fn runs_along(edge: &Edge, tol: f64, off: &dyn Fn(V3) -> f64) -> bool {
     };
     let length = geom::norm(run);
     let along = |p: V3| geom::dot(geom::sub(p, first), dir);
+    // An unclamped curve ends short of its outer control points.
+    let (a, b) = curve.domain();
+    let (from, to) = (along(curve.value(a)), along(curve.value(b)));
     let mut at = 0.;
     points.iter().all(|&p| {
         let t = along(p);
@@ -957,7 +965,7 @@ fn runs_along(edge: &Edge, tol: f64, off: &dyn Fn(V3) -> f64) -> bool {
         onward && off(p) <= tol
     }) && [edge.start, edge.end].into_iter().all(|p| {
         let t = along(p);
-        t >= -COORD_FLOOR && t <= length + COORD_FLOOR && off(p) <= COORD_FLOOR
+        t >= from - COORD_FLOOR && t <= to + COORD_FLOOR && off(p) <= COORD_FLOOR
     })
 }
 
@@ -3917,20 +3925,33 @@ pub(crate) mod tests {
             common_volume(&Classifier::for_solid(&part, 0), &probe),
             None
         );
-        // A gap in the middle.
-        let mut part = with_splines(GUSSET, &[0.4, 0.4], 0.);
-        for e in &mut part.edges {
-            let (a, b) = (e.start, e.end);
-            let at = |t: f64| geom::add(a, geom::scale(geom::sub(b, a), t));
-            let points = vec![a, at(0.4), at(0.6), b];
-            let knots = vec![0., 0., 0.5, 0.5, 1., 1.];
-            let curve = crate::nurbs::NurbsCurve::new(1, points, vec![1.; 4], knots).unwrap();
-            e.curve = Curve::Nurbs(curve);
+        // One line in two pieces, whole or with a gap; and unclamped, so that it ends halfway
+        // between its first two control points and its last two.
+        let joined = [0., 0., 0.5, 0.5, 1., 1.];
+        for (degree, points, knots, whole) in [
+            (1, [0., 0.4, 0.4, 1.], &joined[..], true),
+            (1, [0., 0.4, 0.6, 1.], &joined, false),
+            (2, [0., 0.4, 0.6, 1.], &[0., 1., 2., 3., 4., 5., 6.], false),
+            (
+                2,
+                [-0.1, 0.1, 0.9, 1.1],
+                &[0., 1., 2., 3., 4., 5., 6.],
+                true,
+            ),
+        ] {
+            let mut part = with_splines(GUSSET, &[], 0.);
+            for e in &mut part.edges {
+                let (a, b) = (e.start, e.end);
+                let points = points.map(|t| geom::add(a, geom::scale(geom::sub(b, a), t)));
+                let (points, knots) = (points.to_vec(), knots.to_vec());
+                let curve =
+                    crate::nurbs::NurbsCurve::new(degree, points, vec![1.; 4], knots).unwrap();
+                e.curve = Curve::Nurbs(curve);
+            }
+            let v = common_volume(&Classifier::for_solid(&part, 0), &probe);
+            assert_eq!(v.is_some(), whole, "{degree} {knots:?}: {v:?}");
+            assert!(v.is_none_or(|v| (v - 2738.0003228).abs() < 1e-6), "{v:?}");
         }
-        assert_eq!(
-            common_volume(&Classifier::for_solid(&part, 0), &probe),
-            None
-        );
         // Beyond its end and back.
         let part = with_splines(GUSSET, &[0.4, 1.3], 0.);
         assert_eq!(

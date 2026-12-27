@@ -13,7 +13,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: `volume::common_volume` and `fills_at_most` measure straight edges written as B-splines as lines (For #944, #861).**
   - **Wrong before:** where a box or probe meets flat faces that such edges join, the volume could be wrong, in 0.7.3 and 0.7.4. One box in a gusset read 2,698.3 mm³ instead of 2,738.0. In 24 brep-conformance files, 417 of 1,440 boxes read wrong in 0.7.4; all of them are now as with `LINE` edges. The volumes of whole solids (`solid_mass`) were not affected.
   - **Missing in 0.7.4:** between two solids that share nothing, such an edge beside a round face gave no answer instead of 0.
-  - A spline counts as a line if its control points lie in order on its own chord, whatever its degree and weights, or if it lies within 1e-6 mm of the line that its two flat faces share. The edge's vertices must lie on it, too.
+  - A spline counts as a line if its control points lie in order on its own chord, whatever its degree and weights, or if it lies within 1e-6 mm of the line that its two flat faces share. It must have no gap, and the edge's vertices must lie on it.
   - **No answer now:** a solid with any other spline edge between two flat faces, unless both lie in one plane. One such edge silences the whole solid, because it could make any of its volumes wrong. Asked over a whole assembly at once, it silences the assembly; asked solid by solid (`Classifier::for_solid`), the other solids keep their answers. None of our 947 test files loses a feature or an answer to this.
 
 ## 0.7.4 (2026-12-26)
