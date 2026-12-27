@@ -309,7 +309,9 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// face, or a cone or torus tilted against another), empty and full are given
 /// only when every such face is proved clear of the drawn-in probe, and any
 /// other volume only when two measurements along different axes agree to a
-/// millionth of the probe.
+/// millionth of the probe. The same holds where a cylinder of the solid lies across one of a solid
+/// probe's. There empty is also given when a plane or a round wall is proved to lie between the
+/// two solids, though they may touch: both must have flat and cylindrical faces only.
 ///
 /// An edge between two flat faces must be straight. One written as a spline counts as straight if
 /// it traces its own chord or stays within `COORD_FLOOR` of the line its faces share. Any other
