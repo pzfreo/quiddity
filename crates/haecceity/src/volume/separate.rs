@@ -47,6 +47,15 @@ impl<'a> Body<'a> {
             .collect();
         edges.sort_unstable();
         edges.dedup();
+        // An edge ends where its corners are, or a corner could reach further than the edge.
+        let ends = |&e: &usize| {
+            let e = &part.edges[e];
+            let near = |p: V3| geom::dist(e.curve.value(e.curve.parameter(p)), p) <= COORD_FLOOR;
+            near(e.start) && near(e.end)
+        };
+        if !edges.iter().all(ends) {
+            return None;
+        }
         let pieces = edges
             .into_iter()
             .flat_map(|e| {
@@ -198,7 +207,8 @@ fn nearest_points(surface: &Surface, axis: Frame) -> Option<Vec<V3>> {
     }
 }
 
-/// Whether a solid and a solid probe are proved to share nothing deeper than [`COORD_FLOOR`].
+/// Whether a solid and a solid probe are proved to share nothing deeper than a few times
+/// [`COORD_FLOOR`]: the allowance here, and what edges and corners may stray from their faces.
 pub(super) fn apart(solid: &Classifier<'_>, probe: &Probe<'_>) -> bool {
     let (Probe::Solid(tool), Some([])) = (probe, solid.members.as_deref()) else {
         return false;
