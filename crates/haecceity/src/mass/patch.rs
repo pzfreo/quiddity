@@ -115,7 +115,7 @@ fn eligible(s: &NurbsSurface) -> bool {
 
 /// A positive-weight spline with ordered collinear controls traces the chord.
 /// Compare offsets in physical units, never in fractions of a parameter span.
-fn straight(points: impl Iterator<Item = V3>, a: V3, b: V3) -> bool {
+pub(crate) fn straight(points: impl Iterator<Item = V3>, a: V3, b: V3) -> bool {
     let chord = geom::sub(b, a);
     let length = geom::norm(chord);
     let Some(dir) = geom::unit(chord) else {

@@ -922,6 +922,17 @@ impl Side<'_> {
 
 impl<'a> Polyline<'a> {
     fn of(edge: &'a Edge) -> Self {
+        // A spline that traces its own chord is a line, whatever its degree and weights.
+        if let Curve::Nurbs(curve) = &edge.curve
+            && let [first, .., last] = *curve.control_points()
+            && crate::mass::straight(curve.control_points().iter().copied(), first, last)
+        {
+            return Polyline {
+                points: vec![edge.start, edge.end].into(),
+                curve: None,
+                straight: true,
+            };
+        }
         let straight = matches!(edge.curve, Curve::Line { .. });
         let curve = (!straight).then_some(&edge.curve);
         Polyline {
@@ -3667,6 +3678,66 @@ pub(crate) mod tests {
         let whole = probe_volume(&wide).unwrap();
         assert!(common_volume(&body, &wide).is_none_or(|v| (v - 49.3115).abs() < 1e-4 * whole));
         assert!(!fills_at_most(&body, &wide, 0.));
+    }
+
+    /// The straight edges written as splines through *inner* (fractions of the chord, and the
+    /// same offset off it for all): degree 1, or 3 for two inner points of uneven weight.
+    fn with_splines(name: &str, inner: &[f64], off: f64) -> crate::Part {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name);
+        let mut part = crate::step::read_step_file(&path).unwrap();
+        for e in &mut part.edges {
+            if !matches!(e.curve, Curve::Line { .. }) {
+                continue;
+            }
+            let (a, b) = (e.start, e.end);
+            let mut points = vec![a];
+            points.extend(inner.iter().map(|t| {
+                let p = geom::add(a, geom::scale(geom::sub(b, a), *t));
+                geom::add(p, [0.4 * off, 0.8 * off, -0.4 * off])
+            }));
+            points.push(b);
+            let n = points.len();
+            let (degree, knots) = if n == 4 {
+                (3, vec![0., 0., 0., 0., 1., 1., 1., 1.])
+            } else {
+                let mid = (1..n - 1).map(|i| i as f64);
+                let end = (n - 1) as f64;
+                let knots = [0., 0.].into_iter().chain(mid).chain([end, end]);
+                (1, knots.collect())
+            };
+            let weights = (0..n).map(|i| 1. + i as f64).collect();
+            let curve = crate::nurbs::NurbsCurve::new(degree, points, weights, knots).unwrap();
+            e.curve = Curve::Nurbs(curve);
+            e.samples = crate::sampling::sample_edge(&e.curve, a, b, true, false);
+        }
+        part
+    }
+    const GUSSET: &str = "golden_gusset_rib_patterns.step";
+    const GUSSET_BOX: Bounds = Bounds {
+        min: [-36.78592, -14.3274, 3.84384],
+        max: [-19.355976, 12.792175, 17.3027232],
+    };
+
+    #[test]
+    fn a_spline_on_its_own_chord_is_a_line() {
+        // Random points give 2740.8 +- 1.8; without the edges' breaks it read 2698.3 (#944).
+        let probe = Probe::Box(GUSSET_BOX);
+        for inner in [&[][..], &[0.5], &[0.2, 0.7], &[0.25, 0.25, 0.8]] {
+            let part = with_splines(GUSSET, inner, 0.);
+            let v = common_volume(&Classifier::for_solid(&part, 0), &probe).unwrap();
+            assert!((v - 2738.0003228).abs() < 1e-6, "{inner:?}: {v}");
+            // Round solids side by side: nothing shared, and no answer before (#861).
+            let part = with_splines("stack.step", inner, 0.);
+            let rays = RayCaster::for_solid(&part, 1);
+            let body = Classifier::for_solid(&part, 0);
+            assert_eq!(
+                common_volume(&body, &Probe::Solid(rays)),
+                Some(0.),
+                "{inner:?}"
+            );
+        }
     }
 
     #[test]
