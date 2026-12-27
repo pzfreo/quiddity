@@ -920,35 +920,12 @@ impl Side<'_> {
     }
 }
 
-/// Whether an edge between two flat faces lies on the line they share: its spline's control
-/// points, in order from end to end, are all within [`COORD_FLOOR`] of that line. The line's own
-/// round-off counts too, and grows as the faces come near parallel.
-fn on_common_line(part: &crate::Part, edge: usize) -> bool {
-    let e = &part.edges[edge];
-    let Curve::Nurbs(curve) = &e.curve else {
+/// Whether a spline runs from its first control point to its last without turning back, every
+/// control point and both of the edge's vertices no further than *tol* `off` a line, and the
+/// vertices between its ends. The control points bound the curve, so it is that line.
+fn runs_along(edge: &Edge, tol: f64, off: &dyn Fn(V3) -> f64) -> bool {
+    let Curve::Nurbs(curve) = &edge.curve else {
         return false;
-    };
-    let &[f, g] = part.edge_faces()[edge].as_slice() else {
-        return false;
-    };
-    let (Surface::Plane { frame: a }, Surface::Plane { frame: b }) =
-        (&part.faces[f].surface, &part.faces[g].surface)
-    else {
-        return false;
-    };
-    let across = geom::cross(a.z, b.z);
-    let (sine, cosine) = (geom::norm(across), geom::dot(a.z, b.z));
-    if sine <= geom::SMOOTH_ARC_GAP {
-        return false;
-    }
-    let size = [a.origin, b.origin, e.start, e.end]
-        .map(geom::norm)
-        .into_iter()
-        .fold(0., f64::max);
-    let roundoff = 16. * f64::EPSILON * size / sine;
-    let off = |p: V3| {
-        let [x, y] = [a, b].map(|q| geom::dot(geom::sub(p, q.origin), q.z));
-        (x * x + y * y - 2. * x * y * cosine).max(0.).sqrt() / sine + roundoff
     };
     let points = curve.control_points();
     let (Some(&first), Some(&last)) = (points.first(), points.last()) else {
@@ -958,13 +935,120 @@ fn on_common_line(part: &crate::Part, edge: usize) -> bool {
     let Some(dir) = geom::unit(run) else {
         return false;
     };
-    let (length, mut at) = (geom::norm(run), 0.);
+    let length = geom::norm(run);
+    let along = |p: V3| geom::dot(geom::sub(p, first), dir);
+    let mut at = 0.;
     points.iter().all(|&p| {
-        let t = geom::dot(geom::sub(p, first), dir);
-        let onward = t >= at - COORD_FLOOR && t <= length + COORD_FLOOR;
+        let t = along(p);
+        let onward = t >= at - tol && t <= length + tol;
         at = t.max(at);
-        onward && off(p) <= COORD_FLOOR
-    }) && [e.start, e.end].into_iter().all(|p| off(p) <= COORD_FLOOR)
+        onward && off(p) <= tol
+    }) && [edge.start, edge.end].into_iter().all(|p| {
+        let t = along(p);
+        t >= -COORD_FLOOR && t <= length + COORD_FLOOR && off(p) <= COORD_FLOOR
+    })
+}
+
+/// Whether a spline edge traces its own chord to round-off, whatever its degree and weights.
+fn on_own_chord(edge: &Edge) -> bool {
+    let Curve::Nurbs(curve) = &edge.curve else {
+        return false;
+    };
+    let (Some(&a), Some(&b)) = (
+        curve.control_points().first(),
+        curve.control_points().last(),
+    ) else {
+        return false;
+    };
+    let Some(dir) = geom::unit(geom::sub(b, a)) else {
+        return false;
+    };
+    let size = geom::dist(a, b) + geom::norm(a).max(geom::norm(b));
+    runs_along(edge, 64. * f64::EPSILON * size, &|p| {
+        geom::norm(geom::cross(geom::sub(p, a), dir))
+    })
+}
+
+/// How the faces along an edge lie, if all of them are flat.
+enum FlatFaces {
+    /// Two in one plane: an edge between them bounds no material.
+    Coplanar,
+    /// Two that meet in a line known this well: how far a point is off it, round-off included.
+    Meeting(Box<dyn Fn(V3) -> f64>),
+    Other,
+}
+
+/// Flat faces whose normals are this near parallel have no line of their own. Before that, the
+/// line's round-off, which grows as they come near parallel, passes [`COORD_FLOOR`].
+const PARALLEL_FACES: f64 = geom::SMOOTH_ARC_GAP;
+
+fn flat_faces(part: &crate::Part, edge: usize) -> Option<FlatFaces> {
+    let faces = &part.edge_faces()[edge];
+    let frames: Option<Vec<Frame>> = faces
+        .iter()
+        .map(|&f| match part.faces[f].surface {
+            Surface::Plane { frame } => Some(frame),
+            _ => None,
+        })
+        .collect();
+    let frames = frames?;
+    let &[a, b] = frames.as_slice() else {
+        return Some(FlatFaces::Other);
+    };
+    let (sine, cosine) = (geom::norm(geom::cross(a.z, b.z)), geom::dot(a.z, b.z));
+    let e = &part.edges[edge];
+    let heights = move |p: V3| [a, b].map(|q| geom::dot(geom::sub(p, q.origin), q.z));
+    if sine <= PARALLEL_FACES {
+        let one = [e.start, e.end]
+            .into_iter()
+            .all(|p| heights(p).iter().all(|h| h.abs() <= COORD_FLOOR));
+        return Some(if one {
+            FlatFaces::Coplanar
+        } else {
+            FlatFaces::Other
+        });
+    }
+    let size = [a.origin, b.origin, e.start, e.end]
+        .map(geom::norm)
+        .into_iter()
+        .fold(0., f64::max);
+    let roundoff = 16. * f64::EPSILON * size / sine;
+    Some(FlatFaces::Meeting(Box::new(move |p| {
+        let [x, y] = heights(p);
+        (x * x + y * y - 2. * x * y * cosine).max(0.).sqrt() / sine + roundoff
+    })))
+}
+
+/// Whether an edge between two flat faces lies on the line they share, within [`COORD_FLOOR`].
+fn on_common_line(part: &crate::Part, edge: usize) -> bool {
+    matches!(part.edges[edge].curve, Curve::Nurbs(_))
+        && matches!(flat_faces(part, edge), Some(FlatFaces::Meeting(off))
+            if runs_along(&part.edges[edge], COORD_FLOOR, &off))
+}
+
+/// Whether every spline edge between flat faces of the solid is proved straight. Rays cross the
+/// whole solid and count against the splines, while the breaks among flat faces come from
+/// straight edges only: with any other such edge the volume can be wrong (#944).
+fn flat_edges_proved(rays: &RayCaster<'_>) -> bool {
+    let part = rays.part;
+    let Some(edges) = part.ray_edges.get() else {
+        return false;
+    };
+    let bent = edges.bent.get_or_init(|| {
+        let proved = |e: usize| {
+            on_own_chord(&part.edges[e])
+                || match flat_faces(part, e) {
+                    None | Some(FlatFaces::Coplanar) => true,
+                    Some(FlatFaces::Meeting(off)) => runs_along(&part.edges[e], COORD_FLOOR, &off),
+                    Some(FlatFaces::Other) => false,
+                }
+        };
+        (0..part.edges.len())
+            .filter(|&e| matches!(part.edges[e].curve, Curve::Nurbs(_)) && !proved(e))
+            .collect()
+    });
+    let mine = |f: &usize| rays.faces.contains(f);
+    !bent.iter().any(|&e| part.edge_faces()[e].iter().any(mine))
 }
 
 impl<'a> Polyline<'a> {
@@ -977,18 +1061,6 @@ impl<'a> Polyline<'a> {
         }
     }
 
-    /// Whether it is a spline that may bend within the region.
-    fn unproved(&self, region: &Bounds) -> bool {
-        let Some(Curve::Nurbs(curve)) = self.curve else {
-            return false;
-        };
-        let points = curve.control_points();
-        (0..3).all(|k| {
-            points.iter().any(|p| p[k] >= region.min[k] - COORD_FLOOR)
-                && points.iter().any(|p| p[k] <= region.max[k] + COORD_FLOOR)
-        })
-    }
-
     fn line(edge: &Edge) -> Self {
         Polyline {
             points: vec![edge.start, edge.end].into(),
@@ -998,11 +1070,7 @@ impl<'a> Polyline<'a> {
     }
 
     fn of(edge: &'a Edge) -> Self {
-        // A spline that traces its own chord is a line, whatever its degree and weights.
-        if let Curve::Nurbs(curve) = &edge.curve
-            && let [first, .., last] = *curve.control_points()
-            && crate::mass::straight(curve.control_points().iter().copied(), first, last)
-        {
+        if on_own_chord(edge) {
             return Polyline::line(edge);
         }
         let straight = matches!(edge.curve, Curve::Line { .. });
@@ -1412,6 +1480,9 @@ fn measured_in_frame(
     let retry = remaining.is_some();
     let rays = solid.rays();
     let members = solid.members.as_deref()?;
+    if !flat_edges_proved(rays) || matches!(probe, Probe::Solid(p) if !flat_edges_proved(p)) {
+        return None;
+    }
     let (sb, pb) = (rays.bounds(), probe.bounds());
     let whole = probe_volume(probe)?;
     // A probe whose box meets no face's box is wholly inside or wholly outside. Its centre lies
@@ -1524,18 +1595,6 @@ fn measured_in_frame(
         _ => None,
     };
     if retry && strips.is_none() {
-        return None;
-    }
-    // Among flat faces alone the rule between breaks is exact, so every edge must give its
-    // breaks. A spline that isn't proved straight doesn't (#944).
-    if !mine.curved
-        && !theirs.curved
-        && mine
-            .edges
-            .iter()
-            .chain(&theirs.edges)
-            .any(|e| e.unproved(&region))
-    {
         return None;
     }
     // Prefer circular sections on a single solid. Project the whole overlap
@@ -3837,6 +3896,15 @@ pub(crate) mod tests {
         for off in [2e-6, 1e-4, 1.] {
             assert_eq!(answer(off), None, "{off}");
         }
+        // Vertices off the spline: the faces' trims and the line between them differ.
+        let mut part = with_splines(GUSSET, &[], 0.);
+        for e in &mut part.edges {
+            (e.start[0], e.end[0]) = (e.start[0] + 0.5, e.end[0] + 0.5);
+        }
+        assert_eq!(
+            common_volume(&Classifier::for_solid(&part, 0), &probe),
+            None
+        );
         // Beyond its end and back.
         let part = with_splines(GUSSET, &[0.4, 1.3], 0.);
         assert_eq!(
@@ -3848,7 +3916,7 @@ pub(crate) mod tests {
     #[test]
     fn nearly_parallel_faces_have_no_certain_common_line() {
         // 100 mm from the origin, the round-off of the line passes the floor at 3.6e-7 rad.
-        for (angle, certain) in [(1e-5, true), (5e-7, true), (2e-7, false), (1e-10, false)] {
+        for (angle, certain) in [(1e-5, true), (5e-7, true), (2e-7, false), (0.9e-9, false)] {
             let mut part = with_splines(GUSSET, &[], 0.);
             let e = (0..part.edges.len())
                 .find(|&e| matches!(part.edge_faces()[e][..], [_, _]))

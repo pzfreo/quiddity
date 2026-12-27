@@ -83,6 +83,8 @@ pub(super) struct RayEdges {
     cracks: Vec<std::sync::OnceLock<f64>>,
     /// Geometry-only cylinder trim checks, shared across probe passes.
     walls: std::sync::OnceLock<Box<[WallChecks]>>,
+    /// The spline edges between flat faces that aren't proved straight ([`super::volume`]).
+    pub(super) bent: std::sync::OnceLock<Vec<usize>>,
 }
 
 #[derive(Debug, Default)]
@@ -225,6 +227,7 @@ impl<'a> RayCaster<'a> {
                 .collect(),
             runs: part.edges.iter().map(|e| runs(&e.samples)).collect(),
             walls: std::sync::OnceLock::new(),
+            bent: std::sync::OnceLock::new(),
             cracks: (0..part.edges.len())
                 .map(|_| std::sync::OnceLock::new())
                 .collect(),
