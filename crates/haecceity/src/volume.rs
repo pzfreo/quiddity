@@ -16,6 +16,7 @@
 mod curved;
 mod hollow;
 mod reach;
+mod separate;
 
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
@@ -346,6 +347,7 @@ pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
         }
     };
     run_with_cuts(|_| None, || separated_volume(solid, probe), run)
+        .or_else(|| separate::apart(solid, probe).then_some(0.))
         .or_else(|| past_curved(solid, probe, f64::INFINITY))
 }
 
@@ -419,7 +421,7 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
         || Some(at_most(separated_volume(solid, probe))),
         run,
     )
-    .unwrap_or_else(|| at_most(past_curved(solid, probe, limit)))
+    .unwrap_or_else(|| separate::apart(solid, probe) || at_most(past_curved(solid, probe, limit)))
 }
 
 /// The probe's own volume; `None` for a solid probe whose mass cannot be integrated.
