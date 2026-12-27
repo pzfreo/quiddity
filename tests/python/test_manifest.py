@@ -71,6 +71,23 @@ def test_refusals_unknown_and_lazy_reads(tmp_path):
         next(iterator)
 
 
+def test_a_damaged_product_is_refused_alone(tmp_path):
+    path = tmp_path / "damaged.step"
+    source = (ROOT / "tests/fixtures/ap242/assembly/assembly.step").read_text()
+    path.write_text(source.replace("('',#979)", "('',$)"))
+    m = quiddity.manifest(path)
+    sound, damaged = m["products"]
+    assert damaged["refused"] is True and "faces" not in damaged and "edge_count" not in damaged
+    assert "refused" not in sound and len(sound["faces"]) == 13
+    [refusal] = m["refusals"]
+    assert refusal["products"] == [damaged["id"]] and refusal["damaged"] is True
+    with pytest.raises(ValueError, match="#978 MANIFOLD_SOLID_BREP"):
+        quiddity.recognise_product(path, m, damaged["id"])
+    readable = [p["id"] for p in m["products"] if not p.get("refused")]
+    [(product_id, result)] = quiddity.recognise_products(path, m, parts=readable)
+    assert product_id == sound["id"] and result["document"]["face_count"] == 13
+
+
 def test_compressed_stale_and_versions(tmp_path):
     path = tmp_path / "source.step"
     original = ASSEMBLIES[0].read_bytes()

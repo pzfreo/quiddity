@@ -1091,7 +1091,16 @@ fn manifest_write(path: &str, out: &str, index_dir: Option<PathBuf>) -> Result<(
     let mut options = crate::kernel::step::manifest::ScanOptions::default();
     options.index_dir = index_dir;
     let manifest = crate::file_api::manifest(path, &options)?;
-    std::fs::write(out, crate::file_api::json(&manifest)?).map_err(|e| format!("{out}: {e}"))
+    std::fs::write(out, crate::file_api::json(&manifest)?).map_err(|e| format!("{out}: {e}"))?;
+    for r in manifest.refusals.iter().filter(|r| r.damaged) {
+        for p in r.products.iter().filter_map(|id| manifest.product(id).ok()) {
+            eprintln!(
+                "quiddity: {path}: product {} (#{} {}) refused: {}",
+                p.id, p.product_definition, p.name, r.reason
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -1245,8 +1254,10 @@ fn manifest_recognise(
         }
     }
     let mut shared_by_product: HashMap<&str, Vec<_>> = HashMap::new();
-    for refusal in &manifest.refusals {
-        for id in &refusal.products {
+    for refusal in manifest.refusals.iter().filter(|r| !r.damaged) {
+        // The whole read can't read a damaged product either.
+        let readable = |id: &&String| manifest.product(id).is_ok_and(|p| !p.refused);
+        for id in refusal.products.iter().filter(readable) {
             shared_by_product
                 .entry(id.as_str())
                 .or_default()
