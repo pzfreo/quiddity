@@ -163,7 +163,8 @@ pub(super) fn raw_param_curve(pc: &crate::brep::RawCurve2d) -> Option<Curve> {
                     .zip(multiplicities)
                     .flat_map(|(&k, n)| std::iter::repeat_n(k, n))
                     .collect(),
-            )
+            )?
+            .whole()
             .map(Curve::Nurbs)
         }
     }

@@ -306,7 +306,7 @@ const SAME_POLE: f64 = 1e-6;
 
 /// Whether the arrays describe a well-formed B-spline: `knots = n + degree + 1`, positive
 /// weights, non-decreasing knots, a non-empty domain, and no knot repeated more than
-/// `degree + 1` times. Where [`gaps`] finds one, the poles must also meet.
+/// `degree + 1` times. Degree 0 is a row of steps, where a knot may be repeated at will.
 pub(crate) fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]) -> bool {
     degree <= MAX_DEGREE
         && n > degree
@@ -317,7 +317,7 @@ pub(crate) fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]
             .all(|w| w[0] == w[1] || w[1] - w[0] >= KNOT_STEP)
         && knots[n + degree] - knots[0] <= KNOT_RANGE
         && knots[degree] < knots[n]
-        && knots.windows(degree + 2).all(|w| w[0] < w[degree + 1])
+        && (degree == 0 || knots.windows(degree + 2).all(|w| w[0] < w[degree + 1]))
 }
 
 /// The poles *i* that a knot repeated `degree + 1` times before the last pole separates from pole
@@ -336,6 +336,15 @@ impl NurbsCurve {
         self.closed = self.compute_closed();
     }
 
+    /// The curve if it is whole: `None` if it breaks off at one of its [`gaps`] and goes on
+    /// elsewhere. A curve from a file must pass this.
+    pub(crate) fn whole(self) -> Option<Self> {
+        let p = &self.control_points;
+        let whole = gaps(self.degree, p.len(), &self.knots)
+            .all(|i| geom::dist(p[i - 1], p[i]) <= SAME_POLE);
+        whole.then_some(self)
+    }
+
     /// `None` for malformed arrays, so a bad file degrades to an unresolved curve rather than
     /// panicking in evaluation.
     pub fn new(
@@ -346,8 +355,6 @@ impl NurbsCurve {
     ) -> Option<Self> {
         if !well_formed(degree, control_points.len(), weights.len(), &knots)
             || weights.iter().any(|w| *w <= 0.0)
-            || gaps(degree, control_points.len(), &knots)
-                .any(|i| geom::dist(control_points[i - 1], control_points[i]) > SAME_POLE)
         {
             return None;
         }
@@ -868,22 +875,6 @@ impl NurbsSurface {
         {
             return None;
         }
-        // Two rows of poles are one curve if the poles meet and their weights are in proportion.
-        let nu = control_points.len();
-        let meet =
-            |a: (usize, usize), b: (usize, usize), a0: (usize, usize), b0: (usize, usize)| {
-                let w = |(i, j): (usize, usize)| weights[i][j];
-                let (x, y) = (w(a) * w(b0), w(b) * w(a0));
-                geom::dist(control_points[a.0][a.1], control_points[b.0][b.1]) <= SAME_POLE
-                    && (x - y).abs() <= 1e-9 * x
-            };
-        if gaps(degree_u, nu, &knots_u)
-            .any(|i| !(0..nv).all(|j| meet((i - 1, j), (i, j), (i - 1, 0), (i, 0))))
-            || gaps(degree_v, nv, &knots_v)
-                .any(|j| !(0..nu).all(|i| meet((i, j - 1), (i, j), (0, j - 1), (0, j))))
-        {
-            return None;
-        }
         Some(NurbsSurface {
             degree_u,
             degree_v,
@@ -893,6 +884,27 @@ impl NurbsSurface {
             knots_v,
             grid: std::sync::OnceLock::new(),
         })
+    }
+
+    /// [`NurbsCurve::whole`] for a surface: at a gap two rows of poles are one curve if the poles
+    /// meet and their weights are in proportion.
+    pub(crate) fn whole(self) -> Option<Self> {
+        let (p, w) = (&self.control_points, &self.weights);
+        let (nu, nv) = (p.len(), p[0].len());
+        let proportional = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x;
+        let rows = gaps(self.degree_u, nu, &self.knots_u).all(|i| {
+            (0..nv).all(|j| {
+                geom::dist(p[i - 1][j], p[i][j]) <= SAME_POLE
+                    && proportional(w[i - 1][j] * w[i][0], w[i][j] * w[i - 1][0])
+            })
+        });
+        let columns = gaps(self.degree_v, nv, &self.knots_v).all(|j| {
+            (0..nu).all(|i| {
+                geom::dist(p[i][j - 1], p[i][j]) <= SAME_POLE
+                    && proportional(w[i][j - 1] * w[0][j], w[i][j] * w[0][j - 1])
+            })
+        });
+        (rows && columns).then_some(self)
     }
 
     /// A box that certainly contains the surface: its control points' (the convex-hull property).

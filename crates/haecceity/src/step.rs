@@ -1082,7 +1082,9 @@ impl Reader<'_> {
             })
             .unwrap_or_else(|| vec![1.0; points.len()]);
         let knots = expanded_knots(points.len(), values, mults)?;
-        NurbsCurve::new(usize::try_from(degree).ok()?, points, weights, knots).map(Curve::Nurbs)
+        NurbsCurve::new(usize::try_from(degree).ok()?, points, weights, knots)?
+            .whole()
+            .map(Curve::Nurbs)
     }
 
     /// A 2D `LINE`'s point and direction, unscaled.
@@ -1730,7 +1732,8 @@ impl Reader<'_> {
             n.weights,
             n.knots_u,
             n.knots_v,
-        )
+        )?
+        .whole()
     }
 
     // Retain a LINE's original direction ratios and placement: normalising before rotating
@@ -1872,7 +1875,9 @@ impl Reader<'_> {
             usize::try_from(degree)
                 .ok()
                 .zip(expanded_knots(points.len(), &knots, &multiplicities))
-                .and_then(|(degree, knots)| NurbsCurve::new(degree, points, weights, knots))
+                .and_then(|(degree, knots)| {
+                    NurbsCurve::new(degree, points, weights, knots)?.whole()
+                })
                 .is_some()
         };
         let mut curve = curve;
@@ -1940,7 +1945,9 @@ impl Reader<'_> {
                 .iter()
                 .map(|p| self.place_point(geom::scale(*p, self.to_mm)))
                 .collect();
-            NurbsCurve::new(n.degree, points, n.weights, n.knots).map(Curve::Nurbs)
+            NurbsCurve::new(n.degree, points, n.weights, n.knots)?
+                .whole()
+                .map(Curve::Nurbs)
         };
         let raw = raw_edge_curve(self.model, edge);
         let conic = self.conic(edge);

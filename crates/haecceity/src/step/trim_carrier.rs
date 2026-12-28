@@ -172,7 +172,8 @@ impl Reader<'_> {
             Some(_) => return None,
             None => vec![vec![1.; nv]; nu],
         };
-        let surface = NurbsSurface::new(du as usize, dv as usize, points, weights, ku, kv)?;
+        let surface =
+            NurbsSurface::new(du as usize, dv as usize, points, weights, ku, kv)?.whole()?;
         Some(Surface::Freeform {
             kind: if matches!(knots, Knots::Bezier) {
                 "BEZIER"
