@@ -156,7 +156,8 @@ fn same_knots(a: &[f64], b: &[f64], backward: bool) -> bool {
 }
 
 /// `closed` also accepts a side that returns to where it starts, or nearly. `rewritten` also
-/// accepts the same curve stored backwards, or over another range of its parameter (#952).
+/// accepts the same curve stored backwards, or over another range of its parameter (#952), and
+/// one that differs in the last digits (#959).
 fn spatial_side(
     s: &NurbsSurface,
     side: usize,
@@ -194,6 +195,10 @@ fn spatial_side(
             return false;
         }
         let (lo, hi) = c.domain();
+        // Round-off of numbers as large as the surface's, so that one near 0 may have as much.
+        let round = 16. * f64::EPSILON;
+        let size = (points.iter().flatten().flatten()).fold(0_f64, |m, x| m.max(x.abs()));
+        let near = |p: V3, q: V3| p == q || rewritten && geom::dist(p, q) <= round * size;
         let is_side = |backward: bool| {
             c.degree() == p
                 && c.control_points().len() == count
@@ -205,7 +210,9 @@ fn spatial_side(
                 && (0..count).all(|i| {
                     let (u, v) = at(i);
                     let j = if backward { count - 1 - i } else { i };
-                    c.control_points()[j] == point(i) && c.weights()[j] == s.weights[u][v]
+                    let (w, z) = (c.weights()[j], s.weights[u][v]);
+                    near(c.control_points()[j], point(i))
+                        && (w == z || rewritten && (w - z).abs() <= round * z)
                 })
         };
         // A rim that runs out and back reads the same both ways: forward, then.
@@ -223,8 +230,8 @@ fn spatial_side(
         let (lo, hi) = if backward { (hi, lo) } else { (lo, hi) };
         // A rational endpoint evaluated as (w P)/w can differ from P by an ulp.
         if (forward || backward)
-            && (start == a || start == c.value(lo))
-            && (end == b || end == c.value(hi))
+            && (near(start, a) || start == c.value(lo))
+            && (near(end, b) || end == c.value(hi))
         {
             // Outside the narrow-band guard, preserve the established
             // closed-boundary walk and its rounding (e.g. string_post).
@@ -1037,6 +1044,48 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_side_that_differs_in_the_last_digits_is_the_same_side() {
+        let moved = |by: f64, weight: f64| {
+            let mut part = swept_sheet(&[0.3], (0., 1.), [false; 2]);
+            let Curve::Nurbs(c) = &part.edges[0].curve else {
+                unreachable!()
+            };
+            // The largest coordinate is 40. The first pole has x = y = 0.
+            let mut points = c.control_points().to_vec();
+            let n = points.len();
+            points.iter_mut().for_each(|p| p[1] += by);
+            let mut weights = vec![1.; n];
+            weights[1] += weight;
+            let curve = NurbsCurve::new(3, points, weights, c.knots().to_vec()).unwrap();
+            part.edges[0].curve = Curve::Nurbs(curve);
+            part
+        };
+        let want = moved(0., 0.).face_mass(0).unwrap();
+        for (by, weight) in [(8e-15, 0.), (-1e-13, 0.), (0., 4e-16), (1e-13, -4e-16)] {
+            let part = moved(by, weight);
+            // The first match is as strict as ever.
+            assert_eq!(part.patch_direction(0, 0, None, None), None);
+            assert_eq!(
+                part.fallback_patch_direction(0),
+                Some(1.),
+                "{by:e} {weight:e}"
+            );
+            let got = part.face_mass(0).unwrap();
+            assert!(
+                (0..2).all(|k| (got[k] / want[k] - 1.).abs() < 1e-12),
+                "{got:?}"
+            );
+        }
+        for (by, weight) in [(3e-13, 0.), (1e-9, 0.), (0., 1e-13)] {
+            assert_eq!(
+                moved(by, weight).fallback_patch_direction(0),
+                None,
+                "{by:e} {weight:e}"
+            );
         }
     }
 

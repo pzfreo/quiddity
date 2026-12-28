@@ -13,6 +13,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - A knot repeated degree + 1 times in the middle is still read if the two poles there are one point, to 1e-6 mm.
 - **haecceity: some spline faces have their area again (For #952).** Since 0.7.4, some faces that cover a whole B-spline surface had no area, and their solid no volume, where an edge was stored backwards or with its knots over another range than the surface's. Where the usual measurement refuses such a face, the edge is now recognised as the surface's own side.
 - **haecceity: `common_volume` measures more solids with crossing cylinders (For #954).** Two tubes or channels mitred at a corner often had no answer in 0.7.5, because the measurement stopped at its line limit. The limit is now 2,000,000 lines, as for one curved solid. A question that still has no answer can take much longer: up to about ten seconds in our tests.
+- **haecceity: a spline face keeps its area where an edge differs from it in the last digits (For #959).** Since 0.7.4, a face with very narrow knot spans had no area, and its solid no volume, if an edge's poles differed from the surface's own side by as little as 2e-15 mm. Differences of round-off in a spline edge's poles, weights or ends no longer count.
 
 ## 0.7.5 (2026-12-28)
 
