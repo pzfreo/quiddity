@@ -11,6 +11,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Silently wrong before:** with other malformed knots (too many repeats at the start or in the middle, or knots that decrease), an edge was read as a curve that covers only a part of it. That also happened where a `TRIMMED_CURVE`, a `COMPOSITE_CURVE` or a swept surface uses such a spline.
   - Now such an edge or face is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, and `quiddity recognise` prints a warning. A closed edge on such a curve refuses the file with an error, as for other curves that can't be read.
   - A knot repeated degree + 1 times in the middle is still read if the two poles there are one point, to 1e-6 mm.
+- **haecceity: a spline face keeps its area however its edges are stored (For #952).** Since 0.7.4, some faces that cover a whole B-spline surface had no area, and their solid no volume, where an edge was stored backwards or with its knots over another range than the surface's. Such an edge is now recognised as the surface's own side.
 
 ## 0.7.5 (2026-12-28)
 
