@@ -10,7 +10,10 @@ pub use offset::OffsetSurface;
 
 fn find_span(knots: &[f64], degree: usize, n: usize, t: f64) -> usize {
     // n = number of control points; valid spans are degree..n-1: the last whose knot is <= t.
-    degree + knots[degree + 1..n.max(degree + 1)].partition_point(|&k| k <= t)
+    // The domain ends at knots[n]. Where knots before it have the same value, the spans between
+    // them are empty, and its end belongs to the last span with a length.
+    let end = knots[n];
+    degree + knots[degree + 1..n.max(degree + 1)].partition_point(|&k| k <= t && k < end)
 }
 
 /// OpenCascade's largest B-spline degree; basis values live on the stack up to it.
@@ -294,14 +297,17 @@ pub struct NurbsCurve {
 }
 
 /// Whether the arrays describe a well-formed B-spline: `knots = n + degree + 1`, positive
-/// weights, non-decreasing knots and a non-empty domain.
+/// weights, non-decreasing knots, a non-empty domain, and neither the first nor the last knot
+/// repeated more than `degree + 1` times.
 pub(crate) fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]) -> bool {
     degree <= MAX_DEGREE
         && n > degree
         && weights == n
         && knots.len() == n + degree + 1
         && knots.windows(2).all(|w| w[0] <= w[1])
-        && knots[degree] < knots[knots.len() - degree - 1]
+        && knots[degree] < knots[n]
+        && knots[0] < knots[degree + 1]
+        && knots[n - 1] < knots[n + degree]
 }
 
 impl NurbsCurve {
@@ -2681,6 +2687,42 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// An end knot repeated more than `degree + 1` times is malformed (#947); the same knots within
+    /// the count are not.
+    #[test]
+    fn an_end_knot_repeated_too_often_is_refused() {
+        let ends = [vec![0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0]];
+        let sound = vec![0.0, 0.0, 0.5, 1.0, 1.0];
+        let curve = |k: &Vec<f64>| NurbsCurve::new(1, vec![[0.0; 3]; 3], vec![1.0; 3], k.clone());
+        let net = |u: &Vec<f64>, v: &Vec<f64>| {
+            let (points, weights) = (vec![vec![[0.0; 3]; 3]; 3], vec![vec![1.0; 3]; 3]);
+            NurbsSurface::new(1, 1, points, weights, u.clone(), v.clone())
+        };
+        assert!(curve(&sound).is_some() && net(&sound, &sound).is_some());
+        for bad in &ends {
+            assert!(curve(bad).is_none());
+            assert!(net(bad, &sound).is_none() && net(&sound, bad).is_none());
+        }
+    }
+
+    /// Valid knots that go on past the domain may repeat its last value: the empty span before it
+    /// has no basis there (#947).
+    #[test]
+    fn a_repeated_knot_at_the_end_of_an_unclamped_domain_is_evaluated() {
+        let knots = vec![0.0, 0.0, 0.0, 2.0, 2.0, 3.0, 4.0];
+        let poles = [[0.0; 3], [1.0, 2.0, 0.0], [3.0, 0.0, 0.0], [9.0; 3]];
+        let curve = NurbsCurve::new(2, poles.to_vec(), vec![1.0; 4], knots.clone()).unwrap();
+        // The one quadratic piece ends at the third pole, along the second leg.
+        assert_eq!(curve.domain(), (0.0, 2.0));
+        assert_eq!(curve.value(2.0), poles[2]);
+        assert_eq!(curve.value(1.0), [1.25, 1.0, 0.0]);
+        assert_eq!(curve.derivative(2.0), [2.0, -2.0, 0.0]);
+        let rows = poles.map(|p| vec![p, [p[0], p[1], 1.0]]).to_vec();
+        let ruled = vec![0.0, 0.0, 1.0, 1.0];
+        let sheet = NurbsSurface::new(2, 1, rows, vec![vec![1.0; 2]; 4], knots, ruled).unwrap();
+        assert_eq!(sheet.value(2.0, 0.0), poles[2]);
     }
 
     #[test]

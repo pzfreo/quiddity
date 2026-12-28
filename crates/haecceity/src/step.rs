@@ -1892,10 +1892,12 @@ impl Reader<'_> {
                 if conic.is_some() {
                     None
                 } else {
-                    edge.curve()
-                        .to_nurbs()
-                        .and_then(to_curve)
-                        .or_else(|| edge.to_nurbs().and_then(to_curve))
+                    // A whole curve NurbsCurve::new refuses is malformed. The bounded form would
+                    // cut a sound-looking piece out of it that need not reach both vertices.
+                    match edge.curve().to_nurbs() {
+                        Some(whole) => to_curve(whole),
+                        None => edge.to_nurbs().and_then(to_curve),
+                    }
                 }
             });
         let resolved = curve.is_some();
@@ -4737,6 +4739,69 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures")
             .join(name)
+    }
+
+    /// An edge whose B-spline has malformed knots is recorded as unresolved, in either notation: no
+    /// crash, and no piece of the curve in its place (#947). Valid knots past the domain resolve.
+    #[test]
+    fn malformed_knots_leave_an_edge_unresolved() {
+        let file = std::fs::read_to_string(fixture("prismatic_translated.step")).unwrap();
+        let read = |degree: usize, poles: &str, knots: &str| {
+            let line = "#45 = LINE('',#46,#47);";
+            assert_eq!(file.matches(line).count(), 1);
+            let middle = "#9001 = CARTESIAN_POINT('',(-20.,0.,14.));";
+            let form = ".UNSPECIFIED.,.F.,.F.";
+            let simple = format!(
+                "#45 = B_SPLINE_CURVE_WITH_KNOTS('',{degree},({poles}),{form},{knots},.UNSPECIFIED.);"
+            );
+            let ones = vec!["1."; poles.split(',').count()].join(",");
+            let complex = format!(
+                "#45 = ( BOUNDED_CURVE() B_SPLINE_CURVE({degree},({poles}),{form}) \
+                 B_SPLINE_CURVE_WITH_KNOTS({knots},.UNSPECIFIED.) CURVE() \
+                 GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(({ones})) \
+                 REPRESENTATION_ITEM('') );"
+            );
+            [simple, complex].map(|curve| {
+                let text = file.replace(line, &format!("{middle}\n{curve}"));
+                let part = read_step(text.as_bytes()).unwrap();
+                (part.unresolved_edges().len(), part.edges.len())
+            })
+        };
+        let edges = read_step(file.as_bytes()).unwrap().edges.len();
+        for (degree, poles, knots) in [
+            (1, "#41,#9001,#43", "(2,1,2),(0.,13.,26.)"),
+            (2, "#41,#9001,#43,#43", "(3,2,1,1),(0.,2.,3.,4.)"),
+        ] {
+            assert_eq!(read(degree, poles, knots), [(0, edges); 2], "{knots}");
+        }
+        for knots in [
+            "(2,3),(0.,26.)",
+            "(3,2),(0.,26.)",
+            "(2,1,2),(0.,30.,26.)",
+            "(2,2),(0.,26.)",
+        ] {
+            assert_eq!(read(1, "#41,#9001,#43", knots), [(1, edges); 2], "{knots}");
+        }
+    }
+
+    /// The same for a face's spline surface, along either parameter (#947).
+    #[test]
+    fn malformed_knots_leave_a_face_unresolved() {
+        let file = std::fs::read_to_string(fixture("held_side_knot.step")).unwrap();
+        let sound = "(2,2),(3,1,3),(0.,1.),(0.,0.5,1.)";
+        assert_eq!(file.matches(sound).count(), 1);
+        let unresolved = |knots: &str| {
+            let part = read_step(file.replace(sound, knots).as_bytes()).unwrap();
+            part.unresolved_faces().len()
+        };
+        assert_eq!(unresolved(sound), 0);
+        for knots in [
+            "(2,2),(3,4),(0.,1.),(0.,1.)",
+            "(2,2),(4,3),(0.,1.),(0.,1.)",
+            "(1,3),(3,1,3),(0.,1.),(0.,0.5,1.)",
+        ] {
+            assert_eq!(unresolved(knots), 1, "{knots}");
+        }
     }
 
     /// `rejected_cylinder.step` with its top plane written as an `OFFSET_SURFACE`, which the
