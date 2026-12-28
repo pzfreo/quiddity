@@ -956,7 +956,7 @@ mod tests {
         Part::new(vec![face], edges, vec![])
     }
 
-    /// The match, asked first for uneven knots and as a last resort for the others.
+    /// The first match, then the last resort: rewritten sides are only known there.
     fn matched(part: &Part) -> Option<f64> {
         part.patch_direction(0, 0, None, None)
             .or_else(|| part.fallback_patch_direction(0))
