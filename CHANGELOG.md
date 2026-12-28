@@ -4,6 +4,13 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+- **haecceity: malformed B-spline knots no longer stop the reader (For #947).**
+  - **Crash before:** an end knot repeated more than degree + 1 times stopped the whole read with a panic. So did some valid splines, whose domain ends inside the knot vector on a repeated knot; those are now evaluated.
+  - **Silently wrong before:** with some malformed knots (too many repeats at the start, or knots that decrease), an edge was read as a curve that covers only a part of it.
+  - Now such an edge or face is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, and `quiddity recognise` prints a warning.
+
 ## 0.7.5 (2026-12-28)
 
 **For users of 0.7.4.** Three things that 0.7.4 did worse than 0.7.3 are put right.
