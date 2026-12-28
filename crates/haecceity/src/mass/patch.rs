@@ -968,6 +968,47 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_rim_stored_backwards_still_tells_its_direction() {
+        let rim: Vec<V3> = vec![
+            [10., 0., 0.],
+            [12., 9., 0.],
+            [-9., 11., 0.],
+            [-11., -8., 0.],
+            [10., 0., 0.],
+        ];
+        let knots = vec![0., 0., 0., 0.3, 0.6, 1., 1., 1.];
+        let surface = NurbsSurface::new(
+            2,
+            1,
+            rim.iter()
+                .map(|&[x, y, _]| vec![[x, y, 0.], [x, y, 5.]])
+                .collect(),
+            vec![vec![1.; 2]; 5],
+            knots.clone(),
+            vec![0., 0., 1., 1.],
+        )
+        .unwrap();
+        for backward in [false, true] {
+            let (mut points, mut knots) = (rim.clone(), knots.clone());
+            if backward {
+                points.reverse();
+                knots.reverse();
+                knots.iter_mut().for_each(|k| *k = 1. - *k);
+            }
+            let curve = Curve::Nurbs(NurbsCurve::new(2, points, vec![1.; 5], knots).unwrap());
+            for sense in [true, false] {
+                let samples = crate::sampling::sample_edge(&curve, rim[0], rim[0], sense, true);
+                let edge = Edge::new(curve.clone(), rim[0], rim[0], (0, 0), sense, samples);
+                // The edge runs along the side if its sense undoes the way it is stored.
+                for ascending in [true, false] {
+                    let along = (sense != backward) == ascending;
+                    assert_eq!(spatial_side(&surface, 0, &edge, ascending, 0., true), along);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_side_with_other_knots_or_poles_is_not_the_same_side() {
         // Backwards with the knot where it stood: another curve on the same poles.
         assert!(!same_knots(
