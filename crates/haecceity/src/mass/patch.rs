@@ -155,7 +155,8 @@ fn same_knots(a: &[f64], b: &[f64], backward: bool) -> bool {
         })
 }
 
-/// `closed` also accepts a side that returns to where it starts, or nearly.
+/// `closed` also accepts a side that returns to where it starts, or nearly. `rewritten` also
+/// accepts the same curve stored backwards, or over another range of its parameter (#952).
 fn spatial_side(
     s: &NurbsSurface,
     side: usize,
@@ -163,6 +164,7 @@ fn spatial_side(
     ascending: bool,
     gap: f64,
     closed: bool,
+    rewritten: bool,
 ) -> bool {
     let points = &s.control_points;
     let (nu, nv) = (points.len(), points[0].len());
@@ -192,32 +194,38 @@ fn spatial_side(
             return false;
         }
         let (lo, hi) = c.domain();
-        // The edge may store the side backwards, and over another range of its parameter: that
-        // is the same curve (#952).
-        let traces = |backward: bool| {
-            // Coincident ends do not determine the direction of a rim. Only a
-            // whole turn in the matching sense can cover a closed spline side.
-            if a == b
-                && (!(closed || edge.is_closed())
-                    || (ascending == edge.same_sense) == backward
-                    || c.control_points().iter().all(|&q| q == a))
-            {
-                return false;
-            }
-            let (lo, hi) = if backward { (hi, lo) } else { (lo, hi) };
-            // A rational endpoint evaluated as (w P)/w can differ from P by an ulp.
-            (start == a || start == c.value(lo))
-                && (end == b || end == c.value(hi))
-                && c.degree() == p
+        let is_side = |backward: bool| {
+            c.degree() == p
                 && c.control_points().len() == count
-                && same_knots(c.knots(), k, backward)
+                && if rewritten {
+                    same_knots(c.knots(), k, backward)
+                } else {
+                    c.knots() == k
+                }
                 && (0..count).all(|i| {
                     let (u, v) = at(i);
                     let j = if backward { count - 1 - i } else { i };
                     c.control_points()[j] == point(i) && c.weights()[j] == s.weights[u][v]
                 })
         };
-        if traces(false) || traces(true) {
+        // A rim that runs out and back reads the same both ways: forward, then.
+        let forward = is_side(false);
+        let backward = !forward && rewritten && is_side(true);
+        // Coincident ends do not determine the direction of a rim. Only a
+        // whole turn in the matching sense can cover a closed spline side.
+        if a == b
+            && (!(closed || edge.is_closed())
+                || (ascending == edge.same_sense) == backward
+                || c.control_points().iter().all(|&q| q == a))
+        {
+            return false;
+        }
+        let (lo, hi) = if backward { (hi, lo) } else { (lo, hi) };
+        // A rational endpoint evaluated as (w P)/w can differ from P by an ulp.
+        if (forward || backward)
+            && (start == a || start == c.value(lo))
+            && (end == b || end == c.value(hi))
+        {
             // Outside the narrow-band guard, preserve the established
             // closed-boundary walk and its rounding (e.g. string_post).
             return closed || !c.is_closed() || trim::has_narrow_band(s);
@@ -324,6 +332,7 @@ impl Part {
                                 (dir == (side == 1)) == fwd,
                                 0.,
                                 false,
+                                false,
                             )
                         }) {
                             return Some(if dir { 1. } else { -1. });
@@ -335,13 +344,13 @@ impl Part {
         if edges.len() != 4 || paths.is_some_and(|p| p.len() < 4) {
             return None;
         }
-        let dir = self.match_sides(s, edges, boundary, paths, false);
+        let dir = self.match_sides(s, edges, boundary, paths, false, false);
         if dir.is_some() && eligible(s) {
             return dir;
         }
         // The boundary walk takes a layer beyond a fold with the wrong sign.
         // On closed sides it is kept unless there is one.
-        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true))?;
+        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true, false))?;
         let folded = *self.cache[face].folded.get_or_init(|| folded(s));
         folded.then_some(dir)
     }
@@ -365,11 +374,20 @@ impl Part {
             || paths.is_some_and(|p| p.len() < 4)
             || !clamped(&s.knots_u, s.degree_u)
             || !clamped(&s.knots_v, s.degree_v)
-            || eligible(s)
         {
             return None;
         }
-        self.match_sides(s, &lp.edges, self.declared_boundary(face), paths, false)
+        let sides = |rewritten| {
+            let boundary = self.declared_boundary(face);
+            self.match_sides(s, &lp.edges, boundary, paths, false, rewritten)
+        };
+        // An eligible patch with its sides as they are was tried first.
+        match sides(false) {
+            Some(dir) => (!eligible(s)).then_some(dir),
+            // Only here, where the walk has refused: it measures many sheets that the
+            // knot cells refuse.
+            None => sides(true),
+        }
     }
 
     fn match_sides(
@@ -379,6 +397,7 @@ impl Part {
         boundary: Option<&DeclaredBoundary>,
         paths: Option<&[(Curve, f64, f64)]>,
         closed: bool,
+        rewritten: bool,
     ) -> Option<f64> {
         let (u0, u1, v0, v1) = s.domain();
         let corners = [[u0, v0, 0.], [u1, v0, 0.], [u1, v1, 0.], [u0, v1, 0.]];
@@ -421,6 +440,7 @@ impl Part {
                         forward == fwd,
                         self.file_uncertainty().unwrap_or(0.),
                         closed,
+                        rewritten,
                     )
                 });
                 if matches && (0..4).all(|j| reached[j] || spatial[j]) {
@@ -803,7 +823,7 @@ impl Part {
         let mut found = None;
         for (from, to) in [(a, b), (b, a)] {
             let patch = strip(s, from, to)?;
-            if let Some(dir) = self.match_sides(&patch, edges, None, None, false) {
+            if let Some(dir) = self.match_sides(&patch, edges, None, None, false, false) {
                 if found.is_some() {
                     return None;
                 }
@@ -943,6 +963,15 @@ mod tests {
     }
 
     #[test]
+    fn a_rewritten_side_is_only_a_last_resort() {
+        for (backward, first) in [(false, Some(1.)), (true, None)] {
+            let part = swept_sheet(&[0.3], (0., 1.), [backward, false]);
+            assert_eq!(part.patch_direction(0, 0, None, None), first);
+            assert_eq!(part.fallback_patch_direction(0).is_some(), backward);
+        }
+    }
+
+    #[test]
     fn a_side_stored_backwards_or_over_another_range_is_the_same_side() {
         for inner in [&[][..], &[0.3]] {
             let want = swept_sheet(inner, (0., 1.), [false; 2])
@@ -1002,7 +1031,10 @@ mod tests {
                 // The edge runs along the side if its sense undoes the way it is stored.
                 for ascending in [true, false] {
                     let along = (sense != backward) == ascending;
-                    assert_eq!(spatial_side(&surface, 0, &edge, ascending, 0., true), along);
+                    assert_eq!(
+                        spatial_side(&surface, 0, &edge, ascending, 0., true, true),
+                        along
+                    );
                 }
             }
         }
