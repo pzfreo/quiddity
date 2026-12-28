@@ -134,7 +134,29 @@ fn straight(points: impl Iterator<Item = V3>, a: V3, b: V3) -> bool {
     true
 }
 
-/// `closed` also accepts a side that returns to where it starts, or nearly.
+/// Whether two clamped knot vectors are the same but for a shift and a scale, *a* read backwards
+/// if asked for. The steps may differ by the round-off of numbers as large as the knots.
+fn same_knots(a: &[f64], b: &[f64], backward: bool) -> bool {
+    if !backward && a == b {
+        return true;
+    }
+    let n = a.len();
+    let (la, lb) = (a[n - 1] - a[0], b[b.len() - 1] - b[0]);
+    let round = |k: &[f64], l: f64| k[0].abs().max(k[k.len() - 1].abs()) / l;
+    let tol = (4. * f64::EPSILON * (1. + round(a, la) + round(b, lb))).min(1e-12);
+    n == b.len()
+        && (0..n).all(|i| {
+            let x = if backward {
+                a[n - 1] - a[n - 1 - i]
+            } else {
+                a[i] - a[0]
+            };
+            (x / la - (b[i] - b[0]) / lb).abs() <= tol
+        })
+}
+
+/// `closed` also accepts a side that returns to where it starts, or nearly. `rewritten` also
+/// accepts the same curve stored backwards, or over another range of its parameter (#952).
 fn spatial_side(
     s: &NurbsSurface,
     side: usize,
@@ -142,6 +164,7 @@ fn spatial_side(
     ascending: bool,
     gap: f64,
     closed: bool,
+    rewritten: bool,
 ) -> bool {
     let points = &s.control_points;
     let (nu, nv) = (points.len(), points[0].len());
@@ -167,27 +190,41 @@ fn spatial_side(
         (edge.end, edge.start)
     };
     if let Curve::Nurbs(c) = &edge.curve {
+        if !clamped(c.knots(), c.degree()) || c.is_closed() != (a == b) && !(closed && a != b) {
+            return false;
+        }
+        let (lo, hi) = c.domain();
+        let is_side = |backward: bool| {
+            c.degree() == p
+                && c.control_points().len() == count
+                && if rewritten {
+                    same_knots(c.knots(), k, backward)
+                } else {
+                    c.knots() == k
+                }
+                && (0..count).all(|i| {
+                    let (u, v) = at(i);
+                    let j = if backward { count - 1 - i } else { i };
+                    c.control_points()[j] == point(i) && c.weights()[j] == s.weights[u][v]
+                })
+        };
+        // A rim that runs out and back reads the same both ways: forward, then.
+        let forward = is_side(false);
+        let backward = !forward && rewritten && is_side(true);
         // Coincident ends do not determine the direction of a rim. Only a
         // whole turn in the matching sense can cover a closed spline side.
-        if !clamped(c.knots(), c.degree())
-            || c.is_closed() != (a == b) && !(closed && a != b)
-            || a == b
-                && (!(closed || edge.is_closed())
-                    || ascending != edge.same_sense
-                    || c.control_points().iter().all(|&q| q == a))
+        if a == b
+            && (!(closed || edge.is_closed())
+                || (ascending == edge.same_sense) == backward
+                || c.control_points().iter().all(|&q| q == a))
         {
             return false;
         }
+        let (lo, hi) = if backward { (hi, lo) } else { (lo, hi) };
         // A rational endpoint evaluated as (w P)/w can differ from P by an ulp.
-        let (lo, hi) = c.domain();
-        if (start == a || start == c.value(lo))
+        if (forward || backward)
+            && (start == a || start == c.value(lo))
             && (end == b || end == c.value(hi))
-            && c.degree() == p
-            && c.knots() == k
-            && (0..count).all(|i| {
-                let (u, v) = at(i);
-                c.control_points()[i] == point(i) && c.weights()[i] == s.weights[u][v]
-            })
         {
             // Outside the narrow-band guard, preserve the established
             // closed-boundary walk and its rounding (e.g. string_post).
@@ -295,6 +332,7 @@ impl Part {
                                 (dir == (side == 1)) == fwd,
                                 0.,
                                 false,
+                                false,
                             )
                         }) {
                             return Some(if dir { 1. } else { -1. });
@@ -306,13 +344,13 @@ impl Part {
         if edges.len() != 4 || paths.is_some_and(|p| p.len() < 4) {
             return None;
         }
-        let dir = self.match_sides(s, edges, boundary, paths, false);
+        let dir = self.match_sides(s, edges, boundary, paths, false, false);
         if dir.is_some() && eligible(s) {
             return dir;
         }
         // The boundary walk takes a layer beyond a fold with the wrong sign.
         // On closed sides it is kept unless there is one.
-        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true))?;
+        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true, false))?;
         let folded = *self.cache[face].folded.get_or_init(|| folded(s));
         folded.then_some(dir)
     }
@@ -336,11 +374,20 @@ impl Part {
             || paths.is_some_and(|p| p.len() < 4)
             || !clamped(&s.knots_u, s.degree_u)
             || !clamped(&s.knots_v, s.degree_v)
-            || eligible(s)
         {
             return None;
         }
-        self.match_sides(s, &lp.edges, self.declared_boundary(face), paths, false)
+        let sides = |rewritten| {
+            let boundary = self.declared_boundary(face);
+            self.match_sides(s, &lp.edges, boundary, paths, false, rewritten)
+        };
+        // An eligible patch with its sides as they are was tried first.
+        match sides(false) {
+            Some(dir) => (!eligible(s)).then_some(dir),
+            // Only here, where the walk has refused: it measures many sheets that the
+            // knot cells refuse.
+            None => sides(true),
+        }
     }
 
     fn match_sides(
@@ -350,6 +397,7 @@ impl Part {
         boundary: Option<&DeclaredBoundary>,
         paths: Option<&[(Curve, f64, f64)]>,
         closed: bool,
+        rewritten: bool,
     ) -> Option<f64> {
         let (u0, u1, v0, v1) = s.domain();
         let corners = [[u0, v0, 0.], [u1, v0, 0.], [u1, v1, 0.], [u0, v1, 0.]];
@@ -392,6 +440,7 @@ impl Part {
                         forward == fwd,
                         self.file_uncertainty().unwrap_or(0.),
                         closed,
+                        rewritten,
                     )
                 });
                 if matches && (0..4).all(|j| reached[j] || spatial[j]) {
@@ -774,7 +823,7 @@ impl Part {
         let mut found = None;
         for (from, to) in [(a, b), (b, a)] {
             let patch = strip(s, from, to)?;
-            if let Some(dir) = self.match_sides(&patch, edges, None, None, false) {
+            if let Some(dir) = self.match_sides(&patch, edges, None, None, false, false) {
                 if found.is_some() {
                     return None;
                 }
@@ -848,6 +897,178 @@ mod tests {
             vec![Loop::new((0..4).map(|i| (i, true)).collect())],
         );
         Part::new(vec![face], edges, vec![])
+    }
+
+    /// A cubic profile swept 30 mm along y, its two spline edges written as asked: the knots'
+    /// range, and whether backwards.
+    fn swept_sheet(inner: &[f64], range: (f64, f64), backward: [bool; 2]) -> Part {
+        let mut profile = vec![[0., 20.], [10., 24.], [39., 25.], [40., 25.]];
+        if !inner.is_empty() {
+            profile.insert(2, [25., 27.]);
+        }
+        let knots: Vec<f64> = [&[0.; 4], inner, &[1.; 4]].concat();
+        let n = profile.len();
+        let row = |y: f64| profile.iter().map(|&[x, z]| [x, y, z]).collect::<Vec<V3>>();
+        let surface = NurbsSurface::new(
+            3,
+            1,
+            profile
+                .iter()
+                .map(|&[x, z]| vec![[x, 0., z], [x, 30., z]])
+                .collect(),
+            vec![vec![1.; 2]; n],
+            knots.clone(),
+            vec![0., 0., 1., 1.],
+        )
+        .unwrap();
+        let spline = |y: f64, ids: (usize, usize), backward: bool| {
+            let points = row(y);
+            let (a, b) = (points[0], points[n - 1]);
+            let (mut points, mut knots) = (points, knots.clone());
+            if backward {
+                points.reverse();
+                knots.reverse();
+                knots.iter_mut().for_each(|k| *k = 1. - *k);
+            }
+            let knots = knots
+                .iter()
+                .map(|k| range.0 + k * (range.1 - range.0))
+                .collect();
+            let curve = Curve::Nurbs(NurbsCurve::new(3, points, vec![1.; n], knots).unwrap());
+            let samples = crate::sampling::sample_edge(&curve, a, b, !backward, false);
+            Edge::new(curve, a, b, ids, !backward, samples)
+        };
+        let [a, b] = [row(0.)[0], row(0.)[n - 1]];
+        let [d, c] = [row(30.)[0], row(30.)[n - 1]];
+        let edges = vec![
+            spline(0., (0, 1), backward[0]),
+            line_edge(b, c, (1, 2)),
+            spline(30., (3, 2), backward[1]),
+            line_edge(d, a, (3, 0)),
+        ];
+        let face = Face::new(
+            Surface::Freeform {
+                surface: Box::new(surface),
+                kind: "BSPLINE",
+            },
+            vec![Loop::new(vec![(0, true), (1, true), (2, false), (3, true)])],
+        );
+        Part::new(vec![face], edges, vec![])
+    }
+
+    /// The first match, then the last resort: rewritten sides are only known there.
+    fn matched(part: &Part) -> Option<f64> {
+        part.patch_direction(0, 0, None, None)
+            .or_else(|| part.fallback_patch_direction(0))
+    }
+
+    #[test]
+    fn a_rewritten_side_is_only_a_last_resort() {
+        for (backward, first) in [(false, Some(1.)), (true, None)] {
+            let part = swept_sheet(&[0.3], (0., 1.), [backward, false]);
+            assert_eq!(part.patch_direction(0, 0, None, None), first);
+            assert_eq!(part.fallback_patch_direction(0).is_some(), backward);
+        }
+    }
+
+    #[test]
+    fn a_side_stored_backwards_or_over_another_range_is_the_same_side() {
+        for inner in [&[][..], &[0.3]] {
+            let want = swept_sheet(inner, (0., 1.), [false; 2])
+                .face_mass(0)
+                .unwrap();
+            if inner.is_empty() {
+                // The block under the sheet holds 28,017 mm3 exactly. Three times that is the
+                // flux through all its faces: 30,000 through the end, 28,017 through a side.
+                assert!((want[1] - 26_034.).abs() < 1e-8, "{want:?}");
+            }
+            for range in [(0., 1.), (2., 5.), (-0.7, -0.1), (1e3, 1e3 + 0.3)] {
+                for backward in [[false; 2], [true, false], [false, true], [true; 2]] {
+                    let part = swept_sheet(inner, range, backward);
+                    assert_eq!(matched(&part), Some(1.));
+                    let got = part.face_mass(0);
+                    let near = |got: [f64; 2]| {
+                        (0..2).all(|k| (got[k] - want[k]).abs() <= 1e-12 * want[k].abs())
+                    };
+                    assert!(got.is_some_and(near), "{range:?} {backward:?} {got:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_rim_stored_backwards_still_tells_its_direction() {
+        let rim: Vec<V3> = vec![
+            [10., 0., 0.],
+            [12., 9., 0.],
+            [-9., 11., 0.],
+            [-11., -8., 0.],
+            [10., 0., 0.],
+        ];
+        let knots = vec![0., 0., 0., 0.3, 0.6, 1., 1., 1.];
+        let surface = NurbsSurface::new(
+            2,
+            1,
+            rim.iter()
+                .map(|&[x, y, _]| vec![[x, y, 0.], [x, y, 5.]])
+                .collect(),
+            vec![vec![1.; 2]; 5],
+            knots.clone(),
+            vec![0., 0., 1., 1.],
+        )
+        .unwrap();
+        for backward in [false, true] {
+            let (mut points, mut knots) = (rim.clone(), knots.clone());
+            if backward {
+                points.reverse();
+                knots.reverse();
+                knots.iter_mut().for_each(|k| *k = 1. - *k);
+            }
+            let curve = Curve::Nurbs(NurbsCurve::new(2, points, vec![1.; 5], knots).unwrap());
+            for sense in [true, false] {
+                let samples = crate::sampling::sample_edge(&curve, rim[0], rim[0], sense, true);
+                let edge = Edge::new(curve.clone(), rim[0], rim[0], (0, 0), sense, samples);
+                // The edge runs along the side if its sense undoes the way it is stored.
+                for ascending in [true, false] {
+                    let along = (sense != backward) == ascending;
+                    assert_eq!(
+                        spatial_side(&surface, 0, &edge, ascending, 0., true, true),
+                        along
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_side_with_other_knots_or_poles_is_not_the_same_side() {
+        // Backwards with the knot where it stood: another curve on the same poles.
+        assert!(!same_knots(
+            &[0., 0., 0.3, 1., 1.],
+            &[0., 0., 0.3, 1., 1.],
+            true
+        ));
+        assert!(!same_knots(
+            &[2., 2., 2.9 + 1e-9, 5., 5.],
+            &[0., 0., 0.3, 1., 1.],
+            false
+        ));
+        assert!(!same_knots(
+            &[0., 0., 1., 1.],
+            &[0., 0., 0.3, 1., 1.],
+            false
+        ));
+        for backward in [false, true] {
+            let mut part = swept_sheet(&[], (0., 1.), [backward, false]);
+            let Curve::Nurbs(c) = &part.edges[0].curve else {
+                unreachable!()
+            };
+            let mut points = c.control_points().to_vec();
+            points[1][2] += 1e-9;
+            let curve = NurbsCurve::new(3, points, vec![1.; 4], c.knots().to_vec()).unwrap();
+            part.edges[0].curve = Curve::Nurbs(curve);
+            assert_eq!(matched(&part), None);
+        }
     }
 
     // Exercise the proof directly even if the general integration succeeds.
