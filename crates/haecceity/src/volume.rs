@@ -203,12 +203,6 @@ fn with_lines<T>(lines: usize, ask: impl FnOnce() -> T) -> (T, usize) {
     (answer, lines - LINES_LEFT.get())
 }
 
-/// Whether a pass will clearly not finish within its *budget*: with a tenth of it used, the
-/// slabs still to come would need more than twice as much in all. (Of 2,400 recorded passes none
-/// that finished was ever expected to need 1.5 times its budget.)
-fn hopeless(lines: usize, budget: usize, done: usize, slabs: usize) -> bool {
-    lines >= budget / 10 && lines as f64 * slabs as f64 > 2. * budget as f64 * done as f64
-}
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -382,7 +376,8 @@ fn volume_the_other_way(solid: &Classifier<'_>, probe: &Probe<'_>, used: usize) 
 
 /// The same question with the solid and the probe changed over, and the volume of the first
 /// probe: what they share is the same, but each way refuses for reasons of its own. Only for two
-/// whole valid solids: a probe may be open, and a solid several.
+/// whole solids whose volume is known: a probe may be open, and a solid several. Not for a solid
+/// so thin that the draw-in, which heeds the probe's thickness alone, could pass over it.
 fn other_way<'a>(
     solid: &Classifier<'a>,
     probe: &Probe<'a>,
@@ -391,17 +386,22 @@ fn other_way<'a>(
         return None;
     };
     let whole = |rays: &RayCaster<'_>| {
-        let id = rays.part.faces[*rays.faces.first()?].solid?;
-        (rays.faces == rays.part.solids.get(id)?.faces && rays.part.solid_is_valid(id))
-            .then_some(id)
+        let part = rays.part;
+        let id = part.faces[*rays.faces.first()?].solid?;
+        if rays.faces != part.solids.get(id)?.faces || !part.solid_is_valid(id) {
+            return None;
+        }
+        // A plate's thickness is twice its volume over its area.
+        let (volume, _) = (part.solid_mass(id))
+            .filter(|&(v, area)| v > 0. && 2. * v >= 100. * COORD_FLOOR * area)?;
+        Some((id, volume))
     };
-    let (body, id) = (solid.rays(), whole(solid.rays())?);
-    let turned = Classifier::for_solid(tool.part, whole(tool)?);
-    let first = probe_volume(probe).filter(|&v| v > 0.)?;
+    let (body, (id, _)) = (solid.rays(), whole(solid.rays())?);
+    let (first, volume) = whole(tool)?;
     Some((
-        turned,
+        Classifier::for_solid(tool.part, first),
         Probe::Solid(RayCaster::for_solid(body.part, id)),
-        first,
+        volume,
     ))
 }
 
@@ -441,6 +441,10 @@ fn volume_one_way(solid: &Classifier<'_>, probe: &Probe<'_>, smaller: f64) -> Op
 /// union cannot. Where one gives no answer, is not closed or has a face lines cannot meet, the
 /// union is asked.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
+    with_lines(usize::MAX, || fills(solid, probe, limit)).0
+}
+
+fn fills(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     if limit == 0.0
         && let Some(members) = solid.members.as_deref().filter(|m| !m.is_empty())
         && (0..solid.rays().part.solids.len()).all(|s| solid.rays().part.solid_is_valid(s))
@@ -498,9 +502,10 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
     )
     .unwrap_or_else(|| {
         limit >= 0. && separate::apart(solid, probe) || {
-            let first = || past_curved(solid, probe, limit, f64::INFINITY);
-            let (answer, used) = with_lines(usize::MAX, first);
-            at_most(answer.or_else(|| volume_the_other_way(solid, probe, used)))
+            at_most(past_curved(solid, probe, limit, f64::INFINITY).or_else(|| {
+                let used = usize::MAX - LINES_LEFT.get();
+                volume_the_other_way(solid, probe, used)
+            }))
         }
     })
 }
@@ -2394,13 +2399,7 @@ fn measured_in_frame(
         };
         integrate_witness_slabs(&slab, (h0, h1), hs, stop)
     } else {
-        let slabs = integration_breaks((h0, h1), hs.clone()).len() - 1;
-        let done = Cell::new(0);
         Some(integrate_until(&area, (h0, h1), hs, h_rule, &|total| {
-            done.set(done.get() + 1);
-            if crossing.is_some() && hopeless(lines.get(), budget, done.get(), slabs) {
-                unres.set(true);
-            }
             unres.get() || stop(total)
         }))
     };
@@ -4469,8 +4468,50 @@ pub(crate) mod tests {
         assert!(other_way(&Classifier::for_solid(&arch, 0), &bounds).is_none());
     }
 
-    /// A question that runs out of lines has no answer, and the stop comes only where a pass is
-    /// far from finishing.
+    /// A solid that doesn't close has no volume to publish, and a wafer can be passed over.
+    #[test]
+    fn the_other_way_round_needs_two_sound_solids() {
+        let ball = fixture("ball_between_two_points.step");
+        // A flat face 0.1 mm off its edges, and a slab 1e-6 mm thick.
+        let mut open = fixture("arch_with_pocket.step");
+        let flat = (open.faces.iter_mut()).find_map(|f| match &mut f.surface {
+            Surface::Plane { frame } => Some(frame),
+            _ => None,
+        });
+        let frame = flat.unwrap();
+        frame.origin = geom::add(frame.origin, geom::scale(frame.z, 0.1));
+        for (name, part) in [("open", open), ("wafer", fixture("rotated_slab.step"))] {
+            assert!(part.solid_is_valid(0), "{name}");
+            for (body, tool) in [(&part, &ball), (&ball, &part)] {
+                let probe = Probe::Solid(RayCaster::for_solid(tool, 0));
+                let turned = other_way(&Classifier::for_solid(body, 0), &probe);
+                assert!(turned.is_none(), "{name}");
+            }
+        }
+    }
+
+    /// The lines of one question are not taken from the next.
+    #[test]
+    fn a_question_leaves_the_lines_as_they_were() {
+        let ball = fixture("ball_between_two_points.step");
+        let arch = fixture("arch_with_pocket.step");
+        let body = Classifier::for_solid(&arch, 0);
+        let probe = Probe::Solid(RayCaster::for_solid(&ball, 0));
+        let _ = (
+            fills_at_most(&body, &probe, 0.5),
+            common_volume(&body, &probe),
+        );
+        assert_eq!(LINES_LEFT.get(), usize::MAX);
+        let ((), used) = with_lines(1_000, || {
+            let _ = (
+                fills_at_most(&body, &probe, 0.5),
+                common_volume(&body, &probe),
+            );
+        });
+        assert_eq!(used, 0);
+    }
+
+    /// A question that runs out of lines has no answer.
     #[test]
     fn a_question_stops_at_its_lines() {
         let part = fixture("mitred_tubes_overlapping.step.gz");
@@ -4483,11 +4524,6 @@ pub(crate) mod tests {
         let (none, spent) = with_lines(used / 8, ask);
         assert!(none.is_none() && spent <= used / 8, "{spent}");
         assert_eq!(LINES_LEFT.get(), usize::MAX);
-        // Half way after half the lines, or late with a slow start: go on.
-        assert!(!hopeless(1_000_000, 2_000_000, 50, 100));
-        assert!(!hopeless(200_000, 2_000_000, 5, 100));
-        assert!(!hopeless(199_999, 2_000_000, 1, 100));
-        assert!(hopeless(200_000, 2_000_000, 4, 100));
     }
 
     #[test]
