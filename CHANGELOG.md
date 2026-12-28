@@ -12,8 +12,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   - Now such an edge or face is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, and `quiddity recognise` prints a warning. A closed edge on such a curve refuses the file with an error, as for other curves that can't be read.
   - A knot repeated degree + 1 times in the middle is still read if the two poles there are one point, to 1e-6 mm.
 - **haecceity: some spline faces have their area again (For #952).** Since 0.7.4, some faces that cover a whole B-spline surface had no area, and their solid no volume, where an edge was stored backwards or with its knots over another range than the surface's. Where the usual measurement refuses such a face, the edge is now recognised as the surface's own side.
-- **haecceity: `common_volume` measures more solids with crossing cylinders (For #954).** Two tubes or channels mitred at a corner often had no answer in 0.7.5, because the measurement stopped at its line limit. The limit is now 2,000,000 lines, as for one curved solid. A question that still has no answer can take much longer: up to about ten seconds in our tests.
 - **haecceity: a spline face keeps its area where an edge differs from it in the last digits (For #959).** Since 0.7.4, a face with very narrow knot spans had no area, and its solid no volume, if an edge's poles differed from the surface's own side by as little as 2e-15 mm. Differences of round-off in a spline edge's poles, weights or ends no longer count.
+- **haecceity: `common_volume` measures more solids with crossing cylinders (For #954).** Two tubes or channels mitred at a corner often had no answer since 0.7.4, because the measurement stopped at its line limit. The limit is now 2,000,000 lines, as for one curved solid. A question that still has no answer can take longer.
+- **haecceity: `common_volume` answers both ways round (For #954).** For two solids it could give a volume when asked one way and `None` with the two changed over. After a `None` it now asks the other way itself. Answers given before don't change; a question without an answer takes longer.
 
 ## 0.7.5 (2026-12-28)
 
