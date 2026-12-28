@@ -1081,22 +1081,10 @@ impl Reader<'_> {
                 _ => None,
             })
             .unwrap_or_else(|| vec![1.0; points.len()]);
-        // A curve has as many knots as poles plus degree plus one; more is malformed (and
-        // refused by NurbsCurve::new), so it is not expanded.
-        let count = |m: i64| usize::try_from(m).unwrap_or(0);
-        let total = mults
-            .iter()
-            .take(values.len())
-            .try_fold(0usize, |t, &m| t.checked_add(count(m)))?;
-        if total > points.len().saturating_add(crate::nurbs::MAX_DEGREE + 1) {
-            return None;
-        }
-        let knots: Vec<f64> = values
-            .iter()
-            .zip(mults)
-            .flat_map(|(k, &m)| std::iter::repeat_n(*k, count(m)))
-            .collect();
-        NurbsCurve::new(usize::try_from(degree).ok()?, points, weights, knots).map(Curve::Nurbs)
+        let knots = expanded_knots(points.len(), values, mults)?;
+        NurbsCurve::new(usize::try_from(degree).ok()?, points, weights, knots)?
+            .whole()
+            .map(Curve::Nurbs)
     }
 
     /// A 2D `LINE`'s point and direction, unscaled.
@@ -1196,6 +1184,7 @@ impl Reader<'_> {
         let basis = face.surface().basis_surface()?;
         let surface = match basis.kind() {
             SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(heights?, s, d)?,
+            SurfaceKind::Revolution(s) if !self.sound_splines(&s.swept_curve) => return None,
             SurfaceKind::Revolution(_)
             | SurfaceKind::BSplineWithKnots(_)
             | SurfaceKind::Bezier(_)
@@ -1614,6 +1603,12 @@ impl Reader<'_> {
             ));
         }
         let nurbs = match face.surface().kind() {
+            SurfaceKind::Revolution(m::SurfaceOfRevolution { swept_curve, .. })
+            | SurfaceKind::LinearExtrusion(m::SurfaceOfLinearExtrusion { swept_curve, .. })
+                if !self.sound_splines(swept_curve) =>
+            {
+                None
+            }
             SurfaceKind::Revolution(s)
                 if matches!(
                     s.swept_curve,
@@ -1737,7 +1732,8 @@ impl Reader<'_> {
             n.weights,
             n.knots_u,
             n.knots_v,
-        )
+        )?
+        .whole()
     }
 
     // Retain a LINE's original direction ratios and placement: normalising before rotating
@@ -1845,6 +1841,77 @@ impl Reader<'_> {
         }
     }
 
+    /// Whether every B-spline that a curve is made of is well formed in the file itself. step-io
+    /// cuts a trimmed or composite curve out of a malformed one without a word, and the piece
+    /// looks sound but need not be the curve the file means.
+    fn sound_splines(&self, curve: &m::CurveRef) -> bool {
+        let model = self.model;
+        let spline = |r: &m::CurveRef| {
+            let r = match r {
+                m::CurveRef::TrimmedCurve(i) => match model.get(m::TrimmedCurveId(i.0)) {
+                    Some(t) => &t.basis_curve,
+                    None => return true,
+                },
+                r => r,
+            };
+            if !matches!(
+                r,
+                m::CurveRef::BSplineCurveWithKnots(_) | m::CurveRef::Complex(_)
+            ) {
+                return true;
+            }
+            let Some(RawProfile::BSpline {
+                degree,
+                points,
+                multiplicities,
+                knots,
+                weights,
+            }) = self.raw_profile(r)
+            else {
+                return true;
+            };
+            let points: Vec<V3> = points.iter().map(|p| geom::scale(*p, self.to_mm)).collect();
+            let weights = weights.unwrap_or_else(|| vec![1.0; points.len()]);
+            usize::try_from(degree)
+                .ok()
+                .zip(expanded_knots(points.len(), &knots, &multiplicities))
+                .and_then(|(degree, knots)| {
+                    NurbsCurve::new(degree, points, weights, knots)?.whole()
+                })
+                .is_some()
+        };
+        let mut curve = curve;
+        for _ in 0..16 {
+            let basis = match curve {
+                m::CurveRef::SurfaceCurve(i) => {
+                    model.get(m::SurfaceCurveId(i.0)).map(|c| &c.curve_3d)
+                }
+                m::CurveRef::SeamCurve(i) => model.get(m::SeamCurveId(i.0)).map(|c| &c.curve_3d),
+                m::CurveRef::BoundedSurfaceCurve(i) => model
+                    .get(m::BoundedSurfaceCurveId(i.0))
+                    .map(|c| &c.curve_3d),
+                m::CurveRef::IntersectionCurve(i) => {
+                    model.get(m::IntersectionCurveId(i.0)).map(|c| &c.curve_3d)
+                }
+                _ => None,
+            };
+            let Some(basis) = basis else { break };
+            curve = basis;
+        }
+        let m::CurveRef::CompositeCurve(i) = curve else {
+            return spline(curve);
+        };
+        let Some(composite) = model.get(m::CompositeCurveId(i.0)) else {
+            return true;
+        };
+        composite.segments.iter().all(|s| match s {
+            m::CompositeCurveSegmentRef::CompositeCurveSegment(i) => model
+                .get(m::CompositeCurveSegmentId(i.0))
+                .is_none_or(|s| spline(&s.parent_curve)),
+            m::CompositeCurveSegmentRef::Complex(_) => true,
+        })
+    }
+
     /// *vertex_id* numbers the vertices of the instance being read. The flag is `false` when
     /// the edge's curve did not resolve and its chord stands in for it.
     fn edge(
@@ -1878,7 +1945,9 @@ impl Reader<'_> {
                 .iter()
                 .map(|p| self.place_point(geom::scale(*p, self.to_mm)))
                 .collect();
-            NurbsCurve::new(n.degree, points, n.weights, n.knots).map(Curve::Nurbs)
+            NurbsCurve::new(n.degree, points, n.weights, n.knots)?
+                .whole()
+                .map(Curve::Nurbs)
         };
         let raw = raw_edge_curve(self.model, edge);
         let conic = self.conic(edge);
@@ -1889,13 +1958,15 @@ impl Reader<'_> {
                 // Our conic arc checks that the vertices actually lie on the curve.
                 // A failed check must not be bypassed by a conversion that projects
                 // them onto it: that would claim a displaced boundary was resolved.
-                if conic.is_some() {
+                if conic.is_some() || !self.sound_splines(&raw) {
                     None
                 } else {
-                    edge.curve()
-                        .to_nurbs()
-                        .and_then(to_curve)
-                        .or_else(|| edge.to_nurbs().and_then(to_curve))
+                    // A whole curve NurbsCurve::new refuses is malformed. The bounded form would
+                    // cut a sound-looking piece out of it that need not reach both vertices.
+                    match edge.curve().to_nurbs() {
+                        Some(whole) => to_curve(whole),
+                        None => edge.to_nurbs().and_then(to_curve),
+                    }
                 }
             });
         let resolved = curve.is_some();
@@ -1944,6 +2015,23 @@ impl Reader<'_> {
         };
         Ok((edge, resolved))
     }
+}
+
+/// Each knot as often as its multiplicity says. A curve has as many knots as poles plus degree plus
+/// one; more is malformed (and refused by `NurbsCurve::new`), so it is not expanded.
+fn expanded_knots(poles: usize, values: &[f64], mults: &[i64]) -> Option<Vec<f64>> {
+    let count = |m: i64| usize::try_from(m).unwrap_or(0);
+    let total = mults
+        .iter()
+        .take(values.len())
+        .try_fold(0usize, |t, &m| t.checked_add(count(m)))?;
+    (total <= poles.saturating_add(crate::nurbs::MAX_DEGREE + 1)).then(|| {
+        values
+            .iter()
+            .zip(mults)
+            .flat_map(|(k, &m)| std::iter::repeat_n(*k, count(m)))
+            .collect()
+    })
 }
 
 /// Whether a pcurve's end poles map onto the edge's two vertices (in either order).
@@ -4737,6 +4825,116 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures")
             .join(name)
+    }
+
+    /// An edge whose B-spline has malformed knots is recorded as unresolved, in either notation: no
+    /// crash, and no piece of the curve in its place (#947). Valid knots past the domain resolve.
+    #[test]
+    fn malformed_knots_leave_an_edge_unresolved() {
+        let file = std::fs::read_to_string(fixture("prismatic_translated.step")).unwrap();
+        let read = |degree: usize, poles: &str, knots: &str| {
+            let line = "#45 = LINE('',#46,#47);";
+            assert_eq!(file.matches(line).count(), 1);
+            let middle = "#9001 = CARTESIAN_POINT('',(-20.,0.,14.));\n\
+                          #9002 = CARTESIAN_POINT('',(-20.,5.,14.));";
+            let form = ".UNSPECIFIED.,.F.,.F.";
+            let simple = format!(
+                "#45 = B_SPLINE_CURVE_WITH_KNOTS('',{degree},({poles}),{form},{knots},.UNSPECIFIED.);"
+            );
+            let spline = simple.replace("#45 =", "#9003 =");
+            let trimmed =
+                format!("{spline}\n#45 = TRIMMED_CURVE('',#9003,(#41),(#43),.T.,.CARTESIAN.);");
+            let composite = format!(
+                "{spline}\n#9004 = COMPOSITE_CURVE_SEGMENT(.DISCONTINUOUS.,.T.,#9003);\n\
+                 #45 = COMPOSITE_CURVE('',(#9004),.F.);"
+            );
+            let ones = vec!["1."; poles.split(',').count()].join(",");
+            let complex = format!(
+                "#45 = ( BOUNDED_CURVE() B_SPLINE_CURVE({degree},({poles}),{form}) \
+                 B_SPLINE_CURVE_WITH_KNOTS({knots},.UNSPECIFIED.) CURVE() \
+                 GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(({ones})) \
+                 REPRESENTATION_ITEM('') );"
+            );
+            [simple, complex, trimmed, composite].map(|curve| {
+                let text = file.replace(line, &format!("{middle}\n{curve}"));
+                let part = read_step(text.as_bytes()).unwrap();
+                (part.unresolved_edges().len(), part.edges.len())
+            })
+        };
+        let edges = read_step(file.as_bytes()).unwrap().edges.len();
+        for (degree, poles, knots) in [
+            (1, "#41,#9001,#43", "(2,1,2),(0.,13.,26.)"),
+            (2, "#41,#9001,#43,#43", "(3,2,1,1),(0.,2.,3.,4.)"),
+            // Broken at 13, but its two poles there are one point.
+            (1, "#41,#9001,#9001,#43", "(2,2,2),(0.,13.,26.)"),
+        ] {
+            assert_eq!(read(degree, poles, knots), [(0, edges); 4], "{knots}");
+        }
+        for knots in [
+            "(2,3),(0.,26.)",
+            "(3,2),(0.,26.)",
+            "(2,1,2),(0.,30.,26.)",
+            "(2,2),(0.,26.)",
+        ] {
+            assert_eq!(read(1, "#41,#9001,#43", knots), [(1, edges); 4], "{knots}");
+        }
+        for knots in [
+            "(2,3,1),(0.,26.,27.)",
+            "(1,3,2),(-1.,0.,26.)",
+            "(2,2,2),(0.,13.,26.)",
+            "(2,1,1,2),(0.,1.E-320,2.E-320,3.E-320)",
+        ] {
+            let poles = "#41,#9001,#9002,#43";
+            assert_eq!(read(1, poles, knots), [(1, edges); 4], "{knots}");
+        }
+    }
+
+    /// The same for a face's spline surface, along either parameter (#947).
+    #[test]
+    fn malformed_knots_leave_a_face_unresolved() {
+        let file = std::fs::read_to_string(fixture("held_side_knot.step")).unwrap();
+        let sound = "(2,2),(3,1,3),(0.,1.),(0.,0.5,1.)";
+        assert_eq!(file.matches(sound).count(), 1);
+        let unresolved = |knots: &str| {
+            let part = read_step(file.replace(sound, knots).as_bytes()).unwrap();
+            part.unresolved_faces().len()
+        };
+        assert_eq!(unresolved(sound), 0);
+        for knots in [
+            "(2,2),(3,4),(0.,1.),(0.,1.)",
+            "(2,2),(4,3),(0.,1.),(0.,1.)",
+            "(1,3),(3,1,3),(0.,1.),(0.,0.5,1.)",
+            "(2,2),(3,3,1),(0.,1.),(0.,1.,2.)",
+            "(2,2),(1,3,3),(0.,1.),(0.,0.5,1.)",
+        ] {
+            assert_eq!(unresolved(knots), 1, "{knots}");
+        }
+    }
+
+    /// The same for the profile a surface sweeps, written directly or trimmed (#947).
+    #[test]
+    fn malformed_knots_of_a_swept_profile_leave_a_face_unresolved() {
+        let file = include_str!("../tests/fixtures/paraboloid_tip.step");
+        let sweep = "#25=SURFACE_OF_REVOLUTION('',#22,";
+        assert_eq!(file.matches(sweep).count(), 1);
+        for (knots, unresolved) in [("(2,1,2),(0.,0.5,1.)", 0), ("(2,3),(0.,1.)", 1)] {
+            let spline = |id: &str| {
+                format!(
+                    "{id}=B_SPLINE_CURVE_WITH_KNOTS('',1,(#19,#20,#21),.UNSPECIFIED.,.F.,.F.,\
+                     {knots},.UNSPECIFIED.);"
+                )
+            };
+            let trimmed = format!(
+                "{}\n#9001=TRIMMED_CURVE('',#9002,(PARAMETER_VALUE(0.)),(PARAMETER_VALUE(1.)),\
+                 .T.,.PARAMETER.);",
+                spline("#9002")
+            );
+            for profile in [spline("#9001"), trimmed] {
+                let swept = format!("{profile}\n#25=SURFACE_OF_REVOLUTION('',#9001,");
+                let part = read_step(file.replace(sweep, &swept).as_bytes()).unwrap();
+                assert_eq!(part.unresolved_faces().len(), unresolved, "{profile}");
+            }
+        }
     }
 
     /// `rejected_cylinder.step` with its top plane written as an `OFFSET_SURFACE`, which the

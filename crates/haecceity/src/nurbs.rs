@@ -10,7 +10,10 @@ pub use offset::OffsetSurface;
 
 fn find_span(knots: &[f64], degree: usize, n: usize, t: f64) -> usize {
     // n = number of control points; valid spans are degree..n-1: the last whose knot is <= t.
-    degree + knots[degree + 1..n.max(degree + 1)].partition_point(|&k| k <= t)
+    // The domain ends at knots[n]. Where knots before it have the same value, the spans between
+    // them are empty, and its end belongs to the last span with a length.
+    let end = knots[n];
+    degree + knots[degree + 1..n.max(degree + 1)].partition_point(|&k| k <= t && k < end)
 }
 
 /// OpenCascade's largest B-spline degree; basis values live on the stack up to it.
@@ -293,15 +296,35 @@ pub struct NurbsCurve {
     table: std::sync::OnceLock<Vec<(f64, V3)>>,
 }
 
+/// The shortest knot step and the longest knot range taken. No real spline comes near either, and
+/// beyond them the derivatives can't be computed.
+const KNOT_STEP: f64 = 1e-30;
+const KNOT_RANGE: f64 = 1e30;
+
+/// Two poles this close, in mm, are one point.
+const SAME_POLE: f64 = 1e-6;
+
 /// Whether the arrays describe a well-formed B-spline: `knots = n + degree + 1`, positive
-/// weights, non-decreasing knots and a non-empty domain.
+/// weights, non-decreasing knots, a non-empty domain, and no knot repeated more than
+/// `degree + 1` times. Degree 0 is a row of steps, where a knot may be repeated at will.
 pub(crate) fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]) -> bool {
     degree <= MAX_DEGREE
         && n > degree
         && weights == n
         && knots.len() == n + degree + 1
-        && knots.windows(2).all(|w| w[0] <= w[1])
-        && knots[degree] < knots[knots.len() - degree - 1]
+        && knots
+            .windows(2)
+            .all(|w| w[0] == w[1] || w[1] - w[0] >= KNOT_STEP)
+        && knots[n + degree] - knots[0] <= KNOT_RANGE
+        && knots[degree] < knots[n]
+        && (degree == 0 || knots.windows(degree + 2).all(|w| w[0] < w[degree + 1]))
+}
+
+/// The poles *i* that a knot repeated `degree + 1` times before the last pole separates from pole
+/// `i - 1`: the curve ends at the one and begins again at the other, so it is only whole if they
+/// are one point. ISO 10303-42 allows no such knot, but where the poles meet it does no harm.
+pub(crate) fn gaps(degree: usize, n: usize, knots: &[f64]) -> impl Iterator<Item = usize> {
+    (1..n).filter(move |&i| knots[i] == knots[i + degree])
 }
 
 impl NurbsCurve {
@@ -311,6 +334,15 @@ impl NurbsCurve {
         }
         self.table = std::sync::OnceLock::new();
         self.closed = self.compute_closed();
+    }
+
+    /// The curve if it is whole: `None` if it breaks off at one of its [`gaps`] and goes on
+    /// elsewhere. A curve from a file must pass this.
+    pub(crate) fn whole(self) -> Option<Self> {
+        let p = &self.control_points;
+        let whole = gaps(self.degree, p.len(), &self.knots)
+            .all(|i| geom::dist(p[i - 1], p[i]) <= SAME_POLE);
+        whole.then_some(self)
     }
 
     /// `None` for malformed arrays, so a bad file degrades to an unresolved curve rather than
@@ -852,6 +884,27 @@ impl NurbsSurface {
             knots_v,
             grid: std::sync::OnceLock::new(),
         })
+    }
+
+    /// [`NurbsCurve::whole`] for a surface: at a gap two rows of poles are one curve if the poles
+    /// meet and their weights are in proportion.
+    pub(crate) fn whole(self) -> Option<Self> {
+        let (p, w) = (&self.control_points, &self.weights);
+        let (nu, nv) = (p.len(), p[0].len());
+        let proportional = |x: f64, y: f64| (x - y).abs() <= 1e-9 * x;
+        let rows = gaps(self.degree_u, nu, &self.knots_u).all(|i| {
+            (0..nv).all(|j| {
+                geom::dist(p[i - 1][j], p[i][j]) <= SAME_POLE
+                    && proportional(w[i - 1][j] * w[i][0], w[i][j] * w[i - 1][0])
+            })
+        });
+        let columns = gaps(self.degree_v, nv, &self.knots_v).all(|j| {
+            (0..nu).all(|i| {
+                geom::dist(p[i][j - 1], p[i][j]) <= SAME_POLE
+                    && proportional(w[i][j - 1] * w[0][j], w[i][j] * w[0][j - 1])
+            })
+        });
+        (rows && columns).then_some(self)
     }
 
     /// A box that certainly contains the surface: its control points' (the convex-hull property).
@@ -2681,6 +2734,42 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// An end knot repeated more than `degree + 1` times is malformed (#947); the same knots within
+    /// the count are not.
+    #[test]
+    fn an_end_knot_repeated_too_often_is_refused() {
+        let ends = [vec![0.0, 0.0, 1.0, 1.0, 1.0], vec![0.0, 0.0, 0.0, 1.0, 1.0]];
+        let sound = vec![0.0, 0.0, 0.5, 1.0, 1.0];
+        let curve = |k: &Vec<f64>| NurbsCurve::new(1, vec![[0.0; 3]; 3], vec![1.0; 3], k.clone());
+        let net = |u: &Vec<f64>, v: &Vec<f64>| {
+            let (points, weights) = (vec![vec![[0.0; 3]; 3]; 3], vec![vec![1.0; 3]; 3]);
+            NurbsSurface::new(1, 1, points, weights, u.clone(), v.clone())
+        };
+        assert!(curve(&sound).is_some() && net(&sound, &sound).is_some());
+        for bad in &ends {
+            assert!(curve(bad).is_none());
+            assert!(net(bad, &sound).is_none() && net(&sound, bad).is_none());
+        }
+    }
+
+    /// Valid knots that go on past the domain may repeat its last value: the empty span before it
+    /// has no basis there (#947).
+    #[test]
+    fn a_repeated_knot_at_the_end_of_an_unclamped_domain_is_evaluated() {
+        let knots = vec![0.0, 0.0, 0.0, 2.0, 2.0, 3.0, 4.0];
+        let poles = [[0.0; 3], [1.0, 2.0, 0.0], [3.0, 0.0, 0.0], [9.0; 3]];
+        let curve = NurbsCurve::new(2, poles.to_vec(), vec![1.0; 4], knots.clone()).unwrap();
+        // The one quadratic piece ends at the third pole, along the second leg.
+        assert_eq!(curve.domain(), (0.0, 2.0));
+        assert_eq!(curve.value(2.0), poles[2]);
+        assert_eq!(curve.value(1.0), [1.25, 1.0, 0.0]);
+        assert_eq!(curve.derivative(2.0), [2.0, -2.0, 0.0]);
+        let rows = poles.map(|p| vec![p, [p[0], p[1], 1.0]]).to_vec();
+        let ruled = vec![0.0, 0.0, 1.0, 1.0];
+        let sheet = NurbsSurface::new(2, 1, rows, vec![vec![1.0; 2]; 4], knots, ruled).unwrap();
+        assert_eq!(sheet.value(2.0, 0.0), poles[2]);
     }
 
     #[test]
