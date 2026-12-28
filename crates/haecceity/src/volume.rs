@@ -178,8 +178,9 @@ const MAX_UNION_PLANES: usize = 32;
 const MAX_UNION_LINES: usize = 65_536;
 /// A single curved solid can expose many separate bores in each slice.
 const MAX_CURVED_LINES: usize = 2_000_000;
-/// For one of the passes compared where cylinders cross: tubes have many outlines.
-const MAX_CROSSING_LINES: usize = 262_144;
+/// For one of the passes compared where cylinders cross. Tubes and channels have many outlines:
+/// two mitred at a corner can need more than a million lines.
+const MAX_CROSSING_LINES: usize = MAX_CURVED_LINES;
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -4325,6 +4326,19 @@ pub(crate) mod tests {
                     None => assert_eq!(v, None, "{name}"),
                 }
             }
+        }
+    }
+
+    /// Two tubes with rounded corners, mitred and pushed into each other at the corner. One
+    /// pass needs more than 400,000 lines (#954).
+    #[test]
+    fn mitred_tubes_are_measured_to_the_end() {
+        let part = fixture("mitred_tubes_overlapping.step.gz");
+        for (one, other) in [(0, 1), (1, 0)] {
+            let body = Classifier::for_solid(&part, one);
+            let probe = Probe::Solid(RayCaster::for_solid(&part, other));
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / 472.59928426 - 1.).abs() < 1e-9, "{v}");
         }
     }
 

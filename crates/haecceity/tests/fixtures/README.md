@@ -699,6 +699,10 @@ In each pair a box overlaps a plate, and a pin of the one solid crosses a post o
 elsewhere. The volumes they share, 44.657322 and 0.1242387 mm³, were found by integration outside
 the library.
 
+`mitred_tubes_overlapping.step.gz`: original STEP fixture under Apache-2.0, written by a script for #954.
+Two rectangular tubes with rounded corners are mitred and overlap at the corner. The volume they share,
+472.599284 mm³, was found by integration outside the library.
+
 `second_meeting/`: pairs of original STEP fixtures under Apache-2.0, written by scripts for #861. The
 two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two
 pins; `cone` and `ball` have such a face near the crossing, `ball_elsewhere` has its ball away from
