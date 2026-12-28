@@ -181,6 +181,34 @@ const MAX_CURVED_LINES: usize = 2_000_000;
 /// For one of the passes compared where cylinders cross. Tubes and channels have many outlines:
 /// two mitred at a corner can need more than a million lines.
 const MAX_CROSSING_LINES: usize = MAX_CURVED_LINES;
+/// For a question asked both ways round: the second way gets what the first has left of this. So
+/// both together stay below what one way alone may use.
+const MAX_BOTH_WAYS_LINES: usize = 2 * MAX_CROSSING_LINES;
+
+thread_local! {
+    /// The lines this thread may still use for its question.
+    static LINES_LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// *ask* with at most *lines* lines, and how many it used.
+fn with_lines<T>(lines: usize, ask: impl FnOnce() -> T) -> (T, usize) {
+    struct Restore(usize);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LINES_LEFT.set(self.0);
+        }
+    }
+    let _before = Restore(LINES_LEFT.replace(lines));
+    let answer = ask();
+    (answer, lines - LINES_LEFT.get())
+}
+
+/// Whether a pass will clearly not finish within its *budget*: with a tenth of it used, the
+/// slabs still to come would need more than twice as much in all. (Of 2,400 recorded passes none
+/// that finished was ever expected to need 1.5 times its budget.)
+fn hopeless(lines: usize, budget: usize, done: usize, slabs: usize) -> bool {
+    lines >= budget / 10 && lines as f64 * slabs as f64 > 2. * budget as f64 * done as f64
+}
 const MAX_INTERVAL_CUTS: usize = 512;
 const MAX_QUERY_CUTS: usize = 16_384;
 
@@ -341,12 +369,15 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// centre the classifier cannot place, or a solid probe whose own volume is unknown. An
 /// unanswered line is never read as air.
 pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
-    volume_one_way(solid, probe, f64::INFINITY).or_else(|| volume_the_other_way(solid, probe))
+    let first = || volume_one_way(solid, probe, f64::INFINITY);
+    let (answer, used) = with_lines(usize::MAX, first);
+    answer.or_else(|| volume_the_other_way(solid, probe, used))
 }
 
-fn volume_the_other_way(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+fn volume_the_other_way(solid: &Classifier<'_>, probe: &Probe<'_>, used: usize) -> Option<f64> {
+    let left = MAX_BOTH_WAYS_LINES.checked_sub(used).filter(|&n| n > 0)?;
     let (solid, probe, first) = other_way(solid, probe)?;
-    volume_one_way(&solid, &probe, first)
+    with_lines(left, || volume_one_way(&solid, &probe, first)).0
 }
 
 /// The same question with the solid and the probe changed over, and the volume of the first
@@ -466,11 +497,11 @@ pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> b
         run,
     )
     .unwrap_or_else(|| {
-        limit >= 0. && separate::apart(solid, probe)
-            || at_most(
-                past_curved(solid, probe, limit, f64::INFINITY)
-                    .or_else(|| volume_the_other_way(solid, probe)),
-            )
+        limit >= 0. && separate::apart(solid, probe) || {
+            let first = || past_curved(solid, probe, limit, f64::INFINITY);
+            let (answer, used) = with_lines(usize::MAX, first);
+            at_most(answer.or_else(|| volume_the_other_way(solid, probe, used)))
+        }
     })
 }
 
@@ -1935,6 +1966,14 @@ fn measured_in_frame(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
+    let budget = if crossing.is_some() {
+        MAX_CROSSING_LINES
+    } else if internal || curved_union || free.is_some() {
+        MAX_UNION_LINES
+    } else {
+        remaining.unwrap_or(MAX_CURVED_LINES)
+    }
+    .min(LINES_LEFT.get());
     let linear = strips.is_some() || crossing.is_some() && turned == 1;
     let (section, tool_section) = match strips {
         Some((_, pair)) if mine.curved => (pair, None),
@@ -2000,14 +2039,7 @@ fn measured_in_frame(
             return [0.0, 0.0];
         }
         if bounded {
-            let budget = if crossing.is_some() {
-                MAX_CROSSING_LINES
-            } else if internal || curved_union || free.is_some() {
-                MAX_UNION_LINES
-            } else {
-                remaining.unwrap_or(MAX_CURVED_LINES)
-            };
-            if lines.get() == budget {
+            if lines.get() >= budget {
                 unres.set(true);
                 return [0.0, 0.0];
             }
@@ -2362,10 +2394,17 @@ fn measured_in_frame(
         };
         integrate_witness_slabs(&slab, (h0, h1), hs, stop)
     } else {
+        let slabs = integration_breaks((h0, h1), hs.clone()).len() - 1;
+        let done = Cell::new(0);
         Some(integrate_until(&area, (h0, h1), hs, h_rule, &|total| {
+            done.set(done.get() + 1);
+            if crossing.is_some() && hopeless(lines.get(), budget, done.get(), slabs) {
+                unres.set(true);
+            }
             unres.get() || stop(total)
         }))
     };
+    LINES_LEFT.set(LINES_LEFT.get().saturating_sub(lines.get()));
     // What was left out may be all there is: an answer of nothing at all needs the uncut pass.
     let nothing = active.is_some_and(|s| s.thin.iter().any(|w| w.get() > 0.0))
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
@@ -4428,6 +4467,27 @@ pub(crate) mod tests {
         assert!(other_way(&some, &probe).is_none());
         let bounds = Probe::Box(ball.solid_bounds(0));
         assert!(other_way(&Classifier::for_solid(&arch, 0), &bounds).is_none());
+    }
+
+    /// A question that runs out of lines has no answer, and the stop comes only where a pass is
+    /// far from finishing.
+    #[test]
+    fn a_question_stops_at_its_lines() {
+        let part = fixture("mitred_tubes_overlapping.step.gz");
+        let body = Classifier::for_solid(&part, 0);
+        let probe = Probe::Solid(RayCaster::for_solid(&part, 1));
+        let ask = || volume_one_way(&body, &probe, f64::INFINITY);
+        let (answer, used) = with_lines(usize::MAX, ask);
+        assert!(answer.is_some() && used > 400_000, "{used}");
+        assert_eq!(with_lines(used, ask), (answer, used));
+        let (none, spent) = with_lines(used / 8, ask);
+        assert!(none.is_none() && spent <= used / 8, "{spent}");
+        assert_eq!(LINES_LEFT.get(), usize::MAX);
+        // Half way after half the lines, or late with a slow start: go on.
+        assert!(!hopeless(1_000_000, 2_000_000, 50, 100));
+        assert!(!hopeless(200_000, 2_000_000, 5, 100));
+        assert!(!hopeless(199_999, 2_000_000, 1, 100));
+        assert!(hopeless(200_000, 2_000_000, 4, 100));
     }
 
     #[test]
