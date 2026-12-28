@@ -449,7 +449,11 @@ fn spline_resolves(index: &Index, id: u64, bytes: &[u8]) -> Option<bool> {
         }
         knots.resize(end, *k);
     }
-    Some(crate::nurbs::well_formed(degree, n, n, &knots))
+    // Where a knot breaks the curve its poles decide, and those aren't read here.
+    Some(
+        crate::nurbs::well_formed(degree, n, n, &knots)
+            && crate::nurbs::gaps(degree, n, &knots).next().is_none(),
+    )
 }
 
 impl Checks {

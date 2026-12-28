@@ -296,18 +296,35 @@ pub struct NurbsCurve {
     table: std::sync::OnceLock<Vec<(f64, V3)>>,
 }
 
+/// The shortest knot step and the longest knot range taken. No real spline comes near either, and
+/// beyond them the derivatives can't be computed.
+const KNOT_STEP: f64 = 1e-30;
+const KNOT_RANGE: f64 = 1e30;
+
+/// Two poles this close, in mm, are one point.
+const SAME_POLE: f64 = 1e-6;
+
 /// Whether the arrays describe a well-formed B-spline: `knots = n + degree + 1`, positive
-/// weights, non-decreasing knots, a non-empty domain, and neither the first nor the last knot
-/// repeated more than `degree + 1` times.
+/// weights, non-decreasing knots, a non-empty domain, and no knot repeated more than
+/// `degree + 1` times. Where [`gaps`] finds one, the poles must also meet.
 pub(crate) fn well_formed(degree: usize, n: usize, weights: usize, knots: &[f64]) -> bool {
     degree <= MAX_DEGREE
         && n > degree
         && weights == n
         && knots.len() == n + degree + 1
-        && knots.windows(2).all(|w| w[0] <= w[1])
+        && knots
+            .windows(2)
+            .all(|w| w[0] == w[1] || w[1] - w[0] >= KNOT_STEP)
+        && knots[n + degree] - knots[0] <= KNOT_RANGE
         && knots[degree] < knots[n]
-        && knots[0] < knots[degree + 1]
-        && knots[n - 1] < knots[n + degree]
+        && knots.windows(degree + 2).all(|w| w[0] < w[degree + 1])
+}
+
+/// The poles *i* that a knot repeated `degree + 1` times before the last pole separates from pole
+/// `i - 1`: the curve ends at the one and begins again at the other, so it is only whole if they
+/// are one point. ISO 10303-42 allows no such knot, but where the poles meet it does no harm.
+pub(crate) fn gaps(degree: usize, n: usize, knots: &[f64]) -> impl Iterator<Item = usize> {
+    (1..n).filter(move |&i| knots[i] == knots[i + degree])
 }
 
 impl NurbsCurve {
@@ -329,6 +346,8 @@ impl NurbsCurve {
     ) -> Option<Self> {
         if !well_formed(degree, control_points.len(), weights.len(), &knots)
             || weights.iter().any(|w| *w <= 0.0)
+            || gaps(degree, control_points.len(), &knots)
+                .any(|i| geom::dist(control_points[i - 1], control_points[i]) > SAME_POLE)
         {
             return None;
         }
@@ -846,6 +865,22 @@ impl NurbsSurface {
         if !rows_ok
             || !well_formed(degree_u, control_points.len(), weights.len(), &knots_u)
             || !well_formed(degree_v, nv, nv, &knots_v)
+        {
+            return None;
+        }
+        // Two rows of poles are one curve if the poles meet and their weights are in proportion.
+        let nu = control_points.len();
+        let meet =
+            |a: (usize, usize), b: (usize, usize), a0: (usize, usize), b0: (usize, usize)| {
+                let w = |(i, j): (usize, usize)| weights[i][j];
+                let (x, y) = (w(a) * w(b0), w(b) * w(a0));
+                geom::dist(control_points[a.0][a.1], control_points[b.0][b.1]) <= SAME_POLE
+                    && (x - y).abs() <= 1e-9 * x
+            };
+        if gaps(degree_u, nu, &knots_u)
+            .any(|i| !(0..nv).all(|j| meet((i - 1, j), (i, j), (i - 1, 0), (i, 0))))
+            || gaps(degree_v, nv, &knots_v)
+                .any(|j| !(0..nu).all(|i| meet((i, j - 1), (i, j), (0, j - 1), (0, j))))
         {
             return None;
         }
