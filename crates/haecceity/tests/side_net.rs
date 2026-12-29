@@ -234,19 +234,31 @@ fn an_unrepaired_void_or_negative_volume_is_refused() {
 }
 
 /// A solid read from a file that still measures negative after the import's repairs is refused
-/// (#610), with or without voids: `ho_TOR_T_F.step`, a spindle-torus half whose sense alone is
-/// flipped (signed −34.481), which the import cannot prove inverted (its anchor refuses it). `bs1_flip.step`, a B-spline
+/// (#610), with or without voids: `thin_plate_F.step`, a plate 1e-6 mm thick turned inside out,
+/// too thin for the import to prove its material side (signed −1e-4). What it can prove it
+/// repairs. `ho_TOR_T_F.step` is a spindle-torus half whose sense alone is flipped (signed
+/// −34.481; as written it is 42.643): proved since rays no longer count hits on the torus's
+/// inner sheet (#915). `bs1_flip.step`, a B-spline
 /// cap whose sense alone is flipped, bounds the other side of its circle, the cap below z = 1,
 /// facing inward; since #609 places a single-loop B-spline cap's domain on that side, the
 /// import proves it inverted and repairs it, as it does `bs-1_flip.step`, the same flip of the
 /// larger cap, which bounds the small cap below z = −1. Each answers the cap it bounds.
 /// A copy whose senses and wires are turned after import keeps its signed volume.
 #[test]
-fn a_negative_solid_as_read_is_refused() {
-    let part = fixture("ho_TOR_T_F.step");
+fn a_negative_solid_as_read_is_repaired_or_refused() {
+    let part = fixture("thin_plate_F.step");
+    assert!(part.input_repairs().is_empty());
+    assert!(part.solid_volume_refused(0));
     assert_eq!(part.solid_mass(0), None);
     assert!(part.solid_inertia(0).is_none());
     assert_eq!(part.volume_centroid(), None);
+    let half = 42.643_139_347_679_615;
+    let part = fixture("ho_TOR_T_F.step");
+    assert_eq!(
+        part.input_repairs(),
+        ["solid 0: mixed face senses repaired (1 faces)"]
+    );
+    assert!((part.solid_mass(0).unwrap().0 - half).abs() < 1e-9 * half);
     let part = fixture("bs1_flip.step");
     assert_eq!(
         part.input_repairs(),
@@ -274,10 +286,8 @@ fn a_negative_solid_as_read_is_refused() {
     assert!((flipped.solid_mass(0).unwrap().0 + cap).abs() < 1e-9 * cap);
     // A seam-fixed spindle-torus face whose sense alone is flipped: the anchor checks its sense
     // against the shell, also where the volume stays positive (`cyl_apple_F`).
-    for name in ["ho_TOR_T_F.step", "cyl_apple_F.step"] {
-        assert_eq!(fixture(name).solid_mass(0), None, "{name}");
-    }
-    let whole = 90.0 * PI + 42.643_139_347_679_615;
+    assert_eq!(fixture("cyl_apple_F.step").solid_mass(0), None);
+    let whole = 90.0 * PI + half;
     assert!((fixture("cyl_apple_T.step").solid_mass(0).unwrap().0 - whole).abs() < 1e-9 * whole);
 }
 

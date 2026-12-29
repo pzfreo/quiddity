@@ -251,7 +251,7 @@ fn certain_box(part: &Part, f: usize) -> Option<crate::geom::Bounds> {
             frame,
             major,
             minor,
-        } => b = around(frame.origin, major + minor),
+        } => b = around(frame.origin, major.abs() + minor),
         Surface::Freeform { .. } | Surface::Offset(_) => {
             let surface = face.surface.chart()?;
             if !surface.has_positive_weights() {
