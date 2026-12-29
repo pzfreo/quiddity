@@ -289,7 +289,8 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
     // Close beside a pole and along the surface there, two roots come out as one: from outside
     // to outside such a ray isn't clean, or has an even number of hits.
     let part = read_step_file(&path.with_file_name("apple_3_10.step")).unwrap();
-    let hits = haecceity::rays::RayCaster::for_solid(&part, 0).clean_hits(
+    let rays = haecceity::rays::RayCaster::for_solid(&part, 0);
+    let hits = rays.clean_hits(
         [
             -8.644_867_238_542_478,
             -17.007_829_153_965_705,
@@ -303,4 +304,18 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
         60.0,
     );
     assert!(hits.as_ref().is_none_or(|h| h.len() % 2 == 0), "{hits:?}");
+    // A ray that starts on the face is no less clean: outwards it meets nothing more, inwards
+    // the far side.
+    for i in 0..40 {
+        let u = 0.1 + 0.15 * f64::from(i);
+        let rho = 3.0 + 75.0_f64.sqrt();
+        let p = [rho * u.cos(), rho * u.sin(), 5.0];
+        let out = [u.cos(), u.sin(), 0.0];
+        let count = |d| {
+            let hits = rays.clean_hits(p, d, 100.0)?;
+            Some(hits.iter().filter(|h| h.t > 1e-9).count())
+        };
+        assert_eq!(count(out), Some(0), "{u}");
+        assert_eq!(count(out.map(|x| -x)), Some(1), "{u}");
+    }
 }

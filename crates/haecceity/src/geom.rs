@@ -682,17 +682,20 @@ impl Surface {
                                 hits.push(t0 + root.x);
                             }
                             // Two roots beside a pole can come out as one: the ray must cross the
-                            // surface as often as its ends lie on different sides of it.
+                            // surface as often as its ends lie on different sides of it. Where it
+                            // enters or leaves the bounding sphere it is outside; an end on the
+                            // surface itself lies on no side, and tells nothing.
                             if spindle && !grazing {
-                                let inside = |t: f64| {
+                                let off = |t: f64| {
                                     let p = add(o, scale(d, t));
-                                    (p[0].hypot(p[1]) - major).hypot(p[2]) < minor
+                                    (p[0].hypot(p[1]) - major).hypot(p[2]) - minor
                                 };
+                                let start = if t0 == 0.0 { off(t0) } else { minor };
+                                let end = if t1 == t_max { off(t1) } else { minor };
                                 let within = |t: &&f64| (t0..=t1).contains(*t);
                                 let odd = hits[before..].iter().filter(within).count() % 2 == 1;
-                                // (Where it enters or leaves the bounding sphere it is outside.)
-                                grazing = odd
-                                    != ((t0 == 0.0 && inside(t0)) != (t1 == t_max && inside(t1)));
+                                grazing = start.abs().min(end.abs()) > 1e-9 * minor
+                                    && odd != ((start < 0.0) != (end < 0.0));
                             }
                         }
                     }
