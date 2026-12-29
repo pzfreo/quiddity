@@ -8,7 +8,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **haecceity: solids with a spindle torus face were read wrong inside (For #915).** Such a torus (major radius smaller than the tube radius) crosses itself, and rays also counted hits on its inner sheet, which is no part of the face.
   - **Wrong before:** points inside such a solid could be told as outside, and the other way round. `common_volume` could give a wrong volume, also 0 for a block wholly inside the solid, without a warning. So could what is built on these two.
-  - **Which shapes:** faces whose tube radius is more than twice the major radius, faces that run to the torus's axis, and all with a negative major radius, where rays also missed the ends of the face. Ring and horn tori were right.
+  - **Which shapes:** faces whose tube radius is more than twice the major radius, faces that run to the torus's axis, and all with a negative major radius, where rays also missed the ends of the face. Ring and horn tori aren't affected.
   - Volumes, areas and centres of gravity of such solids were right and don't change.
   - Such a solid written inside out, or with only that face's sense wrong, is now repaired like others. Many of these had no volume before; now they have one, and `input_repairs()` names the repair.
 

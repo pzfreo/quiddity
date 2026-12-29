@@ -286,4 +286,21 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
         .unwrap();
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert!((hits[0].t - 3.837_780_302_575_125_4).abs() < 1e-9);
+    // Close beside a pole and along the surface there, two roots come out as one: from outside
+    // to outside such a ray isn't clean, or has an even number of hits.
+    let part = read_step_file(&path.with_file_name("apple_3_10.step")).unwrap();
+    let hits = haecceity::rays::RayCaster::for_solid(&part, 0).clean_hits(
+        [
+            -8.644_867_238_542_478,
+            -17.007_829_153_965_705,
+            15.539_393_412_239_608,
+        ],
+        [
+            0.432_243_356_542_234_34,
+            0.850_391_462_082_606_7,
+            -0.300_000_069_903_507_64,
+        ],
+        60.0,
+    );
+    assert!(hits.as_ref().is_none_or(|h| h.len() % 2 == 0), "{hits:?}");
 }

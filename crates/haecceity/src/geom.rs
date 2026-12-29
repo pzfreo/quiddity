@@ -629,22 +629,30 @@ impl Surface {
                             2.0 * (e[0] * d[0] + e[1] * d[1]),
                             d[0] * d[0] + d[1] * d[1],
                         ];
+                        let spindle = minor > major.abs();
+                        let before = hits.len();
                         // A minute R: the quartic can't tell its sheets apart, but the surface
                         // is all but a sphere. Each root of q moves to where q = 2Rρ.
-                        if minor > 0.0 && major.abs() < 1e-4 * minor {
+                        if spindle && major.abs() < 1e-4 * minor {
                             let (half, a) = (0.5 * q[1], q[2]);
                             let disc = half * half - a * q[0];
-                            // Within what R moves the surface by, a ray may only touch it.
-                            if disc.abs() <= a * minor * (4.0 * major.abs() + 1e-12 * minor) {
+                            let moved =
+                                |s: f64| disc + 2.0 * a * major * poly::eval(&w, s).max(0.0).sqrt();
+                            // Along half a chord ρ changes by at most its length: for one of
+                            // less than about 6R the ray may only touch the surface.
+                            let chord = moved(-half / a);
+                            if chord.abs() <= a * (32.0 * major * major + 1e-12 * minor * minor) {
                                 grazing = true;
                                 hits.push(t0 - half / a);
-                            } else if disc > 0.0 {
+                            } else if chord > 0.0 {
                                 for side in [-1.0, 1.0] {
-                                    let mut s = (-half + side * disc.sqrt()) / a;
-                                    for _ in 0..6 {
-                                        let more = 2.0 * major * poly::eval(&w, s).max(0.0).sqrt();
-                                        let disc = (disc + a * more).max(0.0);
-                                        s = (-half + side * disc.sqrt()) / a;
+                                    let mut s = -half / a;
+                                    for _ in 0..40 {
+                                        let next = (-half + side * moved(s).max(0.0).sqrt()) / a;
+                                        if next == s {
+                                            break;
+                                        }
+                                        s = next;
                                     }
                                     hits.push(t0 + s);
                                 }
@@ -659,18 +667,32 @@ impl Surface {
                                 q[2] * q[2],
                             ];
                             for root in poly::roots(&c, 0.0, t1 - t0) {
-                                // The quartic is (q − 2Rρ)(q + 2Rρ), q = |p|² + R² − r². The surface is
-                                // where the first factor vanishes, so q has R's sign there; the
-                                // other factor is a spindle's inner sheet, of the opposite sign.
-                                // Rounding moves a root by so much that a smaller q (beside the
-                                // axis, where the sheets meet, or of a minute R) tells neither.
+                                grazing |= root.touching;
+                                // The quartic is (q − 2Rρ)(q + 2Rρ), q = |p|² + R² − r². The
+                                // surface is where the first factor vanishes, so q has R's sign
+                                // there; the other is a spindle's inner sheet, where it has the
+                                // opposite one. Beside the axis, where the sheets meet, rounding
+                                // moves a root by too much to tell.
                                 let side = poly::eval(&q, root.x) * major.signum();
                                 let unsure = 1e-7 * minor * minor;
-                                if minor > major.abs() && side < -unsure {
+                                if spindle && side < -unsure {
                                     continue;
                                 }
-                                grazing |= root.touching || minor > major.abs() && side < unsure;
+                                grazing |= spindle && side < unsure;
                                 hits.push(t0 + root.x);
+                            }
+                            // Two roots beside a pole can come out as one: the ray must cross the
+                            // surface as often as its ends lie on different sides of it.
+                            if spindle && !grazing {
+                                let inside = |t: f64| {
+                                    let p = add(o, scale(d, t));
+                                    (p[0].hypot(p[1]) - major).hypot(p[2]) < minor
+                                };
+                                let within = |t: &&f64| (t0..=t1).contains(*t);
+                                let odd = hits[before..].iter().filter(within).count() % 2 == 1;
+                                // (Where it enters or leaves the bounding sphere it is outside.)
+                                grazing = odd
+                                    != ((t0 == 0.0 && inside(t0)) != (t1 == t_max && inside(t1)));
                             }
                         }
                     }
