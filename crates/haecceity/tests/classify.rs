@@ -6,6 +6,7 @@ mod common;
 
 use haecceity::classify::{Classifier, State};
 use haecceity::geom::Bounds;
+use haecceity::hlr::{View, project};
 use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
 use haecceity::volume::{Probe, common_volume};
@@ -318,4 +319,74 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
         assert_eq!(count(out), Some(0), "{u}");
         assert_eq!(count(out.map(|x| -x)), Some(1), "{u}");
     }
+}
+
+/// A closed face bounded only by its seam, from pole to pole and back, is all of its surface
+/// however it is turned: at the pole the seam's angle about the axis means nothing. Without a
+/// width a ball had no outline in a drawing, and an apple was taken to be nowhere near a block.
+#[test]
+fn a_face_between_its_poles_has_its_whole_range() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (tau, half) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
+    let ball = read_step_file(&dir.join("tests/fixtures/seam_ball.step")).unwrap();
+    let apple =
+        read_step_file(&dir.join("tests/fixtures/spindles/whole_apple_3_10_turned.step")).unwrap();
+    for (part, pole) in [(&ball, half), (&apple, (-0.3_f64).acos())] {
+        let (u0, u1, v0, v1) = part.uv_bounds(0).unwrap();
+        assert!((u1 - u0 - tau).abs() < 1e-9, "{u0} {u1}");
+        assert!(
+            (v0 + pole).abs() < 1e-9 && (v1 - pole).abs() < 1e-9,
+            "{v0} {v1}"
+        );
+    }
+    // A cap so thin that all of its seam lies beside the pole.
+    let cap =
+        read_step_file(&dir.join("../../tests/fixtures/brep-conformance/thin_sphere_cap.step.gz"))
+            .unwrap();
+    for f in (0..cap.faces.len()).filter(|&f| cap.faces[f].loops.iter().all(|l| l.edges.len() > 1))
+    {
+        let (u0, u1, v0, v1) = cap.uv_bounds(f).unwrap();
+        assert!(
+            u1 - u0 > 0.0 && v1 - v0 > 0.0 && u1 - u0 <= tau + 1e-9,
+            "{f}"
+        );
+    }
+    let radius = 0.5 * ball.bounds().max_extent();
+    for toward in [[0.31, 0.52, 0.79], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]] {
+        let view = View::new(toward, [0.1, 1.0, 0.2]).unwrap();
+        let length: f64 = (project(&ball, &view).unwrap().iter())
+            .flat_map(|c| c.points.windows(2))
+            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+            .sum();
+        assert!((length / radius - tau).abs() < 0.01, "{toward:?}: {length}");
+    }
+    // Blocks across the apple's face.
+    let solid = Classifier::for_solid(&apple, 0);
+    let (centre, mut asked) = (apple.solid_bounds(0).centre(), 0);
+    for i in 0..60 {
+        let (z, a) = (1.0 - (f64::from(i) + 0.5) / 30.0, 2.4 * f64::from(i));
+        let flat = (1.0 - z * z).sqrt();
+        let to = [flat * a.cos(), flat * a.sin(), z];
+        let rays = solid.rays().clean_hits(centre, to, 100.0);
+        let Some(t) = rays.and_then(|h| Some(h.first()?.t)) else {
+            continue;
+        };
+        let min = [0, 1, 2].map(|k| centre[k] + t * to[k] - 1.0);
+        let probe = Probe::Box(Bounds {
+            min,
+            max: min.map(|x| x + 2.0),
+        });
+        let mut inside = 0;
+        for n in 0..1000 {
+            let at = [n % 10, n / 10 % 10, n / 100].map(|i| 0.1 + 0.2 * f64::from(i));
+            let p = [0, 1, 2].map(|k| min[k] + at[k]);
+            inside += usize::from(solid.classify(p) == State::In);
+        }
+        if let Some(volume) = common_volume(&solid, &probe) {
+            let near = 0.008 * inside as f64;
+            assert!((volume - near).abs() < 0.4, "{i}: {volume}, about {near}");
+        }
+        asked += 1;
+    }
+    assert!(asked > 40, "{asked}");
 }
