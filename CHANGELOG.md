@@ -12,6 +12,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   - Volumes, areas and centres of gravity of such solids were right and don't change.
   - Such a solid written inside out, or with only that face's sense wrong, is now repaired like others. Many of these had no volume before; now they have one, and `input_repairs()` names the repair.
 
+- **haecceity: turned balls were missing from drawings.** A ball bounded only by its seam, turned so that the seam's angle at the pole came out by rounding, got a parameter range without width from `uv_bounds`. In 0.7.3 to 0.7.6.
+  - **Missing before, without a warning:** the ball's outline in hidden-line views, and its outline in sections. Balls with cuts could lose a part of theirs. Meshes were right.
+  - **Wrong before:** `common_volume` for a whole apple or lemon (a spindle torus as one face) and another solid could be 0 or the whole of the other solid. Such pairs may now get `None`: they are refused, not measured.
+  - `uv_bounds` now gives such faces their whole range. For a spindle torus as one face it runs from pole to pole. A turned profile with such a face now ends on the axis; it ended up to 0.07 mm before it in our tests.
+
 ## 0.7.6 (2026-12-29)
 
 **For users of 0.7.5.** Volumes that were missing, and a crash fixed.
