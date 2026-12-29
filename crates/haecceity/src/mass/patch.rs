@@ -6,7 +6,7 @@ mod trim;
 use super::fold::Normals;
 use super::*;
 use crate::brep::Edge;
-use crate::nurbs::{NurbsSurface, SurfaceEvaluation};
+use crate::nurbs::{NurbsCurve, NurbsSurface, SurfaceEvaluation};
 
 // Keep trim's grid implementation private. The Green reference only needs
 // the chart verdict and the coordinates used to check a bilinear lift.
@@ -267,6 +267,146 @@ fn spatial_side(
     }
 }
 
+/// How wide the strip between a side and an edge beside it may be, on average over each piece
+/// (#959). The reader takes an edge a hundred times as far from its face for one on it.
+const BESIDE: f64 = 1e-8;
+
+/// The share of a face's area that such a strip may have.
+pub(super) const STRIP_SHARE: f64 = 1e-8;
+
+/// [`strip_beside`] a side that the file writes as a curve of its own, with other knots, from
+/// corner to corner.
+fn own_curve_beside(s: &NurbsSurface, side: usize, edge: &Edge, ascending: bool) -> Option<f64> {
+    let Curve::Nurbs(c) = &edge.curve else {
+        return None;
+    };
+    let (last_u, last_v) = (s.control_points.len() - 1, s.control_points[0].len() - 1);
+    let (p, k, count) = if side.is_multiple_of(2) {
+        (s.degree_u, &s.knots_u, last_u + 1)
+    } else {
+        (s.degree_v, &s.knots_v, last_v + 1)
+    };
+    if c.control_points().len() == count
+        && [false, true]
+            .iter()
+            .any(|&backward| same_knots(c.knots(), k, backward))
+    {
+        return None;
+    }
+    let at = |i| match side {
+        0 => (i, 0),
+        1 => (last_u, i),
+        2 => (i, last_v),
+        _ => (0, i),
+    };
+    let points: Vec<V3> = (0..count)
+        .map(at)
+        .map(|(u, v)| s.control_points[u][v])
+        .collect();
+    let weights = (0..count).map(at).map(|(u, v)| s.weights[u][v]).collect();
+    let (a, b) = (points[0], points[count - 1]);
+    let (start, end) = if ascending {
+        (edge.start, edge.end)
+    } else {
+        (edge.end, edge.start)
+    };
+    let size = (points.iter().flatten()).fold(0_f64, |m, x| m.max(x.abs()));
+    let near = |p: V3, q: V3| geom::dist(p, q) <= 16. * f64::EPSILON * size;
+    if a == b || !near(start, a) || !near(end, b) {
+        return None;
+    }
+    strip_beside(&NurbsCurve::new(p, points, weights, k.clone())?, c)
+}
+
+/// At most the area of the strip between a side and an edge that runs beside it from end to end:
+/// what the face loses or gains where the edge is taken for the side. `None` where the strip isn't
+/// shown to be as narrow as [`BESIDE`].
+///
+/// Both are cut at all knots of the side, and the edge where it is nearest there. Over a piece the
+/// two are polynomials S and S + D of one parameter in 0..1, and `S + l D` sweeps the strip as l
+/// runs from 0 to 1. Its area is at most the integral of `|S' x D| + |D' x D| / 2`, and the control
+/// points of S and D bound each factor. How the places are matched only matters for how close the
+/// bound is.
+fn strip_beside(side: &NurbsCurve, edge: &NurbsCurve) -> Option<f64> {
+    let even = |c: &NurbsCurve| c.weights().iter().all(|w| *w == c.weights()[0]);
+    if side.degree() != edge.degree() || !even(side) || !even(edge) || edge.is_closed() {
+        return None;
+    }
+    // A place as good as at a knot is at the knot: no piece may run across one.
+    let (knots, own) = (side.breaks(), edge.breaks());
+    let snap = |t: f64, knots: &[f64]| {
+        let round = 1e-10 * (knots[knots.len() - 1] - knots[0]);
+        let near = knots.iter().copied().find(|k| (k - t).abs() <= round);
+        near.unwrap_or(t)
+    };
+    let place = |s: f64| (s, snap(edge.invert(side.value(s)), &own));
+    let mut cuts: Vec<(f64, f64)> = knots.iter().copied().map(place).collect();
+    let (from, to) = (cuts.first()?.1, cuts.last()?.1);
+    // The edge's own knots between them.
+    for &t in &own {
+        if t > from.min(to) && t < from.max(to) && !cuts.iter().any(|c| c.1 == t) {
+            cuts.push((snap(side.invert(edge.value(t)), &knots), t));
+        }
+    }
+    cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let across =
+        |knots: &[f64], a: f64, b: f64| knots.iter().any(|&k| k > a.min(b) && k < a.max(b));
+    let mut todo: Vec<_> = cuts.windows(2).map(|w| (w[0], w[1], 0)).collect();
+    let mut area = 0.;
+    // An edge just at the limit would be halved everywhere: far more pieces than one well inside
+    // needs.
+    let mut left = 4 * todo.len() + 1_000;
+    while let Some((a, b, depth)) = todo.pop() {
+        left = left.checked_sub(1)?;
+        // The edge must run on all the way, never back.
+        if (b.1 - a.1) * (to - from) <= 0. || b.0 <= a.0 || across(&own, a.1, b.1) {
+            return None;
+        }
+        let (length, strip) = strip_piece(side, edge, a, b);
+        if strip <= BESIDE * length {
+            area += strip;
+        } else if depth < 12 {
+            let mid = place(0.5 * (a.0 + b.0));
+            todo.extend([(a, mid, depth + 1), (mid, b, depth + 1)]);
+        } else {
+            return None;
+        }
+    }
+    Some(area)
+}
+
+/// The least length of a piece of the side, and at most the area between it and the edge's piece.
+fn strip_piece(side: &NurbsCurve, edge: &NurbsCurve, a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let points = |c: &NurbsCurve, s: f64, t: f64| -> Vec<V3> {
+        let piece = c.bezier_on(s, t);
+        piece
+            .iter()
+            .map(|h| [h[0] / h[3], h[1] / h[3], h[2] / h[3]])
+            .collect()
+    };
+    let (one, two) = (points(side, a.0, b.0), points(edge, a.1, b.1));
+    let off: Vec<V3> = one
+        .iter()
+        .zip(&two)
+        .map(|(p, q)| geom::sub(*q, *p))
+        .collect();
+    let chord = geom::sub(one[one.len() - 1], one[0]);
+    let (Some(way), length) = (geom::unit(chord), geom::norm(chord)) else {
+        return (0., f64::INFINITY);
+    };
+    let across = |v: V3| geom::norm(geom::cross(v, way));
+    let most = |it: &mut dyn Iterator<Item = f64>| it.fold(0f64, f64::max);
+    let n = side.degree() as f64;
+    let steps = |v: &[V3]| -> Vec<V3> { v.windows(2).map(|w| geom::sub(w[1], w[0])).collect() };
+    let (run, turn) = (steps(&one), steps(&off));
+    let travelled: f64 = run.iter().map(|v| geom::norm(*v)).sum();
+    let far = most(&mut off.iter().map(|v| geom::norm(*v)));
+    let strip = travelled * most(&mut off.iter().map(|v| across(*v)))
+        + n * most(&mut run.iter().map(|v| across(*v))) * far
+        + 0.5 * n * most(&mut turn.iter().map(|v| geom::norm(*v))) * far;
+    (length, strip)
+}
+
 fn uv_side(c: &Curve, a: f64, b: f64, from: V3, to: V3) -> bool {
     let fixed = usize::from(from[0] != to[0]);
     let near = |p: V3, q: V3| {
@@ -351,20 +491,27 @@ impl Part {
         if edges.len() != 4 || paths.is_some_and(|p| p.len() < 4) {
             return None;
         }
-        let dir = self.match_sides(s, edges, boundary, paths, false, false);
+        let dir = self.match_sides(s, edges, boundary, paths, false, None);
         if dir.is_some() && eligible(s) {
             return dir;
         }
         // The boundary walk takes a layer beyond a fold with the wrong sign.
         // On closed sides it is kept unless there is one.
-        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true, false))?;
+        let dir = dir.or_else(|| self.match_sides(s, edges, boundary, paths, true, None))?;
         let folded = *self.cache[face].folded.get_or_init(|| folded(s));
         folded.then_some(dir)
     }
 
     /// Uniform spans can still have singular inverses. Keep clamping as a
     /// geometric requirement even when bypassing the quadrature preference.
+    #[cfg(test)]
     pub(super) fn fallback_patch_direction(&self, face: usize) -> Option<f64> {
+        self.fallback_patch(face).map(|(dir, _)| dir)
+    }
+
+    /// The direction of the last resort, and at most the area by which the whole patch differs
+    /// from the face: 0, but where an edge only runs beside its side.
+    pub(super) fn fallback_patch(&self, face: usize) -> Option<(f64, f64)> {
         let fc = &self.faces[face];
         let Surface::Freeform {
             surface: s,
@@ -384,19 +531,23 @@ impl Part {
         {
             return None;
         }
-        let sides = |rewritten| {
+        let strip = std::cell::Cell::new(None);
+        let sides = |rewritten: bool| {
             let boundary = self.declared_boundary(face);
-            self.match_sides(s, &lp.edges, boundary, paths, false, rewritten)
+            let strip = rewritten.then_some(&strip);
+            self.match_sides(s, &lp.edges, boundary, paths, false, strip)
         };
         // An eligible patch with its sides as they are was tried first.
         match sides(false) {
-            Some(dir) => (!eligible(s)).then_some(dir),
+            Some(dir) => (!eligible(s)).then_some((dir, 0.)),
             // Only here, where the walk has refused: it measures many sheets that the
             // knot cells refuse.
-            None => sides(true),
+            None => sides(true).map(|dir| (dir, strip.get().unwrap_or(0.))),
         }
     }
 
+    /// `rewritten`: for the last resort, which also takes sides as [`spatial_side`] says, and one
+    /// side that an edge only runs beside. It is given the area of the strip between them.
     fn match_sides(
         &self,
         s: &NurbsSurface,
@@ -404,7 +555,7 @@ impl Part {
         boundary: Option<&DeclaredBoundary>,
         paths: Option<&[(Curve, f64, f64)]>,
         closed: bool,
-        rewritten: bool,
+        rewritten: Option<&std::cell::Cell<Option<f64>>>,
     ) -> Option<f64> {
         let (u0, u1, v0, v1) = s.domain();
         let corners = [[u0, v0, 0.], [u1, v0, 0.], [u1, v1, 0.], [u0, v1, 0.]];
@@ -420,6 +571,9 @@ impl Part {
                     uv_side(c, x, y, corners[a], corners[b])
                 };
                 let mut spatial = [false; 4];
+                if let Some(strip) = rewritten {
+                    strip.set(None);
+                }
                 let matches = edges.iter().enumerate().all(|(j, &(e, fwd))| {
                     let a = (start + j * step) % 4;
                     let b = (a + step) % 4;
@@ -447,8 +601,14 @@ impl Part {
                         forward == fwd,
                         self.file_uncertainty().unwrap_or(0.),
                         closed,
-                        rewritten,
-                    )
+                        rewritten.is_some(),
+                    ) || rewritten.is_some_and(|strip| {
+                        // One such side of a face, no more.
+                        strip.get().is_none() && {
+                            strip.set(own_curve_beside(s, side, edge, forward == fwd));
+                            strip.get().is_some()
+                        }
+                    })
                 });
                 if matches && (0..4).all(|j| reached[j] || spatial[j]) {
                     return Some(if step == 1 { 1. } else { -1. });
@@ -830,7 +990,7 @@ impl Part {
         let mut found = None;
         for (from, to) in [(a, b), (b, a)] {
             let patch = strip(s, from, to)?;
-            if let Some(dir) = self.match_sides(&patch, edges, None, None, false, false) {
+            if let Some(dir) = self.match_sides(&patch, edges, None, None, false, None) {
                 if found.is_some() {
                     return None;
                 }
@@ -976,6 +1136,212 @@ mod tests {
             assert_eq!(part.patch_direction(0, 0, None, None), first);
             assert_eq!(part.fallback_patch_direction(0).is_some(), backward);
         }
+    }
+
+    /// A sheet with a very narrow knot span, *wide* along y, whose first edge the file writes as a
+    /// curve of its own: cut into four pieces, each point *off* moves along y.
+    fn sheet_with_an_edge_of_its_own(wide: f64, off: &dyn Fn(usize) -> f64) -> Part {
+        let profile = [
+            [0., 20.],
+            [10., 24.],
+            [25., 27.],
+            [32., 26.],
+            [39., 25.],
+            [40., 25.],
+        ];
+        let knots = [&[0.; 4][..], &[0.3, 0.3 + 1e-8], &[1.; 4]].concat();
+        let row = |y: f64| profile.map(|[x, z]| [x, y, z]).to_vec();
+        let surface = NurbsSurface::new(
+            3,
+            1,
+            profile
+                .map(|[x, z]| vec![[x, 0., z], [x, wide, z]])
+                .to_vec(),
+            vec![vec![1.; 2]; 6],
+            knots.clone(),
+            vec![0., 0., 1., 1.],
+        );
+        let side = |y| NurbsCurve::new(3, row(y), vec![1.; 6], knots.clone()).unwrap();
+        // Four pieces of the same curve, on knots of their own.
+        let cuts = [0., 0.2, 0.3, 0.3 + 1e-8, 0.7, 1.];
+        let mut points: Vec<V3> = vec![row(0.)[0]];
+        for w in cuts.windows(2) {
+            let piece = side(0.).bezier_on(w[0], w[1]);
+            points.extend(piece[1..].iter().map(|h| [h[0], h[1], h[2]]));
+        }
+        let last = points.len() - 1;
+        for (i, p) in points.iter_mut().enumerate().take(last).skip(1) {
+            p[1] += off(i);
+        }
+        let own: Vec<f64> = (cuts.iter())
+            .flat_map(|&k| vec![2. + 5. * k; if k == 0. || k == 1. { 4 } else { 3 }])
+            .collect();
+        let own = NurbsCurve::new(3, points, vec![1.; last + 1], own).unwrap();
+        let spline = |c: NurbsCurve, y: f64, ids| {
+            let (a, b) = (row(y)[0], row(y)[5]);
+            let curve = Curve::Nurbs(c);
+            let samples = crate::sampling::sample_edge(&curve, a, b, true, false);
+            Edge::new(curve, a, b, ids, true, samples)
+        };
+        let ends = |i: usize| (row(0.)[i], row(wide)[i]);
+        let edges = vec![
+            spline(own, 0., (0, 1)),
+            line_edge(ends(5).0, ends(5).1, (1, 2)),
+            spline(side(wide), wide, (3, 2)),
+            line_edge(ends(0).1, ends(0).0, (3, 0)),
+        ];
+        let face = Face::new(
+            Surface::Freeform {
+                surface: Box::new(surface.unwrap()),
+                kind: "BSPLINE",
+            },
+            vec![Loop::new(vec![(0, true), (1, true), (2, false), (3, true)])],
+        );
+        Part::new(vec![face], edges, vec![])
+    }
+
+    #[test]
+    fn an_edge_of_its_own_beside_a_side_counts_as_that_side() {
+        // The curve is about 41 mm long.
+        let length = 42.;
+        let whole = |part: &Part| {
+            let Surface::Freeform { surface, .. } = &part.faces[0].surface else {
+                unreachable!()
+            };
+            surface.control_points[0][1][1]
+        };
+        for (wide, by) in [
+            (30., 0.),
+            (30., 2e-9),
+            (30., -9e-9),
+            (2., 9e-9),
+            (0.5, 3e-9),
+        ] {
+            let part = sheet_with_an_edge_of_its_own(wide, &|_| by);
+            assert_eq!(part.patch_direction(0, 0, None, None), None);
+            let (dir, strip) = part.fallback_patch(0).unwrap();
+            assert_eq!(dir, 1.);
+            assert!(
+                strip >= 0.9 * by.abs() * 40. && strip <= 1e-8 * length,
+                "{wide} {by:e}: {strip:e}"
+            );
+            let area = part.face_mass(0).unwrap()[0];
+            let want = sheet_with_an_edge_of_its_own(30., &|_| 0.)
+                .face_mass(0)
+                .unwrap()[0];
+            let want = want * whole(&part) / 30.;
+            assert!((area - want).abs() <= strip + 1e-12 * want, "{area} {want}");
+        }
+        // A strip that is too large a share of a narrow face.
+        let part = sheet_with_an_edge_of_its_own(0.5, &|_| 9e-9);
+        assert!(part.fallback_patch(0).is_some());
+        assert_eq!(part.face_mass(0), None);
+    }
+
+    #[test]
+    fn one_edge_of_its_own_a_face_and_with_equal_weights() {
+        let spline = |part: &Part, e: usize| {
+            let Curve::Nurbs(c) = &part.edges[e].curve else {
+                unreachable!()
+            };
+            (
+                c.control_points().to_vec(),
+                c.weights().to_vec(),
+                c.knots().to_vec(),
+            )
+        };
+        let part = sheet_with_an_edge_of_its_own(30., &|_| 0.);
+        assert!(part.fallback_patch(0).is_some());
+        // The same for the side opposite.
+        let mut both = part.fresh_copy();
+        let (mut points, weights, knots) = spline(&part, 0);
+        points.iter_mut().for_each(|p| p[1] = 30.);
+        let curve = NurbsCurve::new(3, points, weights, knots).unwrap();
+        both.edges[2].curve = Curve::Nurbs(curve);
+        assert_eq!(both.fallback_patch(0), None);
+        let mut other = both.fresh_copy();
+        let (points, weights, knots) = spline(&sheet_with_an_edge_of_its_own(30., &|_| 0.), 2);
+        let plain = NurbsCurve::new(3, points, weights, knots).unwrap();
+        other.edges[0].curve = {
+            let mut row = plain.control_points().to_vec();
+            row.iter_mut().for_each(|p| p[1] = 0.);
+            let c = NurbsCurve::new(3, row, plain.weights().to_vec(), plain.knots().to_vec());
+            Curve::Nurbs(c.unwrap())
+        };
+        assert!(other.fallback_patch(0).is_some());
+        // The bound holds for polynomials only.
+        let mut heavy = part.fresh_copy();
+        let (points, mut weights, knots) = spline(&part, 0);
+        weights[5] += 1e-9;
+        let curve = NurbsCurve::new(3, points, weights, knots).unwrap();
+        heavy.edges[0].curve = Curve::Nurbs(curve);
+        assert_eq!(heavy.fallback_patch(0), None);
+    }
+
+    /// The strip where the edge only slides along a bent side, and where it turns round a point.
+    #[test]
+    fn a_strip_counts_what_slides_and_what_turns() {
+        let curve = |points: [V3; 4]| {
+            let knots = [[0.; 4], [1.; 4]].concat();
+            NurbsCurve::new(3, points.to_vec(), vec![1.; 4], knots).unwrap()
+        };
+        let strip =
+            |s: [V3; 4], e: [V3; 4]| strip_piece(&curve(s), &curve(e), (0., 0.), (1., 1.)).1;
+        // It rises 0.75 of 0.4 and comes down again, and the edge lies 1e-3 further along: every
+        // bit of the way up and down sweeps 1e-3 wide.
+        let bent = [[0.; 3], [1., 0.4, 0.], [2., 0.4, 0.], [3., 0., 0.]];
+        let along = bent.map(|p| [p[0] + 1e-3, p[1], p[2]]);
+        assert!(strip(bent, along) >= 2. * 0.75 * 0.4 * 1e-3);
+        // Hardly any side, and an edge 1e-3 off that turns a quarter round it.
+        let short = [0., 1., 2., 3.].map(|x| [x * 1e-9, 0., 0.]);
+        let off = [[1., 0.], [2. / 3., 1. / 3.], [1. / 3., 2. / 3.], [0., 1.]];
+        let round = [0, 1, 2, 3].map(|i| [short[i][0], 1e-3 * off[i][0], 1e-3 * off[i][1]]);
+        assert!(strip(short, round) >= 0.5e-6);
+    }
+
+    /// It takes far too many pieces to show it: no answer, and soon.
+    #[test]
+    fn an_edge_just_at_the_limit_is_given_up() {
+        let part = sheet_with_an_edge_of_its_own(30., &|_| 0.999_999e-8);
+        assert_eq!(part.fallback_patch(0), None);
+    }
+
+    #[test]
+    fn an_edge_that_leaves_its_side_is_not_that_side() {
+        // Just past the limit all along, and beside it but for one place in the middle.
+        let far = |i: usize| if i == 7 { 1e-6 } else { 0. };
+        let all: [&dyn Fn(usize) -> f64; 3] = [&|_| 1.1e-8, &|_| -1.1e-8, &far];
+        for off in all {
+            let part = sheet_with_an_edge_of_its_own(30., off);
+            assert_eq!(part.fallback_patch(0), None);
+        }
+        // One that runs back a little on the very same line.
+        let mut part = sheet_with_an_edge_of_its_own(30., &|_| 0.);
+        let Curve::Nurbs(c) = &part.edges[0].curve else {
+            unreachable!()
+        };
+        let (lo, hi) = c.domain();
+        let at = |t: f64| lo + t * (hi - lo);
+        let mut points: Vec<V3> = vec![c.control_points()[0]];
+        let cuts: [f64; 8] = [0., 0.2, 0.3, 0.3 + 1e-8, 0.6, 0.5, 0.7, 1.];
+        for w in cuts.windows(2) {
+            let (a, b) = (at(w[0].min(w[1])), at(w[0].max(w[1])));
+            let mut piece: Vec<V3> = (c.bezier_on(a, b).iter())
+                .map(|h| [h[0], h[1], h[2]])
+                .collect();
+            if w[1] < w[0] {
+                piece.reverse();
+            }
+            points.extend(&piece[1..]);
+        }
+        let n = cuts.len() - 1;
+        let knots = (0..=n)
+            .flat_map(|i| vec![i as f64; if i == 0 || i == n { 4 } else { 3 }])
+            .collect();
+        let count = points.len();
+        let back = NurbsCurve::new(3, points, vec![1.; count], knots).unwrap();
+        part.edges[0].curve = Curve::Nurbs(back);
+        assert_eq!(part.fallback_patch(0), None);
     }
 
     #[test]

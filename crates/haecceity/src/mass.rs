@@ -3168,16 +3168,19 @@ impl Part {
             // too, even where the file gives every edge's curve.
             if (mass.terms.is_none() || mass.refused)
                 && !work_exhausted()
-                && let Some((region, dir)) = self
-                    .fallback_patch_direction(face)
-                    .map(|dir| (Rectangle::FullPatch, dir))
+                // No face is open to both: the first takes B-spline and Bézier faces of four
+                // edges, the second only faces the file calls a revolution, of two.
+                && let Some((region, dir, strip)) = self
+                    .fallback_patch(face)
+                    .map(|(dir, strip)| (Rectangle::FullPatch, dir, strip))
                     .or_else(|| {
                         self.meridian_sector(face)
-                            .map(|(bounds, dir)| (Rectangle::MeridianSector(bounds), dir))
+                            .map(|(bounds, dir)| (Rectangle::MeridianSector(bounds), dir, 0.))
                     })
                 && let Some(terms) = region
                     .integrate(&self.faces[face].surface, mass_density)
                     .and_then(valid_mass)
+                    .filter(|terms| strip <= patch::STRIP_SHARE * terms[0])
             {
                 let refused = self.belies_its_edges(face, terms, &[1.]);
                 if mass.terms.is_none() || !refused {
