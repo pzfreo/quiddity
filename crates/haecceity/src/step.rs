@@ -1990,7 +1990,7 @@ impl Reader<'_> {
                 }
             );
             let kind = kind.split('(').next().unwrap_or_default();
-            return Err(unresolved_closed_curve(kind));
+            return Err(unresolved_closed_curve(kind, self.sound_splines(&raw)));
         }
         // An open edge's curve no form resolves is replaced by its chord, which keeps the loop
         // closed where dropping the edge would open it; the part records the substitution.
@@ -2225,8 +2225,23 @@ fn collect_instances<'m>(
     Ok(())
 }
 
-fn unresolved_closed_curve(kind: &str) -> StepError {
-    StepError::Unsupported(format!("a closed edge's curve ({kind}) does not resolve"))
+/// The error with the edge it is about.
+fn on_edge(id: u64, e: StepError) -> StepError {
+    match e {
+        StepError::Unsupported(why) => StepError::Unsupported(format!("edge #{id}: {why}")),
+        e => e,
+    }
+}
+
+fn unresolved_closed_curve(kind: &str, sound: bool) -> StepError {
+    let why = if sound {
+        ""
+    } else {
+        ": its B-spline has malformed knots or weights"
+    };
+    StepError::Unsupported(format!(
+        "a closed edge's curve ({kind}) does not resolve{why}"
+    ))
 }
 
 #[allow(
@@ -3282,7 +3297,13 @@ fn build_any(
                     let index = match edge_index.get(&edge.key()) {
                         Some(&i) => i,
                         None => {
-                            let (read, resolved) = reader.edge(&edge, &mut vertex_id)?;
+                            let (read, resolved) =
+                                reader.edge(&edge, &mut vertex_id).map_err(|e| {
+                                    match ids.edge(&edge) {
+                                        Ok(id) => on_edge(id, e),
+                                        Err(_) => e,
+                                    }
+                                })?;
                             if !resolved {
                                 unresolved_edges.push(edges_out.len());
                             }
@@ -4886,6 +4907,36 @@ mod tests {
         ] {
             let poles = "#41,#9001,#9002,#43";
             assert_eq!(read(1, poles, knots), [(1, edges); 4], "{knots}");
+        }
+    }
+
+    /// A closed edge has no chord: the read ends with an error that names it and says why (#947).
+    #[test]
+    fn malformed_knots_on_a_closed_edge_are_named() {
+        let file = std::fs::read_to_string(fixture("broken/unresolved_closed_curve.step")).unwrap();
+        let error = |curve: &str| {
+            assert_eq!(file.matches("HYPERBOLA('',#81,10.,5.)").count(), 1);
+            let text = file.replace("HYPERBOLA('',#81,10.,5.)", curve);
+            let whole = read_step(text.as_bytes()).unwrap_err().to_string();
+            let bytes = std::io::Cursor::new(text.into_bytes());
+            let scan = super::manifest::scan(bytes, &Default::default()).unwrap_err();
+            assert_eq!(scan.to_string(), whole);
+            whole
+        };
+        let hyperbola = error("HYPERBOLA('',#81,10.,5.)");
+        assert!(hyperbola.contains("edge #") && hyperbola.ends_with("does not resolve"));
+        let edge = hyperbola.split_once(": a closed").unwrap().0;
+        for knots in [
+            "(3,4,3),(0.,1.,2.)",
+            "(3,2,5),(0.,1.,2.)",
+            "(3,2,2,3),(0.,2.,1.,3.)",
+        ] {
+            let poles = vec!["#82"; if knots.len() > 20 { 7 } else { 5 }].join(",");
+            let spline = error(&format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',2,({poles}),.UNSPECIFIED.,.T.,.F.,{knots},.UNSPECIFIED.)"
+            ));
+            assert!(spline.starts_with(edge), "{spline}");
+            assert!(spline.ends_with("malformed knots or weights"), "{spline}");
         }
     }
 

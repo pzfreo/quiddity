@@ -1039,7 +1039,10 @@ fn attempt<R: Read + Seek>(
                 if let Some(kind) = findings.unresolved.get(&slot) {
                     let root = index.root_read(slot);
                     if !check.contains(&root) {
-                        unresolved_edge.get_or_insert_with(|| unresolved_closed_curve(kind));
+                        let id = index.id(slot).ok_or_else(dangling)?;
+                        unresolved_edge.get_or_insert_with(|| {
+                            on_edge(id, unresolved_closed_curve(kind, true))
+                        });
                         if sole_owner(root) == Some(i) {
                             suspects.insert(i);
                         }
