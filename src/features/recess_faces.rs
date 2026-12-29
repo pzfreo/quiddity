@@ -7,6 +7,7 @@ use super::graph;
 use super::recess_records::Recess;
 use crate::kernel::brep::{Loop, Part};
 use crate::kernel::geom::{Bounds, Curve, Surface, V3, dist};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What "the same coordinate" means across the recess modules (`_MERGE_TOL`), in mm.
 pub const MERGE_TOL: f64 = 0.5;
@@ -32,7 +33,8 @@ pub struct Face {
     pub axis: Option<usize>,
     pub bb: Bounds,
     /// Bounded only by lines and arcs, at least one line and at most one arc, which may be drawn
-    /// in several edges (`_is_wall`).
+    /// in several edges (`_is_wall`). Where a flat wall is divided into several faces, that is
+    /// asked of the whole wall's outline: an edge that only divides it may have any shape (#714).
     pub wall: bool,
     pub node: usize,
 }
@@ -51,6 +53,46 @@ fn is_wall(part: &Part, face: usize) -> bool {
         }
     }
     lines >= 1 && (circles <= 1 || arcs(part, face) == 1)
+}
+
+/// [`is_wall`] of a flat wall divided into several faces, as of one face with the same outline.
+fn is_divided_wall(part: &Part, wall: &BTreeSet<usize>) -> bool {
+    // An edge between two of its faces, or used twice by one, only divides it.
+    let mut uses: BTreeMap<usize, usize> = BTreeMap::new();
+    for &face in wall {
+        for &(e, _) in part.faces[face].loops.iter().flat_map(|l| &l.edges) {
+            *uses.entry(e).or_default() += 1;
+        }
+    }
+    let outline: Vec<usize> = (uses.iter().filter(|u| *u.1 == 1))
+        .map(|(&e, _)| e)
+        .collect();
+    let mut lines = 0;
+    let mut circles: Vec<(usize, V3, f64)> = Vec::new();
+    for &e in &outline {
+        match &part.edges[e].curve {
+            Curve::Line { .. } => lines += 1,
+            Curve::Circle { frame, radius } => circles.push((e, frame.origin, *radius)),
+            _ => return false,
+        }
+    }
+    // One circle's edges that follow one another are one arc.
+    let goes_on = |&(e, c, r): &(usize, V3, f64), &(f, d, s): &(usize, V3, f64)| {
+        let near = 1e-6 * r.max(1.0);
+        let ((a, b), (g, h)) = (part.edges[e].vertices, part.edges[f].vertices);
+        dist(c, d) <= near && (r - s).abs() <= near && (a == g || a == h || b == g || b == h)
+    };
+    let mut arcs = 0;
+    while let Some(first) = circles.pop() {
+        arcs += 1;
+        let mut arc = vec![first];
+        while let Some(one) = arc.pop() {
+            let (on, off): (Vec<_>, Vec<_>) = circles.drain(..).partition(|c| goes_on(&one, c));
+            arc.extend(on);
+            circles = off;
+        }
+    }
+    lines >= 1 && arcs <= 1
 }
 
 /// How many arcs bound a face, one circle's edges that follow one another in a loop taken as one.
@@ -79,17 +121,28 @@ fn arcs(part: &Part, face: usize) -> usize {
 internal_entry! {
 /// Every planar face of the solid with a readable normal, in face order (`_planar_faces`).
 pub fn planar_faces(part: &Part, solid: usize) -> Vec<Face> {
+    // The verdict on each divided wall, by its faces.
+    let mut divided: BTreeMap<usize, bool> = BTreeMap::new();
     part.solids[solid]
         .faces
         .iter()
         .filter(|&&f| graph::is_planar(part, f))
         .filter_map(|&f| {
             let normal = graph::normal(part, f)?;
+            let wall = divided.get(&f).copied().unwrap_or_else(|| {
+                let wall = super::regions::coplanar_region(part, f);
+                if wall.len() < 2 {
+                    return is_wall(part, f);
+                }
+                let told = is_divided_wall(part, &wall);
+                divided.extend(wall.into_iter().map(|f| (f, told)));
+                told
+            });
             Some(Face {
                 normal,
                 axis: dominant_axis(normal),
                 bb: part.face_bounds(f),
-                wall: is_wall(part, f),
+                wall,
                 node: f,
             })
         })
