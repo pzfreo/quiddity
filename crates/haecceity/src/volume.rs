@@ -373,9 +373,8 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// One answer is quicker and less sure: where the boxes round the two don't meet, they are taken
 /// to share nothing. The boxes are made from points along the edges, which follow a curved edge to
 /// 2e-4 mm. So where a round face ends in spline edges, an overlap can pass for none if it is up to
-/// about 2e-4 mm deep, or 4e-4 mm if both are such solids; with edges that lie off their faces, or
-/// free-form faces, a deeper one. The 2e-6 mm above is what the proof promises. It doesn't hold for
-/// this answer.
+/// about 2e-4 mm deep, or 4e-4 mm if both are such solids; with edges that lie off their faces, a
+/// deeper one. The 2e-6 mm above is what the proof promises. It doesn't hold for this answer.
 ///
 /// `None` when the question cannot be answered: a line the rays cannot resolve (a face they
 /// cannot intersect, or crossings whose parity stays odd), a probe clear of every face whose
@@ -465,8 +464,8 @@ fn volume_one_way(solid: &Classifier<'_>, probe: &Probe<'_>, smaller: f64) -> Op
 /// Without another answer it is true, at any *limit* from 0 up, where it is proved that two solids
 /// share nothing. As in [`common_volume`], that can pass over a layer up to 2e-6 mm thick where
 /// faces lie on each other: with *limit* 0 it means "nothing thicker than that", not "nothing at
-/// all". And as there, where the boxes round the two don't meet it is true without a look, which can
-/// pass over a deeper overlap.
+/// all". And as there, where the boxes round the two don't meet it is true at any *limit* from 0
+/// up without a look, which can pass over a deeper overlap.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     with_lines(usize::MAX, || fills(solid, probe, limit)).0
 }

@@ -1,7 +1,7 @@
 //! Proof that two solids share nothing, though they touch in many places: a tab in a slot, a
 //! tube end on a tube. Only what lies near both counts, and there only flat and cylindrical
-//! faces are covered. The marks in brackets (S1, R3, C9, section 4) are those of the written
-//! argument in the pull request of #954.
+//! faces are covered. The argument is written out in `docs/touching-solids.md`, with the marks used
+//! here (S1, R3, C9, section 4).
 //!
 //! **What is shown.** Beside every examined piece of every wall of either solid near the other,
 //! what lies just inside the wall is outside the other solid. Take a ball inside both solids and
@@ -1251,7 +1251,8 @@ impl<'a> Cut<'a> {
     }
 
     /// Whether just inside every piece of the face that reaches the core the other solid is absent.
-    fn proved(&self, core: &Bounds, cells: &mut usize) -> bool {
+    /// *fits*: whether the area booked here so far isn't too much.
+    fn proved(&self, core: &Bounds, cells: &mut usize, fits: &dyn Fn(f64) -> bool) -> bool {
         let mut whole = self.body.extent(self.near.face, &self.on, core);
         if whole.iter().any(|r| r.0 > r.1) {
             return true;
@@ -1282,7 +1283,7 @@ impl<'a> Cut<'a> {
         let turn = self.on.turn();
         while let Some(cell) = todo.pop() {
             *cells += 1 + self.looked.take();
-            if *cells > MAX_CELLS {
+            if *cells > MAX_CELLS || !fits(self.left_out.get()) {
                 return false;
             }
             let p = self.on.position(cell)[0];
@@ -2069,23 +2070,27 @@ fn apart_in(solid: &Classifier<'_>, tool: &Classifier<'_>, core: &Bounds, region
     if largest(&a).max(largest(&b)) > LARGEST {
         return false;
     }
+    // Section 5: the core's surface, and of all bodies with as much a ball holds the most.
+    let length = PI * TOUCH * (a.edges + b.edges);
+    let corners = 2. * 4. * PI * TOUCH * TOUCH * (a.corners + b.corners) as f64;
+    let allowed = (HIDDEN.0 * a.volume.min(b.volume)).min(HIDDEN.1);
+    let fits = |left_out: f64| {
+        let surface = 1.005 * (left_out + length) + corners;
+        surface.powf(1.5) / (6. * PI.sqrt()) <= allowed
+    };
     let mut cells = 0;
     let mut left_out = 0.;
     let proved = [(&a, &b), (&b, &a)].into_iter().all(|(one, other)| {
         one.near.iter().all(|n| {
             Cut::of(n, one, other, region).is_some_and(|c| {
-                let proved = c.proved(core, &mut cells);
+                // What is booked only grows: once it is too much there is no proof.
+                let proved = c.proved(core, &mut cells, &|here| fits(left_out + here));
                 left_out += c.left_out.get();
                 proved
             })
         })
     });
-    // Section 5: the core's surface, and of all bodies with as much a ball holds the most.
-    let length = PI * TOUCH * (a.edges + b.edges);
-    let corners = 2. * 4. * PI * TOUCH * TOUCH * (a.corners + b.corners) as f64;
-    let surface = 1.005 * (left_out + length) + corners;
-    let hidden = surface.powf(1.5) / (6. * PI.sqrt());
-    proved && hidden <= (HIDDEN.0 * a.volume.min(b.volume)).min(HIDDEN.1)
+    proved && fits(left_out)
 }
 
 #[cfg(test)]
