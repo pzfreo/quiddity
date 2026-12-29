@@ -328,16 +328,33 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
 fn a_face_between_its_poles_has_its_whole_range() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let (tau, half) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
-    let ball = read_step_file(&dir.join("tests/fixtures/seam_ball.step")).unwrap();
-    let apple =
-        read_step_file(&dir.join("tests/fixtures/spindles/whole_apple_3_10_turned.step")).unwrap();
-    for (part, pole) in [(&ball, half), (&apple, (-0.3_f64).acos())] {
+    let read = |name: &str| read_step_file(&dir.join(name)).unwrap();
+    let balls = [
+        read("tests/fixtures/seam_ball.step"),
+        read("tests/fixtures/spindles/whole_ball_10_6_decimals.step"),
+    ];
+    let apple = read("tests/fixtures/spindles/whole_apple_3_10_turned.step");
+    // In a file of six decimals the seam isn't quite a meridian, nor its ends the poles.
+    let lemon = read("tests/fixtures/spindles/whole_lemon_-3_10_6_decimals.step");
+    for (part, pole) in [
+        (&balls[0], half),
+        (&balls[1], half),
+        (&apple, (-0.3_f64).acos()),
+        (&lemon, 0.3_f64.acos()),
+    ] {
+        assert!(part.unresolved_faces().is_empty());
         let (u0, u1, v0, v1) = part.uv_bounds(0).unwrap();
         assert!((u1 - u0 - tau).abs() < 1e-9, "{u0} {u1}");
         assert!(
             (v0 + pole).abs() < 1e-9 && (v1 - pole).abs() < 1e-9,
             "{v0} {v1}"
         );
+        let domain = part.domain(0).unwrap();
+        for i in 0..100 {
+            let at = |k: i32| (f64::from(i * k % 100) + 0.5) / 100.0;
+            let (u, v) = (u0 + tau * at(1), v0 + (v1 - v0) * at(37));
+            assert!(domain.contains(u, v), "{u} {v}");
+        }
     }
     // A cap so thin that all of its seam lies beside the pole.
     let cap =
@@ -351,14 +368,16 @@ fn a_face_between_its_poles_has_its_whole_range() {
             "{f}"
         );
     }
-    let radius = 0.5 * ball.bounds().max_extent();
-    for toward in [[0.31, 0.52, 0.79], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]] {
-        let view = View::new(toward, [0.1, 1.0, 0.2]).unwrap();
-        let length: f64 = (project(&ball, &view).unwrap().iter())
-            .flat_map(|c| c.points.windows(2))
-            .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-            .sum();
-        assert!((length / radius - tau).abs() < 0.01, "{toward:?}: {length}");
+    for ball in &balls {
+        let radius = 0.5 * ball.bounds().max_extent();
+        for toward in [[0.31, 0.52, 0.79], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]] {
+            let view = View::new(toward, [0.1, 1.0, 0.2]).unwrap();
+            let length: f64 = (project(ball, &view).unwrap().iter())
+                .flat_map(|c| c.points.windows(2))
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            assert!((length / radius - tau).abs() < 0.01, "{toward:?}: {length}");
+        }
     }
     // Blocks across the apple's face.
     let solid = Classifier::for_solid(&apple, 0);

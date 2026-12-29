@@ -136,7 +136,8 @@ sheet, named `<shape>_<major>_<minor>`: a dome stands on a disk at z = 0 and end
 z = minor, a nose in its tip; an apple (major > 0) and a lemon (major < 0) are whole. The cavity
 is a dome in a 120 mm cube. `turned` ones are turned and moved off the axes. Exact inside:
 `(rho − major)² + z² < minor²`, and what lies under a dome's upper disk.
-`whole_apple_3_10_turned` is one face, bounded by its seam from pole to pole.
+The `whole_*` ones are one face, bounded by its seam from pole to pole, and turned; two are written
+with six decimals.
 
 For #786, `band_with_pole_seams` in `tests/side_net.rs` generates both senses from those
 synthetic `cylsphband_1.5_two_*` files. It adds a meridian traversed both ways from each
