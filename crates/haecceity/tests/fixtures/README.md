@@ -119,7 +119,9 @@ or z = −1, whose cap's sense alone is flipped, so it bounds the other side of 
 prove inverted; `bs-1_flip` is the small cap below z = −1 facing inward, which it repairs
 (5.236). `ho_TOR_T_F.step` (#610), from the #598 review's `gen.py`, is the upper half of the
 outer sheet of a spindle torus (R = 1, r = 2), seamed and closed by a disk, whose torus sense alone is flipped
-(signed −34.481, where as written it is 42.643). `cyl_apple_T.step` and `cyl_apple_F.step`
+(signed −34.481, where as written it is 42.643; the import repairs it, #915).
+`thin_plate_F.step` (#915, own Python generator) is a 10 × 10 × 1e-6 mm plate with every face and wire
+turned inwards: too thin to prove its material side, so it is refused (signed −1e-4). `cyl_apple_T.step` and `cyl_apple_F.step`
 (#610, from a small synthetic Python generator) are a cylinder (r = 3, height 10) capped
 by that half apple, seamed, volume 90π + 42.643…; in `_F` the cap's sense alone is flipped
 (read naively 173.495). `cyl_sph_seam_T.step` and `cyl_sph_seam_F.step` (#619, from the #610
@@ -129,6 +131,12 @@ does not hold its seam). `cylsphband_1.5_two_T.step`, `cylsphband_1.5_two_F.step
 `cylsphband_1.5_seam_F.step` (#619, from that review's `gen3.py`) cap it with the sphere zone
 0 ≤ z ≤ 1.5 (two circles, unseamed or seamed) and a disk, volume 102.375π; in the `_F` files
 the zone's sense alone is flipped (read naively 208.52, as the two caps outside the zone).
+`spindles/*.step` (#915, own Python generator) are solids with faces on a spindle torus's outer
+sheet, named `<shape>_<major>_<minor>`: a dome stands on a disk at z = 0 and ends in one at
+z = minor, a nose in its tip; an apple (major > 0) and a lemon (major < 0) are whole. The cavity
+is a dome in a 120 mm cube. `turned` ones are turned and moved off the axes. Exact inside:
+`(rho − major)² + z² < minor²`, and what lies under a dome's upper disk.
+
 For #786, `band_with_pole_seams` in `tests/side_net.rs` generates both senses from those
 synthetic `cylsphband_1.5_two_*` files. It adds a meridian traversed both ways from each
 rim to the north pole at z = 3. The seams overlap above the band. No benchmark data is used.
