@@ -6,6 +6,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **Slots and pockets with divided walls are found (For #714).** Some CAD systems write one flat wall as several faces. Quiddity joined them only where straight, square cuts divided the wall in one direction.
+  - **Wrong before, without a warning:** where the dividing edge was askew or a spline, or the wall was divided both ways, a slot could be missing, or read as channels or as pockets half as deep. A pocket with divided walls and floor was read as a prismatic pocket only.
+  - Now the faces count as one wall if together they fill one plain rectangle. **Not covered:** walls with another outline are read as before.
+  - A prismatic pocket's `sides` and `section` no longer count the joints in a divided wall as corners.
+  - A pocket whose floor is divided too is found with its size, but its floor is still listed as a step level as well.
+
 - **haecceity: solids with a spindle torus face were read wrong inside (For #915).** Such a torus (major radius smaller than the tube radius) crosses itself, and rays also counted hits on its inner sheet, which is no part of the face.
   - **Wrong before:** points inside such a solid could be told as outside, and the other way round. `common_volume` could give a wrong volume, also 0 for a block wholly inside the solid, without a warning. So could what is built on these two.
   - **Which shapes:** faces whose tube radius is more than twice the major radius, faces that run to the torus's axis, and all with a negative major radius, where rays also missed the ends of the face. Ring and horn tori aren't affected.

@@ -1,0 +1,14 @@
+# Walls divided into several faces (#714)
+
+Synthetic, made with Open CASCADE; no customer geometry is used.
+
+- `diagonal` and `curved_spline` are `../split_wall_slots.step.gz` with one edge changed, the one that
+  divides the x-low wall of the first slot: it runs askew (y 6 to 7.5), or is a quadratic spline.
+- The others are a 12 x 24 x 6 mm block, cut box by box and not unified, so each cut leaves its own
+  faces. `grid_slot`: a 2 x 10 mm through slot in four boxes, its long walls divided both ways.
+  `split_pocket`: a 4 x 10 x 3 mm blind pocket in four, its walls and its floor divided.
+- In four, a wall must not be joined over more than its own rectangle. `step`: the wall steps by 0.5 mm.
+  `gap`: two slots in line, 3 mm apart. `groove_between_same_width`: two slots in line, their walls
+  joined only by those of a shallow groove. `two_depths`: a through slot that goes on as a blind one.
+
+The test is `walls_however_divided_are_one` in `src/features/slots.rs`.

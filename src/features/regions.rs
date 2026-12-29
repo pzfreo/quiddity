@@ -66,6 +66,28 @@ pub fn coplanar_region(part: &Part, seed: usize) -> Region {
 }
 }
 
+/// The coplanar region of a wall that is divided into several faces but is one plain rectangle, and
+/// its box: the faces' areas add up to the box's, however they are divided (#714).
+pub(crate) fn divided_rectangle(part: &Part, seed: usize) -> Option<(Region, Bounds)> {
+    let region = coplanar_region(part, seed);
+    if region.len() < 2 {
+        return None;
+    }
+    let (axis, _) = axis_aligned_axis(part, seed)?;
+    let mut bounds = part.face_bounds(seed);
+    let mut area = 0.0;
+    for &face in &region {
+        let b = part.face_bounds(face);
+        for i in 0..3 {
+            bounds.min[i] = bounds.min[i].min(b.min[i]);
+            bounds.max[i] = bounds.max[i].max(b.max[i]);
+        }
+        area += part.face_mass(face)?[0];
+    }
+    let whole: f64 = extents_across(&bounds, axis).product();
+    ((area - whole).abs() <= 1e-9 * whole).then_some((region, bounds))
+}
+
 internal_entry! {
 /// How two regions meet, when every pair of faces that meets does so the same way
 /// (`_relation`).

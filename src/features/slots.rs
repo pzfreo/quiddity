@@ -341,4 +341,48 @@ mod tests {
             }
         }
     }
+
+    /// #714: a flat wall is one wall however it is divided, but only over its own rectangle: slots
+    /// (width, length) and pockets (width, length, depth).
+    #[test]
+    fn walls_however_divided_are_one() {
+        let four = vec![[2., 10.]; 4];
+        for (name, slots, pockets) in [
+            ("diagonal", four.clone(), vec![]),
+            ("curved_spline", four, vec![]),
+            ("grid_slot", vec![[2., 10.]], vec![]),
+            ("split_pocket", vec![], vec![[4., 10., 3.]]),
+            ("step", vec![], vec![]),
+            ("gap", vec![[2., 6.], [2., 7.]], vec![]),
+            (
+                "groove_between_same_width",
+                vec![[2., 8.], [2., 8.]],
+                vec![[2., 4., 2.]],
+            ),
+            ("two_depths", vec![[2., 9.]], vec![]),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/divided_walls/{name}.step.gz"));
+            let part = crate::read_step_file(&path).unwrap();
+            let found = crate::features::inventory(&part).unwrap().accepted();
+            let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+            let mut read: Vec<_> = found.slots.iter().map(|s| [s.width, s.length]).collect();
+            read.sort_by(|a, b| a[1].total_cmp(&b[1]));
+            assert!(
+                read.len() == slots.len() && read.iter().zip(&slots).all(|(a, b)| near(a, b)),
+                "{name}: {read:?}"
+            );
+            let read: Vec<_> = (found.pockets.iter())
+                .map(|p| [p.width, p.length, p.depth])
+                .collect();
+            assert!(
+                read.len() == pockets.len() && read.iter().zip(&pockets).all(|(a, b)| near(a, b)),
+                "{name}: {read:?}"
+            );
+            // Only the stepped wall leaves half walls, and no piece of a divided wall is read as
+            // the ring of a pocket of its own.
+            assert!(name == "step" || found.channels.is_empty(), "{name}");
+            assert!(found.prismatic_pockets.is_empty(), "{name}");
+        }
+    }
 }
