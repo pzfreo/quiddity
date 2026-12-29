@@ -286,6 +286,16 @@ pub(super) fn reach(
     let surface = &part.faces[face].surface;
     let domain = part.classification_domain(face)?;
     let (loops, (u0, u1, v0, v1)) = (part.uv_loops(face)?, part.uv_bounds(face)?);
+    // What is searched must hold the whole face: where the two disagree, the range that is wider.
+    let wider = |own: Span, all: Span| {
+        if all.1 - all.0 > own.1 - own.0 {
+            all
+        } else {
+            own
+        }
+    };
+    let (u0, u1) = wider((u0, u1), domain.u_range());
+    let (v0, v1) = wider((v0, v1), domain.v_range());
     let mut segments: Vec<Segment> = Vec::new();
     for lp in loops {
         segments.extend(lp.points.windows(2).map(|w| [w[0], w[1]]));

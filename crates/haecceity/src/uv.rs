@@ -812,6 +812,30 @@ impl Part {
             && f.loops.iter().all(|lp| lp.vertex.is_some())
     }
 
+    /// A spindle torus's outer sheet (the lemon where major < 0) bounded only by its seam, from
+    /// pole to pole and back, is the whole of it: the v of the upper pole, minus that of the
+    /// lower.
+    fn whole_spindle(&self, face: usize) -> Option<f64> {
+        let f = &self.faces[face];
+        let Surface::Torus { major, minor, .. } = f.surface else {
+            return None;
+        };
+        let [lp] = f.loops.as_slice() else {
+            return None;
+        };
+        let &[(a, fa), (b, fb)] = lp.edges.as_slice() else {
+            return None;
+        };
+        let edge = &self.edges[a];
+        let at_pole = |p: V3| {
+            (f.surface.parameters(p, None)).is_some_and(|q| f.surface.singular_v(q.1).is_some())
+        };
+        (minor > major.abs() && a == b && fa != fb && !edge.is_closed())
+            .then_some(())
+            .filter(|()| at_pole(edge.start) && at_pole(edge.end))
+            .map(|()| (-major / minor).acos())
+    }
+
     /// Each loop as a closed polyline in (u, v), with periodic parameters unwrapped so each
     /// polyline is continuous. A loop around a periodic direction ends one period away from where
     /// it began.
@@ -1259,6 +1283,10 @@ impl Part {
         if let Surface::Plane { frame } = f.surface {
             return self.plane_uv_bounds(face, frame);
         }
+        if let Some(pole) = self.whole_spindle(face) {
+            let start = self.seam_parameters(face).0.unwrap_or(0.0);
+            return Some((start, start + TAU, -pole, pole));
+        }
         let periodic = f.surface.periodic();
         let (pu, pv) = periodic;
         let loops = self.uv_loops(face)?;
@@ -1506,7 +1534,11 @@ impl Part {
                 continue;
             }
             let samples = &self.edges[e].samples;
-            let Some((u0, v0)) = f.surface.parameters(samples[0], None) else {
+            // Not at a pole, where u means nothing: a sphere's seam starts at one.
+            let place = |&p: &V3| {
+                (f.surface.parameters(p, None)).filter(|q| f.surface.singular_v(q.1).is_none())
+            };
+            let Some((u0, v0)) = samples.iter().find_map(place) else {
                 continue;
             };
             let mid = samples[samples.len() / 2];
