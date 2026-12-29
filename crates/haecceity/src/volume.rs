@@ -17,6 +17,7 @@ mod curved;
 mod hollow;
 mod reach;
 mod separate;
+mod touching;
 
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};
@@ -359,6 +360,22 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// Two whole solids of known volume, neither a wafer, are asked the other way round after a
 /// refusal, if that wasn't too costly: what they share is the same.
 ///
+/// Without an answer either way, 0 is still given where it is proved that nothing is shared, though
+/// the solids touch in many places: a tab in a slot, a tube end on a tube. Near both, all faces
+/// must be flat or cylindrical. Such a 0 means: measured at right angles from their faces, what
+/// they share is at most 2e-6 mm thick. On 1 dm² of contact that can be 0.02 mm³. Beside edges it
+/// can hide less than 1e-8 of the smaller solid and 1e-3 mm³ more. Faces that lie on each other
+/// must do so to about 1e-7 mm: parts turned out of the axes and written with 6 or 7 decimals may
+/// stay without an answer. The work is capped by a count, never by time; still, a question that
+/// ends right at the cap can be 0 on one system and `None` on another, for their sines differ in
+/// the last digit.
+///
+/// One answer is quicker and less sure: where the boxes round the two don't meet, they are taken
+/// to share nothing. The boxes are made from points along the edges, which follow a curved edge to
+/// 2e-4 mm. So where a round face ends in spline edges, an overlap can pass for none if it is up to
+/// about 2e-4 mm deep, or 4e-4 mm if both are such solids; with edges that lie off their faces, a
+/// deeper one. The 2e-6 mm above is what the proof promises. It doesn't hold for this answer.
+///
 /// `None` when the question cannot be answered: a line the rays cannot resolve (a face they
 /// cannot intersect, or crossings whose parity stays odd), a probe clear of every face whose
 /// centre the classifier cannot place, or a solid probe whose own volume is unknown. An
@@ -366,7 +383,9 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
     let first = || volume_one_way(solid, probe, f64::INFINITY);
     let (answer, used) = with_lines(usize::MAX, first);
-    answer.or_else(|| volume_the_other_way(solid, probe, used))
+    answer
+        .or_else(|| volume_the_other_way(solid, probe, used))
+        .or_else(|| touching::apart(solid, probe).then_some(0.))
 }
 
 fn volume_the_other_way(solid: &Classifier<'_>, probe: &Probe<'_>, used: usize) -> Option<f64> {
@@ -441,6 +460,12 @@ fn volume_one_way(solid: &Classifier<'_>, probe: &Probe<'_>, smaller: f64) -> Op
 /// exactly if each of them does, and one solid can be measured beside curved faces where a
 /// union cannot. Where one gives no answer, is not closed or has a face lines cannot meet, the
 /// union is asked.
+///
+/// Without another answer it is true, at any *limit* from 0 up, where it is proved that two solids
+/// share nothing. As in [`common_volume`], that can pass over a layer up to 2e-6 mm thick where
+/// faces lie on each other: with *limit* 0 it means "nothing thicker than that", not "nothing at
+/// all". And as there, where the boxes round the two don't meet it is true at any *limit* from 0
+/// up without a look, which can pass over a deeper overlap.
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     with_lines(usize::MAX, || fills(solid, probe, limit)).0
 }
@@ -503,10 +528,15 @@ fn fills(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     )
     .unwrap_or_else(|| {
         limit >= 0. && separate::apart(solid, probe) || {
-            at_most(past_curved(solid, probe, limit, f64::INFINITY).or_else(|| {
+            let answer = past_curved(solid, probe, limit, f64::INFINITY).or_else(|| {
                 let used = usize::MAX - LINES_LEFT.get();
                 volume_the_other_way(solid, probe, used)
-            }))
+            });
+            match answer {
+                Some(_) => at_most(answer),
+                // (With *limit* 0 the passes give no answer where they find material.)
+                None => limit >= 0. && touching::apart(solid, probe),
+            }
         }
     })
 }
@@ -4069,7 +4099,7 @@ pub(crate) mod tests {
         assert!((v / 18.8721497126 - 1.).abs() < 1e-6, "{v}");
     }
 
-    fn fixture(name: &str) -> crate::Part {
+    pub(super) fn fixture(name: &str) -> crate::Part {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(name);
@@ -4249,7 +4279,7 @@ pub(crate) mod tests {
     /// Two rods of radius 10 and length 400: the second turned by *angle* about the common
     /// normal of the axes and moved by *apart* along it, both then tilted. Their seams first
     /// lie on that normal, and are turned from it by *seams* about each rod's own axis.
-    fn rods(angle: f64, apart: f64, seams: [f64; 2]) -> [crate::Part; 2] {
+    pub(super) fn rods(angle: f64, apart: f64, seams: [f64; 2]) -> [crate::Part; 2] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/rejected_cylinder.step");
         let part = crate::step::read_step_file(&path).unwrap();

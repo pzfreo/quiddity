@@ -703,6 +703,16 @@ the library.
 Two rectangular tubes with rounded corners are mitred and overlap at the corner. The volume they share,
 472.599284 mm³, was found by integration outside the library.
 
+`touching/`: original STEP fixtures under Apache-2.0, made by a script with Open CASCADE for #954. Each
+has two solids that touch in many places and share nothing: an equal pipe tee in a block shaped
+round it, a tab with shoulders in a slot with round ends, and a block that fills another's cavity.
+In `wire_under_a_face.step.gz` a wire 0.0008 mm thick lies just under the top of a block, inside it.
+In `thin_rod_under_a_face.step.gz` it is a rod 0.003 mm thick.
+The rod of `rod_with_round_cut_ends.step.gz`, of radius 5 mm, lies 2e-5 mm deep in a block; its ends are
+cut round, and no sample point of its edges lies as low.
+In `small_tee.step.gz` and `split_rod.step.gz` two small solids only touch, but that can't be shown.
+The rods of `crossed_rods.step.gz`, of radius 5 and 3 mm at a right angle, are 1e-5 mm into each other.
+
 `second_meeting/`: pairs of original STEP fixtures under Apache-2.0, written by scripts for #861. The
 two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two
 pins; `cone` and `ball` have such a face near the crossing, `ball_elsewhere` has its ball away from

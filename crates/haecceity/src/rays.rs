@@ -973,7 +973,7 @@ impl<'a> RayCaster<'a> {
 
     /// Whether edge *e*'s polyline passes within *reach* of *q*: `polyline_distance(q, samples)
     /// <= reach`, the same distances compared.
-    fn polyline_within(&self, e: usize, q: V3, reach: f64) -> bool {
+    pub(super) fn polyline_within(&self, e: usize, q: V3, reach: f64) -> bool {
         segments_near(&self.part.edges[e].samples, &self.edge_runs[e], q, reach)
             .any(|w| point_segment_distance(q, w[0], w[1]) <= reach)
     }

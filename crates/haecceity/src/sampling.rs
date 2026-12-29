@@ -41,9 +41,21 @@ pub fn edge_interval(
 }
 
 pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: bool) -> Vec<V3> {
+    sample_proved(curve, start, end, same_sense, closed).0
+}
+
+/// [`sample_edge`], and whether every chord follows the curve within the tolerance: splitting
+/// stops at [`MAX_REFINE_DEPTH`] all the same.
+pub(crate) fn sample_proved(
+    curve: &Curve,
+    start: V3,
+    end: V3,
+    same_sense: bool,
+    closed: bool,
+) -> (Vec<V3>, bool) {
     let (a, b) = edge_interval(curve, start, end, same_sense, closed);
     let n = match curve {
-        Curve::Line { .. } => return vec![start, end],
+        Curve::Line { .. } => return (vec![start, end], true),
         Curve::Nurbs(_) => INITIAL_SEGMENTS,
         // A whole number of segments (a half or a full turn) is that number however the
         // parameters' round-off falls: a ceiling on round-off would sample a semicircle in 32
@@ -65,8 +77,9 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
     };
     let params: Vec<f64> = (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect();
     let mut out = vec![curve.value(a)];
+    let mut proved = true;
     for w in params.windows(2) {
-        refine(
+        proved &= refine(
             curve,
             &breaks,
             (w[0], out[out.len() - 1]),
@@ -80,7 +93,7 @@ pub fn sample_edge(curve: &Curve, start: V3, end: V3, same_sense: bool, closed: 
     if let Some(last) = out.last_mut() {
         *last = end;
     }
-    out
+    (out, proved)
 }
 
 /// Append the samples after *lo* up to and including *hi*, splitting while the chord strays from
@@ -96,7 +109,7 @@ fn refine(
     hi: (f64, V3),
     depth: usize,
     out: &mut Vec<V3>,
-) {
+) -> bool {
     let tm = 0.5 * (lo.0 + hi.0);
     let pm = curve.value(tm);
     let chord_mid = geom::scale(geom::add(lo.1, hi.1), 0.5);
@@ -104,11 +117,13 @@ fn refine(
         Curve::Nurbs(n) => !spline_within(n, breaks, lo, hi),
         _ => false,
     };
-    if depth < MAX_REFINE_DEPTH && (geom::dist(pm, chord_mid) > CHORD_TOLERANCE || strays()) {
-        refine(curve, breaks, lo, (tm, pm), depth + 1, out);
-        refine(curve, breaks, (tm, pm), hi, depth + 1, out);
+    let far = geom::dist(pm, chord_mid) > CHORD_TOLERANCE || strays();
+    if depth < MAX_REFINE_DEPTH && far {
+        let first = refine(curve, breaks, lo, (tm, pm), depth + 1, out);
+        refine(curve, breaks, (tm, pm), hi, depth + 1, out) && first
     } else {
         out.push(hi.1);
+        !far
     }
 }
 
