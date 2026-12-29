@@ -181,9 +181,10 @@ const MAX_CURVED_LINES: usize = 2_000_000;
 /// For one of the passes compared where cylinders cross. Tubes and channels have many outlines:
 /// two mitred at a corner can need more than a million lines.
 const MAX_CROSSING_LINES: usize = MAX_CURVED_LINES;
-/// For a question asked both ways round: the second way gets what the first has left of this. So
-/// both together stay below what one way alone may use.
-const MAX_BOTH_WAYS_LINES: usize = 2 * MAX_CROSSING_LINES;
+/// For a question asked both ways round: the second way gets what the first has left of this. One
+/// that used up a whole pass is not asked again, so that a hopeless question doesn't take twice
+/// as long.
+const MAX_BOTH_WAYS_LINES: usize = MAX_CROSSING_LINES;
 
 thread_local! {
     /// The lines this thread may still use for its question.
@@ -355,8 +356,8 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// lies on the solid's within the file's own precision, and is what the probes' 1e-6 insets
 /// exist to ignore. Anything between is measured on the probe itself.
 ///
-/// Two whole valid solids are asked the other way round after a refusal: what they share is the
-/// same.
+/// Two whole solids of known volume, neither a wafer, are asked the other way round after a
+/// refusal, if that wasn't too costly: what they share is the same.
 ///
 /// `None` when the question cannot be answered: a line the rays cannot resolve (a face they
 /// cannot intersect, or crossings whose parity stays odd), a probe clear of every face whose
