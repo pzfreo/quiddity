@@ -613,6 +613,20 @@ impl Part {
                     band.whole = true;
                     return Some(band);
                 }
+                if matches!(f.surface, Surface::Torus { .. })
+                    && let Some(pole) = self.seam_between_poles(face)
+                {
+                    // The band between the two pole lines.
+                    let line = |v: f64| UvLoop {
+                        points: periodic_line(0.0, TAU, v),
+                        anchors: Vec::new(),
+                        winds_u: false,
+                        winds_v: false,
+                        sources: Vec::new(),
+                    };
+                    let band = [line(-pole), line(pole)];
+                    return Some(FaceDomain::new(&band, f.surface.periodic()));
+                }
                 if let Some((a, b)) = self.sphere_zone(face) {
                     // Two latitude circles bound the zone between them: the two caps beyond
                     // them are not one connected face.
@@ -810,6 +824,41 @@ impl Part {
         matches!(f.surface, Surface::Sphere { .. })
             && !f.loops.is_empty()
             && f.loops.iter().all(|lp| lp.vertex.is_some())
+    }
+
+    /// The v of the upper pole, minus that of the lower, of a face that is all of its surface: a
+    /// sphere, or a spindle torus's outer sheet (the lemon where major < 0), bounded only by a
+    /// seam that runs from pole to pole and back. An open edge used so ends at the poles, however
+    /// few decimals the file has: nothing else closes the face.
+    fn seam_between_poles(&self, face: usize) -> Option<f64> {
+        let f = &self.faces[face];
+        let [lp] = f.loops.as_slice() else {
+            return None;
+        };
+        let &[(a, fa), (b, fb)] = lp.edges.as_slice() else {
+            return None;
+        };
+        let (frame, pole, height) = match f.surface {
+            Surface::Sphere { frame, radius } => (frame, PI / 2.0, radius),
+            Surface::Torus {
+                frame,
+                major,
+                minor,
+            } if minor > major.abs() => (
+                frame,
+                (-major / minor).acos(),
+                ((minor - major) * (minor + major)).sqrt(),
+            ),
+            _ => return None,
+        };
+        let edge = &self.edges[a];
+        let ends = [edge.start, edge.end].map(|p| frame.to_local(p));
+        let close = |p: V3, z: f64| geom::dist(p, [0.0, 0.0, z]) < 1e-3 * height;
+        (a == b
+            && fa != fb
+            && (close(ends[0], height) && close(ends[1], -height)
+                || close(ends[0], -height) && close(ends[1], height)))
+        .then_some(pole)
     }
 
     /// Each loop as a closed polyline in (u, v), with periodic parameters unwrapped so each
@@ -1259,6 +1308,12 @@ impl Part {
         if let Surface::Plane { frame } = f.surface {
             return self.plane_uv_bounds(face, frame);
         }
+        if let Some(pole) = self.seam_between_poles(face) {
+            // (The seam's own angle, a hair below a turn for rounding, is 0.)
+            let start = self.seam_parameters(face).0.unwrap_or(0.0);
+            let start = if start > TAU - 1e-6 { 0.0 } else { start };
+            return Some((start, start + TAU, -pole, pole));
+        }
         let periodic = f.surface.periodic();
         let (pu, pv) = periodic;
         let loops = self.uv_loops(face)?;
@@ -1304,7 +1359,9 @@ impl Part {
             if !periodic {
                 continue;
             }
-            if wound || seam_value.is_some() || range[hi] - range[lo] > TAU - 1e-9 {
+            // (No edge told a range at all: a cap so thin that its whole seam lies at the pole.)
+            let untold = range[lo] > range[hi];
+            if wound || seam_value.is_some() || untold || range[hi] - range[lo] > TAU - 1e-9 {
                 let start = seam_value.unwrap_or(0.0);
                 range[lo] = start;
                 range[hi] = start + TAU;
@@ -1506,16 +1563,40 @@ impl Part {
                 continue;
             }
             let samples = &self.edges[e].samples;
-            let Some((u0, v0)) = f.surface.parameters(samples[0], None) else {
+            // At a pole or an apex u means nothing: from its other end, or, from pole to pole,
+            // from a quarter of the way.
+            let n = samples.len();
+            let off_axis = |&i: &usize| match f.surface {
+                Surface::Sphere { frame, .. }
+                | Surface::Cone { frame, .. }
+                | Surface::Torus { frame, .. } => {
+                    let l = frame.to_local(samples[i]);
+                    l[0].hypot(l[1])
+                }
+                _ => 1.0,
+            };
+            let places = [0, n - 1, n / 4];
+            let far = places.iter().map(off_axis).fold(0.0, f64::max);
+            let clear = |i: &usize| off_axis(i) > 1e-3 * far;
+            let at = places.into_iter().find(clear).unwrap_or(0);
+            let Some((u0, v0)) = f.surface.parameters(samples[at], None) else {
                 continue;
             };
             let mid = samples[samples.len() / 2];
             let Some((u1, v1)) = f.surface.parameters(mid, None) else {
                 continue;
             };
-            if (geom::nearest_turn(u1, u0) - u0).abs() < 1e-7 {
+            let (du, dv) = (
+                (geom::nearest_turn(u1, u0) - u0).abs(),
+                (geom::nearest_turn(v1, v0) - v0).abs(),
+            );
+            // A file of few decimals leaves the seam a little askew. (On a cylinder or a cone it
+            // isn't needed: the rims round it tell the turn.)
+            let askew = matches!(f.surface, Surface::Sphere { .. } | Surface::Torus { .. });
+            let level = |d: f64, along: f64| d < 1e-7 || askew && d < 1e-3 * along.min(1.0);
+            if level(du, dv) {
                 out.0 = Some(round_seam(u0));
-            } else if (geom::nearest_turn(v1, v0) - v0).abs() < 1e-7 {
+            } else if level(dv, du) {
                 out.1 = Some(round_seam(v0));
             }
         }

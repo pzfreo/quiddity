@@ -5,7 +5,8 @@
 mod common;
 
 use haecceity::classify::{Classifier, State};
-use haecceity::geom::Bounds;
+use haecceity::geom::{Bounds, Surface};
+use haecceity::hlr::{View, project};
 use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
 use haecceity::volume::{Probe, common_volume};
@@ -318,4 +319,93 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
         assert_eq!(count(out), Some(0), "{u}");
         assert_eq!(count(out.map(|x| -x)), Some(1), "{u}");
     }
+}
+
+/// A closed face bounded only by its seam, from pole to pole and back, is all of its surface
+/// however it is turned: at the pole the seam's angle about the axis means nothing. Without a
+/// width a ball had no outline in a drawing, and an apple was taken to be nowhere near a block.
+#[test]
+fn a_face_between_its_poles_has_its_whole_range() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (tau, half) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
+    let read = |name: &str| read_step_file(&dir.join(name)).unwrap();
+    let balls = [
+        read("tests/fixtures/seam_ball.step"),
+        read("tests/fixtures/spindles/whole_ball_10_6_decimals.step"),
+    ];
+    let apple = read("tests/fixtures/spindles/whole_apple_3_10_turned.step");
+    // In a file of six decimals the seam isn't quite a meridian, nor its ends the poles.
+    let lemon = read("tests/fixtures/spindles/whole_lemon_-3_10_6_decimals.step");
+    for (part, pole) in [
+        (&balls[0], half),
+        (&balls[1], half),
+        (&apple, (-0.3_f64).acos()),
+        (&lemon, 0.3_f64.acos()),
+    ] {
+        assert!(part.unresolved_faces().is_empty());
+        let (u0, u1, v0, v1) = part.uv_bounds(0).unwrap();
+        assert!((u1 - u0 - tau).abs() < 1e-9, "{u0} {u1}");
+        assert!(
+            (v0 + pole).abs() < 1e-9 && (v1 - pole).abs() < 1e-9,
+            "{v0} {v1}"
+        );
+        let domain = part.domain(0).unwrap();
+        for i in 0..100 {
+            let at = |k: i32| (f64::from(i * k % 100) + 0.5) / 100.0;
+            let (u, v) = (u0 + tau * at(1), v0 + (v1 - v0) * at(37));
+            assert!(domain.contains(u, v), "{u} {v}");
+        }
+    }
+    // Caps so thin that all of the seam lies beside the pole, one in a file of six decimals.
+    for cap in [
+        read("../../tests/fixtures/brep-conformance/thin_sphere_cap.step.gz"),
+        read("tests/fixtures/spindles/thin_cap_6_decimals.step"),
+    ] {
+        let round = |f: &usize| matches!(cap.faces[*f].surface, Surface::Sphere { .. });
+        for f in (0..cap.faces.len()).filter(round) {
+            let (u0, u1, v0, v1) = cap.uv_bounds(f).unwrap();
+            assert!((u1 - u0 - tau).abs() < 1e-9, "{u0} {u1}");
+            assert!(v1 > v0 && v1 - v0 < 0.1, "{v0} {v1}");
+        }
+    }
+    for ball in &balls {
+        let radius = 0.5 * ball.bounds().max_extent();
+        for toward in [[0.31, 0.52, 0.79], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]] {
+            let view = View::new(toward, [0.1, 1.0, 0.2]).unwrap();
+            let length: f64 = (project(ball, &view).unwrap().iter())
+                .flat_map(|c| c.points.windows(2))
+                .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+                .sum();
+            assert!((length / radius - tau).abs() < 0.01, "{toward:?}: {length}");
+        }
+    }
+    // Blocks across the apple's face.
+    let solid = Classifier::for_solid(&apple, 0);
+    let (centre, mut asked) = (apple.solid_bounds(0).centre(), 0);
+    for i in 0..60 {
+        let (z, a) = (1.0 - (f64::from(i) + 0.5) / 30.0, 2.4 * f64::from(i));
+        let flat = (1.0 - z * z).sqrt();
+        let to = [flat * a.cos(), flat * a.sin(), z];
+        let rays = solid.rays().clean_hits(centre, to, 100.0);
+        let Some(t) = rays.and_then(|h| Some(h.first()?.t)) else {
+            continue;
+        };
+        let min = [0, 1, 2].map(|k| centre[k] + t * to[k] - 1.0);
+        let probe = Probe::Box(Bounds {
+            min,
+            max: min.map(|x| x + 2.0),
+        });
+        let mut inside = 0;
+        for n in 0..1000 {
+            let at = [n % 10, n / 10 % 10, n / 100].map(|i| 0.1 + 0.2 * f64::from(i));
+            let p = [0, 1, 2].map(|k| min[k] + at[k]);
+            inside += usize::from(solid.classify(p) == State::In);
+        }
+        if let Some(volume) = common_volume(&solid, &probe) {
+            let near = 0.008 * inside as f64;
+            assert!((volume - near).abs() < 0.4, "{i}: {volume}, about {near}");
+        }
+        asked += 1;
+    }
+    assert!(asked > 40, "{asked}");
 }
