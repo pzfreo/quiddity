@@ -77,10 +77,10 @@ fn a_damaged_product_is_refused_and_the_others_are_as_in_the_sound_file() {
             same_but_refused(&m, &sound, &["p1"]);
             let Refusal { entity, reason, .. } = &m.refusals[0];
             if new.contains("PARABOLA") {
-                assert!(
-                    reason.contains("does not resolve")
-                        && *entity == m.products[1].product_definition
-                );
+                let edge = format!("#{entity} = {edge}");
+                assert!(source.contains(&edge), "{edge}");
+                assert!(reason.contains(&format!("edge #{entity}: ")), "{reason}");
+                assert!(reason.contains("does not resolve"), "{reason}");
             } else {
                 assert!(reason.contains(&format!("#{entity} ")), "{reason}");
             }

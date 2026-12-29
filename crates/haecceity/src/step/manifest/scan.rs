@@ -648,7 +648,14 @@ pub fn scan<R: Read + Seek>(mut reader: R, options: &ScanOptions) -> Result<Mani
                     first.product_definition, first.name
                 ))
             }
-            _ => error,
+            _ => match (error, damaged.into_values().next()) {
+                (StepError::Unsupported(why), Some((_, reason))) => StepError::Unsupported(
+                    reason
+                        .strip_prefix("unsupported STEP content: ")
+                        .map_or(why, String::from),
+                ),
+                (error, _) => error,
+            },
         });
     }
     if damaged.is_empty() {
@@ -1039,7 +1046,11 @@ fn attempt<R: Read + Seek>(
                 if let Some(kind) = findings.unresolved.get(&slot) {
                     let root = index.root_read(slot);
                     if !check.contains(&root) {
-                        unresolved_edge.get_or_insert_with(|| unresolved_closed_curve(kind));
+                        if unresolved_edge.is_none() {
+                            let id = index.id(slot).ok_or_else(dangling)?;
+                            unresolved_edge =
+                                Some(on_edge(id, unresolved_closed_curve(kind, true)));
+                        }
                         if sole_owner(root) == Some(i) {
                             suspects.insert(i);
                         }

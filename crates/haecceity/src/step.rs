@@ -1990,7 +1990,7 @@ impl Reader<'_> {
                 }
             );
             let kind = kind.split('(').next().unwrap_or_default();
-            return Err(unresolved_closed_curve(kind));
+            return Err(unresolved_closed_curve(kind, self.sound_splines(&raw)));
         }
         // An open edge's curve no form resolves is replaced by its chord, which keeps the loop
         // closed where dropping the edge would open it; the part records the substitution.
@@ -2225,8 +2225,23 @@ fn collect_instances<'m>(
     Ok(())
 }
 
-fn unresolved_closed_curve(kind: &str) -> StepError {
-    StepError::Unsupported(format!("a closed edge's curve ({kind}) does not resolve"))
+/// The error with the edge it is about.
+fn on_edge(id: u64, e: StepError) -> StepError {
+    match e {
+        StepError::Unsupported(why) => StepError::Unsupported(format!("edge #{id}: {why}")),
+        e => e,
+    }
+}
+
+fn unresolved_closed_curve(kind: &str, sound: bool) -> StepError {
+    let why = if sound {
+        ""
+    } else {
+        ": its B-spline has knots, poles, weights or a degree that can't be used"
+    };
+    StepError::Unsupported(format!(
+        "a closed edge's curve ({kind}) does not resolve{why}"
+    ))
 }
 
 #[allow(
@@ -3282,7 +3297,13 @@ fn build_any(
                     let index = match edge_index.get(&edge.key()) {
                         Some(&i) => i,
                         None => {
-                            let (read, resolved) = reader.edge(&edge, &mut vertex_id)?;
+                            let (read, resolved) =
+                                reader.edge(&edge, &mut vertex_id).map_err(|e| {
+                                    match ids.edge(&edge) {
+                                        Ok(id) => on_edge(id, e),
+                                        Err(_) => e,
+                                    }
+                                })?;
                             if !resolved {
                                 unresolved_edges.push(edges_out.len());
                             }
@@ -4886,6 +4907,50 @@ mod tests {
         ] {
             let poles = "#41,#9001,#9002,#43";
             assert_eq!(read(1, poles, knots), [(1, edges); 4], "{knots}");
+        }
+    }
+
+    /// A closed edge has no chord: the read ends with an error that names it and says why, and the
+    /// manifest's scan with the same one, also where the other rim (#21) can't be read (#947).
+    #[test]
+    fn a_closed_edge_that_cannot_be_read_is_named() {
+        let file = std::fs::read_to_string(fixture("broken/unresolved_closed_curve.step")).unwrap();
+        let hyperbola = "HYPERBOLA('',#81,10.,5.)";
+        let circle = "#25 = CIRCLE('',#26,10.);";
+        assert_eq!(
+            (
+                file.matches(hyperbola).count(),
+                file.matches(circle).count()
+            ),
+            (1, 1)
+        );
+        let two = file.replace(circle, "#25 = HYPERBOLA('',#26,10.,5.);");
+        let error = |text: &str, curve: &str| {
+            let text = text.replace(hyperbola, curve);
+            let whole = read_step(text.as_bytes()).unwrap_err().to_string();
+            let bytes = std::io::Cursor::new(text.into_bytes());
+            let scan = super::manifest::scan(bytes, &Default::default()).unwrap_err();
+            assert_eq!(scan.to_string(), whole);
+            whole
+        };
+        let plain = "a closed edge's curve (Hyperbola) does not resolve";
+        assert!(error(&file, hyperbola).ends_with(&format!(" edge #78: {plain}")));
+        assert!(error(&two, hyperbola).ends_with(&format!(" edge #21: {plain}")));
+        for (degree, poles, knots) in [
+            (2, 7, "(3,4,3),(0.,1.,2.)"),
+            (2, 7, "(3,2,5),(0.,1.,2.)"),
+            (2, 7, "(3,2,2,3),(0.,2.,1.,3.)"),
+            (5, 5, "(5,5),(0.,1.)"),
+        ] {
+            let poles = vec!["#82"; poles].join(",");
+            let why = error(
+                &file,
+                &format!(
+                    "B_SPLINE_CURVE_WITH_KNOTS('',{degree},({poles}),.UNSPECIFIED.,.T.,.F.,{knots},.UNSPECIFIED.)"
+                ),
+            );
+            assert!(why.contains(" edge #78: a closed edge's curve"), "{why}");
+            assert!(why.ends_with("a degree that can't be used"), "{why}");
         }
     }
 
