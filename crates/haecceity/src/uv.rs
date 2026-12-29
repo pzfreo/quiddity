@@ -1359,7 +1359,9 @@ impl Part {
             if !periodic {
                 continue;
             }
-            if wound || seam_value.is_some() || range[hi] - range[lo] > TAU - 1e-9 {
+            // (No edge told a range at all: a cap so thin that its whole seam lies at the pole.)
+            let untold = range[lo] > range[hi];
+            if wound || seam_value.is_some() || untold || range[hi] - range[lo] > TAU - 1e-9 {
                 let start = seam_value.unwrap_or(0.0);
                 range[lo] = start;
                 range[hi] = start + TAU;

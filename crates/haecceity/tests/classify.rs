@@ -5,7 +5,7 @@
 mod common;
 
 use haecceity::classify::{Classifier, State};
-use haecceity::geom::Bounds;
+use haecceity::geom::{Bounds, Surface};
 use haecceity::hlr::{View, project};
 use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
@@ -356,17 +356,17 @@ fn a_face_between_its_poles_has_its_whole_range() {
             assert!(domain.contains(u, v), "{u} {v}");
         }
     }
-    // A cap so thin that all of its seam lies beside the pole.
-    let cap =
-        read_step_file(&dir.join("../../tests/fixtures/brep-conformance/thin_sphere_cap.step.gz"))
-            .unwrap();
-    for f in (0..cap.faces.len()).filter(|&f| cap.faces[f].loops.iter().all(|l| l.edges.len() > 1))
-    {
-        let (u0, u1, v0, v1) = cap.uv_bounds(f).unwrap();
-        assert!(
-            u1 - u0 > 0.0 && v1 - v0 > 0.0 && u1 - u0 <= tau + 1e-9,
-            "{f}"
-        );
+    // Caps so thin that all of the seam lies beside the pole, one in a file of six decimals.
+    for cap in [
+        read("../../tests/fixtures/brep-conformance/thin_sphere_cap.step.gz"),
+        read("tests/fixtures/spindles/thin_cap_6_decimals.step"),
+    ] {
+        let round = |f: &usize| matches!(cap.faces[*f].surface, Surface::Sphere { .. });
+        for f in (0..cap.faces.len()).filter(round) {
+            let (u0, u1, v0, v1) = cap.uv_bounds(f).unwrap();
+            assert!((u1 - u0 - tau).abs() < 1e-9, "{u0} {u1}");
+            assert!(v1 > v0 && v1 - v0 < 0.1, "{v0} {v1}");
+        }
     }
     for ball in &balls {
         let radius = 0.5 * ball.bounds().max_extent();
