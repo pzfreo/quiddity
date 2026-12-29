@@ -1534,11 +1534,13 @@ impl Part {
                 continue;
             }
             let samples = &self.edges[e].samples;
-            // Not at a pole, where u means nothing: a sphere's seam starts at one.
-            let place = |&p: &V3| {
-                (f.surface.parameters(p, None)).filter(|q| f.surface.singular_v(q.1).is_none())
-            };
-            let Some((u0, v0)) = samples.iter().find_map(place) else {
+            // At a pole or an apex u means nothing: from its other end, or, from pole to pole,
+            // from a quarter of the way.
+            let n = samples.len();
+            let place = |i: usize| f.surface.parameters(samples[i], None);
+            let clear = |&i: &usize| place(i).is_some_and(|q| f.surface.singular_v(q.1).is_none());
+            let at = [0, n - 1, n / 4].into_iter().find(clear).unwrap_or(0);
+            let Some((u0, v0)) = place(at) else {
                 continue;
             };
             let mid = samples[samples.len() / 2];
