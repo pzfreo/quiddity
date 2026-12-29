@@ -342,14 +342,16 @@ impl Shape {
 
     /// The plane through the line along which two walls touch, at right angles to both (R3).
     /// `Some(None)` where they don't, `None` where they nearly do.
-    fn touch(&self, other: &Self, reach: f64) -> Option<Option<Self>> {
+    fn touch(&self, other: &Self, about: V3, reach: f64) -> Option<Option<Self>> {
+        // Frames can begin far off: the point of an axis nearest to *about* tells.
+        let near = |f: Frame| add(f.origin, scale(f.z, dot(sub(about, f.origin), f.z)));
         let (origin, z, gap, sine) = match (*self, *other) {
             (Self::Flat(p), Self::Round(c, r)) | (Self::Round(c, r), Self::Flat(p)) => {
-                let h = dot(sub(c.origin, p.origin), p.z);
-                (c.origin, cross(p.z, c.z), h.abs() - r, dot(p.z, c.z).abs())
+                let h = dot(sub(near(c), p.origin), p.z);
+                (near(c), cross(p.z, c.z), h.abs() - r, dot(p.z, c.z).abs())
             }
             (Self::Round(a, r), Self::Round(b, s)) => {
-                let d = sub(b.origin, a.origin);
+                let d = sub(near(b), near(a));
                 let d = sub(d, scale(a.z, dot(d, a.z)));
                 let far = norm(d);
                 let (outer, inner) = (far - (r + s), far - (r - s).abs());
@@ -358,14 +360,20 @@ impl Shape {
                 } else {
                     inner
                 };
-                (a.origin, cross(d, a.z), gap, norm(cross(a.z, b.z)))
+                (near(a), cross(d, a.z), gap, norm(cross(a.z, b.z)))
             }
             (Self::Flat(_), Self::Flat(_)) => return Some(None),
         };
         if gap.abs() > 1e-5 || sine > 1e-3 {
             return Some(None);
         }
-        (gap.abs() + sine * reach <= LYING.0).then(|| Self::plane(origin, z))
+        // A tilted cylinder's side is off by a little more, its radius times 1 - cos.
+        let bent = [self, other]
+            .map(|s| s.radius())
+            .into_iter()
+            .filter(|r| r.is_finite());
+        let bent = 0.5 * sine * sine * bent.fold(0., f64::max);
+        (gap.abs() + sine * reach + bent <= LYING.0).then(|| Self::plane(origin, z))
     }
 
     /// Whether a segment stays on one side of the surface, further off than *by* all along.
@@ -472,7 +480,8 @@ impl Shape {
             (Self::Round(a, r), Self::Round(b, s)) => {
                 let on = add(a.origin, scale(a.z, dot(sub(about, a.origin), a.z)));
                 let off = norm(across(sub(on, b.origin), b.z));
-                norm(cross(a.z, b.z)) * reach + off + (r - s).abs()
+                let sine = norm(cross(a.z, b.z));
+                sine * reach + off + (r - s).abs() + 0.5 * sine * sine * r.max(s)
             }
             _ => return false,
         };
@@ -777,7 +786,7 @@ impl<'a> Body<'a> {
     /// be convex or to be touch lines (section 4 c, C2).
     fn book_edges(&mut self) -> Option<()> {
         let part = self.rays.part;
-        let reach = self.region.diagonal();
+        let (about, reach) = (self.region.centre(), self.region.diagonal());
         let mut edges: Vec<usize> = (self.near.iter())
             .flat_map(|n| part.face_edges(n.face))
             .collect();
@@ -802,10 +811,10 @@ impl<'a> Body<'a> {
             };
             let of = |f: usize| Shape::of(&part.faces[f].surface).filter(Shape::fits);
             let (one, two) = (of(f)?, of(g)?);
-            let smooth = if one.same(&two, edge.start, reach, LYING.0) {
+            let smooth = if one.same(&two, about, reach, LYING.0) {
                 Some(one.split(edge)?)
             } else {
-                one.touch(&two, reach)?
+                one.touch(&two, about, reach)?
             };
             let (places, lengths) = self.places(e);
             if let Some(shape) = smooth {
@@ -1219,7 +1228,7 @@ impl<'a> Cut<'a> {
                     // A face split along an edge: the neighbour runs on in the same surface.
                     let shape = on.split(edge)?;
                     (shape, stray(part, e, &shape), true)
-                } else if let Some(plane) = on.touch(&s, reach)? {
+                } else if let Some(plane) = on.touch(&s, about, reach)? {
                     // R5 a: the edge against the touch line itself.
                     (plane, stray(part, e, &plane), true)
                 } else {
@@ -2327,6 +2336,51 @@ mod tests {
             (true, false)
         );
         assert!(whole(&spline).is_none() && !proved(&spline));
+    }
+
+    /// How far two walls miss each other counts where they are looked at, not where their frames
+    /// begin (R3).
+    #[test]
+    fn a_touch_line_is_told_in_the_region() {
+        let flat = Shape::plane([0.; 3], [0., 0., 1.]).unwrap();
+        let round = |start: f64, tilt: f64, up: f64, r: f64| {
+            let z = unit([1., 0., tilt]).unwrap();
+            let x = unit(cross([0., 1., 0.], z)).unwrap();
+            Shape::Round(Frame::new([start, 0., up], x, cross(z, x), z), r)
+        };
+        let (about, reach) = ([0., 0., 1.], 10.);
+        let touch = |a: Shape, b: Shape| a.touch(&b, about, reach).map(|t| t.is_some());
+        // The frame begins 1,000 mm off. Tilted by 9e-10 it misses by 9e-7 mm here.
+        for (tilt, want) in [(0., Some(true)), (9e-10, None)] {
+            let rod = round(-1e3, tilt, 5., 5.);
+            assert_eq!((touch(flat, rod), touch(rod, flat)), (want, want));
+            let other = round(0., 0., -3., 3.);
+            assert_eq!((touch(other, rod), touch(rod, other)), (want, want));
+        }
+        // It misses by 0.9 mm there, and touches here.
+        let rod = round(-1e3, 9e-4, 4.1, 5.);
+        assert_eq!(touch(flat, rod), None);
+        let rod = round(-1e3, 1e-10, 5. - 1e-7, 5.);
+        assert_eq!(touch(flat, rod), Some(true));
+        // A radius so large that its side is off by 2e-8 mm at a tilt that moves it by 6e-9.
+        let vast = round(0., 6.4e-7, 1e5, 1e5);
+        assert!(flat.touch(&vast, [0.; 3], 0.01).is_none());
+        assert!(!vast.same(&round(0., 0., 1e5, 1e5), [0., 0., 1e5], 0.01, LYING.0));
+        // The same for a whole pair of solids: all cylinders of the plate and its tab.
+        let part = fixture("touching/tab_in_a_slot.step.gz");
+        let far = |tilt: f64| {
+            let mut part = part.fresh_copy();
+            for face in &mut part.faces {
+                if let Surface::Cylinder { frame, .. } = &mut face.surface {
+                    frame.origin = add(frame.origin, scale(frame.z, -1e3));
+                    frame.z = unit(add(frame.z, scale(frame.x, tilt))).unwrap();
+                    frame.x = unit(cross(frame.y, frame.z)).unwrap();
+                }
+            }
+            let probe = Probe::Solid(RayCaster::for_solid(&part, 1));
+            apart(&Classifier::for_solid(&part, 0), &probe)
+        };
+        assert_eq!((far(0.), far(9e-10)), (true, false));
     }
 
     /// Two walls of one solid that lie on each other show both of its sides (U1).
