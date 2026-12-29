@@ -3168,6 +3168,8 @@ impl Part {
             // too, even where the file gives every edge's curve.
             if (mass.terms.is_none() || mass.refused)
                 && !work_exhausted()
+                // No face is open to both: the first takes B-spline and Bézier faces of four
+                // edges, the second only faces the file calls a revolution, of two.
                 && let Some((region, dir, strip)) = self
                     .fallback_patch(face)
                     .map(|(dir, strip)| (Rectangle::FullPatch, dir, strip))
