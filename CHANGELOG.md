@@ -4,7 +4,18 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.6 (2026-12-29)
+
+**For users of 0.7.5.** Volumes that were missing, and a crash fixed.
+
+- **What you must do.** Nothing, unless a program of yours reads `refusals[].entity` in assembly manifests: for a closed edge that can't be read it is now the edge's number, not the product definition's. No format and no function has changed. Manifests written by 0.7.5 must be made again, as after every release.
+- **What you gain.**
+  - A file with malformed B-spline knots no longer stops the reader.
+  - Some solids with spline faces have their volume and area again, as in 0.7.3.
+  - `common_volume` answers more often for two solids with cylinders in different directions, above all where they only touch: a tab in a slot, a tube end on a tube.
+- **What you lose.** Where a file's B-spline knots are malformed, an edge or face that was silently read wrong is now listed as unresolved. With such knots on a closed edge the whole file is refused; 0.7.5 read some of these files in part. `quiddity manifest` refuses only the product.
+- **What is still missing.** Two solids that touch at cones, spheres, tori or spline faces often get no shared volume. No answer means not known, never zero.
+- **Time.** Recognition of six large parts takes 0.2 to 0.4% more instructions; one small stepped shaft takes 46% more, 0.9 instead of 0.6 billion. A question about two solids can take longer than before if 0.7.5 had no answer to it: up to about 6 s for the proof that they only touch, and up to about 10 s where many curved faces cross. Two pairs in a motorcycle shock absorber go from almost nothing to 60 and 73 billion instructions, about 3.5 s, and still have no answer.
 
 - **haecceity: malformed B-spline knots no longer stop the reader (For #947).**
   - **Crash before:** an end knot repeated more than degree + 1 times stopped the whole read with a panic. So did some valid splines, whose domain ends inside the knot vector on a repeated knot; those are now evaluated.
@@ -17,7 +28,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: a spline face keeps its area where an edge differs from it in the last digits (For #959).** Since 0.7.4, a face with very narrow knot spans had no area, and its solid no volume, if an edge's poles differed from the surface's own side by as little as 2e-15 mm. Differences of round-off in a spline edge's poles, weights or ends no longer count.
 - **haecceity: `common_volume` answers both ways round (For #954).** For two solids it could give a volume when asked one way and `None` with the two changed over. After a `None` it now asks the other way itself, if both solids are whole, have a known volume and are on average thicker than 0.0001 mm. Answers given before don't change. A question that still has no answer can take longer.
 - **haecceity: a spline face keeps its area where the file writes one of its edges as a curve of its own (For #959).** Since 0.7.4, a face with very narrow knot spans had no area, and its solid no volume, if one edge had other knots than the face's own side there, though it ran only 2e-9 to 4e-9 mm beside it. Such an edge now counts as the side if the strip between the two is proved to be at most 1e-8 mm wide on average, in every piece, and at most 1e-8 of the face's area. One edge per face. Only faces that had no area before are measured this way.
-- **haecceity: `common_volume` proves that many solids which only touch share nothing (For #954).** 0.7.5 often gave `None` for two solids with cylinders in different directions that touch in several places, such as a tab in a slot or a tube end on a tube. Many now get 0; all faces near both must be flat or cylindrical. It is a proof, not a sample: where it can't be shown, the answer stays `None`. Such a 0 means that what they share is at most 2e-6 mm thick, measured at right angles from their faces: on 1 dm² of contact that can be 0.02 mm³. Beside edges it can hide less than 1e-8 of the smaller solid and 1e-3 mm³ more. Faces that lie on each other must do so to about 1e-7 mm, so parts turned out of the axes and written with 6 or 7 decimals may stay `None`. All this holds for the proof only, not for the older answer 0 where the solids' boxes don't meet: that goes by points on the edges and can miss an overlap up to about 2e-4 mm deep for each solid with spline edges, more where edges lie off their faces.
+- **haecceity: `common_volume` proves that many solids which only touch share nothing (For #954).** 0.7.5 often gave `None` for two solids with cylinders in different directions that touch in several places, such as a tab in a slot or a tube end on a tube. Many now get 0; all faces near both must be flat or cylindrical. It is a proof, not a sample: where it can't be shown, the answer stays `None`. A question that ends without an answer can take up to about 6 s more. Such a 0 means that what they share is at most 2e-6 mm thick, measured at right angles from their faces: on 1 dm² of contact that can be 0.02 mm³. Beside edges it can hide less than 1e-8 of the smaller solid and 1e-3 mm³ more. Faces that lie on each other must do so to about 1e-7 mm, so parts turned out of the axes and written with 6 or 7 decimals may stay `None`. All this holds for the proof only, not for the older answer 0 where the solids' boxes don't meet: that goes by points on the edges and can miss an overlap up to about 2e-4 mm deep for each solid with spline edges, more where edges lie off their faces.
 
 ## 0.7.5 (2026-12-28)
 
