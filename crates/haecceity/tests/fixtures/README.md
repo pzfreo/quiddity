@@ -187,7 +187,6 @@ third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along 
 its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
 coordinates' round-off times its area allows, so the solid is refused.
 
-
 ## Seam-only ball (#623)
 
 `seam_ball.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
@@ -750,6 +749,10 @@ its seam ends a little beside the poles. `half_ball_two_decimals.step`,
 `tiny_ball_with_a_bore_one_decimal.step.gz` and `tiny_ball_with_a_bore_one_decimal_2.step.gz` are from
 the same script: half a ball of radius 3.06 mm, points and directions at 2 decimals, and two balls of
 radius 0.05 mm with a bore, points at 1 decimal, where an edge has collapsed onto the centre.
+
+`closed_tube.step` and `turned_bulb.step`: original STEP fixtures under Apache-2.0, made by a script
+with Open CASCADE for #994: a loft through three closed splines, about 20 mm across, and a spline
+turned round an axis it doesn't meet, about 25 mm high.
 
 `turned_tip.step`, `turned_tip_six_decimals.step`, `turned_lens_six_decimals.step`,
 `turned_lobe_six_decimals.step` and `drilled_lens.step.gz`: original STEP fixtures under Apache-2.0,

@@ -6,6 +6,20 @@
 //! both ways has the face on both its sides, so the points along it are on the face. From them the
 //! edges used once decide the rest, by how many of them lie between.
 //!
+//! The rules:
+//! 1. Only a turned spline face with an edge used both ways. Any other keeps its outline's reading.
+//! 2. Where the profile comes near its axis ([`TOUCH`], [`TOUCH_SHARE`]) the surface falls apart into
+//!    parts: a file's few decimals leave a small ring there instead of a point.
+//! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
+//! 4. From there the edges used once are counted: past an odd number of them a point is off the face.
+//! 5. A part with neither seam nor edge isn't of the face.
+//! 6. A part with edges and no seam tells nothing: the outline is read.
+//! 7. So it is where two places beside a seam contradict each other.
+//! 8. A sample found at the wrong end of the turn is looked for from the other side. If that fails, one
+//!    of a seam is left out; for one of an edge used once the outline is read.
+//! 9. Places of a seam within [`CLEAR`] of an edge used once or of the axis are left out.
+//! 10. At the axis the angle is noise: an edge runs straight in and straight out.
+//!
 //! Only for what a face holds. Its area, outline and mesh have rules of their own for such points.
 
 use super::brep::Part;
