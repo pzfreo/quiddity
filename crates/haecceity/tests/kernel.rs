@@ -1113,3 +1113,281 @@ fn drawn_faces_are_the_solids_faces() {
     assert!(!want.is_empty());
     assert_eq!(haecceity::hlr::drawn_faces(&part), want);
 }
+
+/// Issue #982: beside a tip or a pole the side of an edge that runs into it was read wrong. The
+/// edge has no angle of its own there, and was given that of the point asked about, so that rays
+/// missed the face. Points a few micrometres from a tip or pole were on the wrong side.
+#[test]
+fn points_beside_a_tip_or_a_pole_lie_on_their_side() {
+    use haecceity::geom::{Surface, add, scale};
+    let read = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        read_step_file(&dir.join(name)).unwrap()
+    };
+    let cone = read("sharp_cone.step");
+    let solid = Classifier::new(&cone);
+    let mut tips = 0;
+    for face in &cone.faces {
+        if let Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } = &face.surface
+        {
+            tips += 1;
+            let tip = add(frame.origin, scale(frame.z, -radius / semi_angle.tan()));
+            for up in [0.0005, 0.001, 0.002, 0.005, 0.01] {
+                let p = add(tip, scale(frame.z, up));
+                assert_eq!(solid.classify(p), State::In, "{up} mm inside the tip");
+                assert_eq!(solid.explain(p), [Some(1); 7], "{up} mm inside the tip");
+            }
+        }
+    }
+    assert_eq!(tips, 1);
+    // A whole ball, and a quarter of one: from its first cut on, a quarter turn about its axis.
+    for (name, turn) in [("leaning_ball.step", 1.0), ("quarter_ball.step", 0.25)] {
+        let ball = read(name);
+        let solid = Classifier::new(&ball);
+        let mut poles = 0;
+        for face in &ball.faces {
+            let Surface::Sphere { frame, radius } = &face.surface else {
+                continue;
+            };
+            poles += 2;
+            for k in 0..3000 {
+                let u = (0.001 + 0.999 * f64::from(k) / 3000.0) * std::f64::consts::TAU;
+                let from_cut = (4.0 * u / std::f64::consts::TAU).fract();
+                if turn < 1.0 && !(0.02..0.98).contains(&from_cut) {
+                    continue;
+                }
+                let lean = [0.0005, 0.01, 0.03][k as usize % 3] / radius;
+                let up = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let round = add(scale(frame.x, u.cos()), scale(frame.y, u.sin()));
+                let dir = add(scale(frame.z, up * lean.cos()), scale(round, lean.sin()));
+                for (off, inside) in [(2e-4, false), (-2e-4, true)] {
+                    let p = add(frame.origin, scale(dir, radius + off));
+                    let right = if inside && u < turn * std::f64::consts::TAU {
+                        State::In
+                    } else {
+                        State::Out
+                    };
+                    assert_eq!(solid.classify(p), right, "{name} {k} {off}");
+                }
+            }
+        }
+        assert_eq!(poles, 2, "{name}");
+    }
+}
+
+/// Issues #982 and #981: an edge that passes a ball's pole a little to one side, or goes through it
+/// other than along a meridian. In longitude such an edge swings from sample to sample, and the
+/// face was read on the wrong side of it: near the pole, or (`ball_beside_rod`) as a whole.
+#[test]
+fn a_ball_cut_close_to_its_pole_keeps_its_side_of_the_cut() {
+    use haecceity::geom::{Surface, V3, add, dist, dot, norm, scale, sub};
+    for name in [
+        "ball_cut_beside_its_pole.step.gz",
+        "ball_piece_beside_its_pole.step.gz",
+        "ball_cut_through_its_pole.step.gz",
+        "ball_beside_rod.step.gz",
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let part = read_step_file(&dir.join(name)).unwrap();
+        // Each solid is convex: what lies within all its surfaces.
+        let mut ball = None;
+        for face in &part.faces {
+            if let Surface::Sphere { frame, radius } = face.surface {
+                ball = Some((frame, radius));
+            }
+        }
+        let (frame, radius) = ball.expect("a ball");
+        let depth = |p: V3| {
+            let within = part.faces.iter().map(|face| match &face.surface {
+                Surface::Sphere { frame, radius } => radius - dist(p, frame.origin),
+                Surface::Plane { frame } => {
+                    let under = -dot(sub(p, frame.origin), frame.z);
+                    if face.reversed { -under } else { under }
+                }
+                Surface::Cylinder { frame, radius } => {
+                    let [x, y, _] = frame.to_local(p);
+                    radius - x.hypot(y)
+                }
+                _ => panic!("{name}: another surface"),
+            });
+            let within: Vec<f64> = within.collect();
+            let nearest = within.iter().map(|d| d.abs()).fold(f64::INFINITY, f64::min);
+            (within.into_iter().fold(f64::INFINITY, f64::min), nearest)
+        };
+        let solid = Classifier::new(&part);
+        let mut seed = 17_u64;
+        let mut random = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as f64 / (1_u64 << 30) as f64 - 1.0
+        };
+        let (mut asked, mut inside) = (0, 0);
+        for k in 0..4000 {
+            let pole = scale(frame.z, if k % 2 == 0 { radius } else { -radius });
+            let far = [1e-3, 1e-2, 0.1][k % 3];
+            let round = [far * random(), far * random(), far * random()];
+            let on = add(pole, round);
+            let off = 1.0 + 3e-4 * random() / radius;
+            let p = add(frame.origin, scale(on, off * radius / norm(on)));
+            let (within, nearest) = depth(p);
+            if nearest < 3e-6 {
+                continue;
+            }
+            asked += 1;
+            inside += usize::from(within > 0.0);
+            let right = if within > 0.0 { State::In } else { State::Out };
+            assert_eq!(solid.classify(p), right, "{name}: {p:?}");
+        }
+        assert!(asked > 3500 && inside > 500, "{name}: {asked}, {inside}");
+    }
+}
+
+/// Issue #982: the rim of a cone cut off 0.0001 mm below its tip is smaller than the reach within
+/// which an edge's chords are corrected, and the correction looked right across it.
+#[test]
+fn a_cone_cut_just_below_its_tip_keeps_its_tiny_rim() {
+    use haecceity::geom::{Surface, add, dot, scale, sub};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let part = read_step_file(&dir.join("cone_cut_below_its_tip.step.gz")).unwrap();
+    let solid = Classifier::new(&part);
+    let (mut side, mut ends) = (None, Vec::new());
+    for face in &part.faces {
+        match &face.surface {
+            Surface::Cone {
+                frame,
+                radius,
+                semi_angle,
+            } => side = Some((*frame, *radius, *semi_angle)),
+            Surface::Plane { frame } => {
+                let out = if face.reversed { -1.0 } else { 1.0 };
+                ends.push((frame.origin, scale(frame.z, out)));
+            }
+            _ => panic!("another surface"),
+        }
+    }
+    let (frame, radius, slope) = side.expect("a cone");
+    assert_eq!(ends.len(), 2);
+    let tip = add(frame.origin, scale(frame.z, -radius / slope.tan()));
+    let (mut asked, mut inside) = (0, 0);
+    for k in 0..4000 {
+        let turn = 2.399_963 * f64::from(k);
+        let (across, up) = (f64::from(k % 40) * 1e-5, f64::from(k % 97) * 1e-5 - 3e-4);
+        let round = add(scale(frame.x, turn.cos()), scale(frame.y, turn.sin()));
+        let p = add(
+            tip,
+            add(scale(round, across), scale(frame.z, up * slope.signum())),
+        );
+        let [x, y, z] = frame.to_local(p);
+        let depths = ends.iter().map(|&(o, n)| -dot(sub(p, o), n));
+        let depths = depths.chain([(radius + z * slope.tan() - x.hypot(y)) * slope.cos()]);
+        let depths: Vec<f64> = depths.collect();
+        if depths.iter().any(|d| d.abs() < 3e-6) {
+            continue;
+        }
+        asked += 1;
+        let right = if depths.iter().all(|&d| d > 0.0) {
+            inside += 1;
+            State::In
+        } else {
+            State::Out
+        };
+        assert_eq!(solid.classify(p), right, "{p:?}");
+    }
+    assert!(asked > 3000 && inside > 500, "{asked}, {inside}");
+}
+
+/// Few decimals leave a ball's seam ending a little beside its poles. Its angle there is noise, and
+/// followed as if it passed the pole on one side, it read the whole ball as empty.
+#[test]
+fn a_seam_that_ends_a_little_beside_the_pole_ends_at_it() {
+    use haecceity::geom::{Surface, add, dot, norm, sub};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let part = read_step_file(&dir.join("ball_with_a_flat_five_decimals.step")).unwrap();
+    let solid = Classifier::new(&part);
+    let (mut ball, mut flat) = (None, None);
+    for face in &part.faces {
+        match &face.surface {
+            Surface::Sphere { frame, radius } => ball = Some((frame.origin, *radius)),
+            Surface::Plane { frame } => flat = Some((frame.origin, frame.z, face.reversed)),
+            _ => panic!("another surface"),
+        }
+    }
+    let ((centre, radius), (on, z, reversed)) = (ball.unwrap(), flat.unwrap());
+    let mut inside = 0;
+    for i in 0..11 {
+        for j in 0..11 {
+            for k in 0..11 {
+                let p = [i, j, k].map(|n: i32| (f64::from(n) - 5.0) * 0.21 * radius);
+                let above = dot(sub(add(centre, p), on), z) * if reversed { -1.0 } else { 1.0 };
+                let depth = (radius - norm(p)).min(-above);
+                if depth.abs() < 0.01 * radius {
+                    continue;
+                }
+                inside += usize::from(depth > 0.0);
+                let right = if depth > 0.0 { State::In } else { State::Out };
+                assert_eq!(solid.classify(add(centre, p)), right, "{p:?}");
+            }
+        }
+    }
+    assert!(inside > 300, "{inside}");
+}
+
+/// Files with too few decimals to tell on which side an edge passes a pole keep the outline of the
+/// samples. Followed round the pole all the same, the half ball was read as its other half, and the
+/// two tiny balls, an edge of theirs rounded onto the centre, never came to an end.
+#[test]
+fn an_edge_that_strays_is_not_followed_round_a_pole() {
+    use haecceity::geom::{Surface, add, dot, norm, scale, sub};
+    let read = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        read_step_file(&dir.join(name)).unwrap()
+    };
+    let part = read("half_ball_two_decimals.step");
+    let solid = Classifier::new(&part);
+    let (mut ball, mut flat) = (None, None);
+    for face in &part.faces {
+        match &face.surface {
+            Surface::Sphere { frame, radius } => ball = Some((frame.origin, *radius)),
+            Surface::Plane { frame } => flat = Some((frame.z, face.reversed)),
+            _ => panic!("another surface"),
+        }
+    }
+    let ((centre, radius), (z, reversed)) = (ball.unwrap(), flat.unwrap());
+    let out = scale(z, if reversed { -1.0 } else { 1.0 });
+    let mut asked = [0, 0];
+    for i in -5..=5 {
+        for j in -5..=5 {
+            for k in -5..=5 {
+                let p = [i, j, k].map(|n: i32| 0.21 * radius * f64::from(n));
+                // Well away from the ball's skin and from the flat, against two decimals.
+                let (depth, below) = (radius - norm(p), -dot(p, out));
+                if depth.abs() < 0.05 * radius || below.abs() < 0.05 * radius {
+                    continue;
+                }
+                let inside = depth > 0.0 && below > 0.0;
+                asked[usize::from(inside)] += 1;
+                let right = if inside { State::In } else { State::Out };
+                assert_eq!(solid.classify(add(centre, p)), right, "{p:?}");
+            }
+        }
+    }
+    assert!(asked[0] > 500 && asked[1] > 100, "{asked:?}");
+    for name in [
+        "tiny_ball_with_a_bore_one_decimal.step.gz",
+        "tiny_ball_with_a_bore_one_decimal_2.step.gz",
+    ] {
+        let part = read(name);
+        let solid = Classifier::new(&part);
+        let bounds = part.bounds();
+        let across = sub(bounds.max, bounds.min);
+        for k in 0..27 {
+            let at = [k % 3, k / 3 % 3, k / 9].map(|n: i32| 0.5 * f64::from(n));
+            solid.classify([0, 1, 2].map(|c| bounds.min[c] + at[c] * across[c]));
+        }
+    }
+}

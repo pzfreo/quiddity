@@ -51,6 +51,7 @@ mod orientation;
 pub mod overlap;
 pub mod p21;
 pub mod pmi;
+mod poles;
 pub mod poly;
 pub mod py;
 pub mod rays;
