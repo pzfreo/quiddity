@@ -23,7 +23,7 @@ use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, Surface, V3};
 use crate::kernel::py;
 use crate::kernel::rays::RayCaster;
-use crate::kernel::volume::{Probe, common_volume};
+use crate::kernel::volume::{Probe, common_volume_despite_unread_faces as common_volume};
 
 /// One roof plane as the end surface reads it: the height over the frame origin and the
 /// gradient across the section (`PlaneTerm`).

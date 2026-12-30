@@ -19,7 +19,7 @@ use crate::kernel::classify::Classifier;
 use crate::kernel::geom::{Bounds, V3};
 use crate::kernel::rays::RayCaster;
 use crate::kernel::sweep::extrude_face;
-use crate::kernel::volume::{Probe, common_volume, probe_volume};
+use crate::kernel::volume::{Probe, common_volume_despite_unread_faces as common_volume, probe_volume};
 
 /// A closed inward-facing boundary component of a solid, independent of air sampling.
 pub(super) struct SealedVoidShell {

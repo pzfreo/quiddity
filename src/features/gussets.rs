@@ -20,7 +20,9 @@ use super::policy::length_tol;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{self, Curve, Surface, V3};
 use crate::kernel::py;
-use crate::kernel::volume::{Prism, PrismEdge, Probe, common_volume, probe_volume};
+use crate::kernel::volume::{
+    Prism, PrismEdge, Probe, common_volume_despite_unread_faces as common_volume, probe_volume,
+};
 
 const AXES: [char; 3] = ['x', 'y', 'z'];
 
