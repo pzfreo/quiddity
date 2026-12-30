@@ -1046,10 +1046,16 @@ impl<'a> RayCaster<'a> {
         let part = self.part;
         let surface = &part.faces[i].surface;
         let exact = surface.chart().is_none();
-        let domain = part.classification_domain(i);
         let uv = uv.or_else(|| surface.parameters(q, None));
-        let mut inside = domain.is_some_and(|d| uv.is_some_and(|(u, v)| d.contains(u, v)));
+        let (mut inside, view) = uv.map_or((false, None), |uv| part.face_holds(i, uv, q));
         let (mut on_edge, mut in_band) = (false, None);
+        // Beside a pole, seen along the axis, an edge that strays less than its chords may still
+        // has two sides.
+        let sided = if view.is_some() {
+            CHORD_TOLERANCE
+        } else {
+            COORD_FLOOR
+        };
         // Each edge whose curve passes within reach of the point between its ends: the edge,
         // its nearest point and the reach.
         let mut near: Vec<(usize, V3, f64)> = Vec::new();
@@ -1084,20 +1090,40 @@ impl<'a> RayCaster<'a> {
             // Nearer an end than the point is to the curve, the sliver is too thin to hold it.
             let clear_of_ends = between_ends
                 && (edge.is_closed() || geom::dist(c, edge.start).min(geom::dist(c, edge.end)) > d);
-            if exact && d <= reach && clear_of_ends && deviation <= COORD_FLOOR {
+            if exact && d <= reach && clear_of_ends && deviation <= sided {
                 near.push((e, c, reach));
             }
         }
         if let Some(uv) = uv {
+            let (pu, pv) = surface.periodic();
+            let turned = |p: V3| {
+                surface.parameters(p, Some(uv)).map(|(u, v)| {
+                    (
+                        if pu { geom::nearest_turn(u, uv.0) } else { u },
+                        if pv { geom::nearest_turn(v, uv.1) } else { v },
+                    )
+                })
+            };
             for &(e, c, reach) in &near {
+                // Beside a pole the boundary is read along the axis, without its seams.
+                let seam = || {
+                    let uses = part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
+                    uses.filter(|&&(k, _)| k == e).count() > 1
+                };
+                if let Some(view) = view {
+                    if !seam() && view.misplaces(e, q, c, reach) {
+                        inside = !inside;
+                    }
+                    continue;
+                }
                 if misplaces(
-                    surface,
+                    &turned,
                     q,
-                    uv,
                     &part.edges[e].samples,
                     &self.edge_runs[e],
                     c,
-                    reach,
+                    // Not right across an edge smaller than the reach, such as a tiny rim.
+                    reach.min(0.1 * self.edge_boxes[e].diagonal()),
                 ) {
                     inside = !inside;
                 }
@@ -1348,36 +1374,26 @@ pub(super) fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool, Option<usize>) {
     }
 }
 
-/// Whether an edge's polyline, in *surface*'s parameters as the trim test sees it, puts the
-/// point *q* (at parameters *uv*) on the other side of the edge from where its curve does: the
+/// Whether an edge's polyline, in the plane *at* the trim test sees it in, puts the point *q* on
+/// the other side of the edge from where its curve does: the
 /// way from *q* through *c*, the curve's nearest point, to *beyond* past it crosses the curve
 /// once, and must cross the polyline an odd number of times too. Only segments within the
 /// length of that way of *q* can cross it.
 fn misplaces(
-    surface: &Surface,
+    at: &dyn Fn(V3) -> Option<(f64, f64)>,
     q: V3,
-    uv: (f64, f64),
     samples: &[V3],
     runs: &[Bounds],
     c: V3,
     beyond: f64,
 ) -> bool {
-    let (pu, pv) = surface.periodic();
-    let at = |p: V3| {
-        surface.parameters(p, Some(uv)).map(|(u, v)| {
-            (
-                if pu { geom::nearest_turn(u, uv.0) } else { u },
-                if pv { geom::nearest_turn(v, uv.1) } else { v },
-            )
-        })
-    };
     let d = geom::dist(q, c);
     // On the curve to within rounding there is no side to read.
     if d <= 1e-10 {
         return false;
     }
     let end = geom::add(c, geom::scale(geom::sub(c, q), beyond / d));
-    let Some(e2) = at(end) else {
+    let (Some(uv), Some(e2)) = (at(q), at(end)) else {
         return false;
     };
     let way = (e2.0 - uv.0, e2.1 - uv.1);

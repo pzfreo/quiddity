@@ -395,6 +395,9 @@ pub(super) struct FaceCache {
     pub(super) uv_loops: OnceLock<Option<Vec<UvLoop>>>,
     pub(super) domain: OnceLock<Option<FaceDomain>>,
     pub(super) closed_domain: OnceLock<Option<Box<FaceDomain>>>,
+    pub(super) followed_domain: OnceLock<Option<Box<FaceDomain>>>,
+    /// The face seen along its axis beside each pole or apex ([`crate::poles`]).
+    pub(super) pole_views: OnceLock<Vec<crate::poles::PoleView>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
     // All potential holes, separately for projected and STEP boundaries.
@@ -1639,7 +1642,7 @@ impl Part {
         let direction = geom::unit(direction)?;
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
-        for point in self.face_extreme_points(face, &[direction], self.domain(face)) {
+        for point in self.face_extreme_points(face, &[direction], self.held_domain(face)) {
             let t = geom::dot(point, direction);
             if !t.is_finite() {
                 return None;
@@ -1652,7 +1655,7 @@ impl Part {
 
     fn compute_face_bounds(&self, face: usize) -> Bounds {
         let mut b = Bounds::empty();
-        for p in self.face_extreme_points(face, &AXES, self.domain(face)) {
+        for p in self.face_extreme_points(face, &AXES, self.held_domain(face)) {
             b.add(p);
         }
         b
@@ -1837,7 +1840,7 @@ impl Part {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         for &face in faces {
-            for p in self.face_extreme_points(face, &[d], self.domain(face)) {
+            for p in self.face_extreme_points(face, &[d], self.held_domain(face)) {
                 let s = geom::dot(p, d);
                 lo = lo.min(s);
                 hi = hi.max(s);

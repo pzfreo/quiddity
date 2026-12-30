@@ -728,3 +728,24 @@ The rods of `crossed_rods.step.gz`, of radius 5 and 3 mm at a right angle, are 1
 two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two
 pins; `cone` and `ball` have such a face near the crossing, `ball_elsewhere` has its ball away from
 it.
+
+`sharp_cone.step` and `leaning_ball.step` are the files of #982, written by PartUp: a cone that ends
+in a point and a whole ball, both leaning. `quarter_ball.step`: an original STEP fixture under
+Apache-2.0, made by a script with Open CASCADE for #982: a quarter of a ball of radius 10.7148 mm,
+cut along two meridians.
+
+`ball_cut_beside_its_pole.step.gz`, `ball_piece_beside_its_pole.step.gz` and
+`ball_cut_through_its_pole.step.gz`: original STEP fixtures under Apache-2.0, made by a script with
+Open CASCADE for #982: balls of radius 3 and 25 mm cut by a plane 0.01 and 0.001 mm beside the axis,
+and by one that leans 20 degrees and goes through the pole. `ball_beside_rod.step.gz` (#981) is
+brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case `booleans/overlap/ball-and-rod-off-axis`, file
+`ball-beside-rod-aac6c3c7be12ce8f.e51f413aca185837.step`, unchanged but compressed: what a ball of
+radius 2 and a cylinder of radius 3 mm share, whose wall passes 0.000001 mm beside both poles.
+`cone_cut_below_its_tip.step.gz`: an original STEP fixture under Apache-2.0, made by a script with
+Open CASCADE for #982: a cone cut off 0.0001 mm below its tip.
+`ball_with_a_flat_five_decimals.step`: an original STEP fixture under Apache-2.0, made by a script with
+Open CASCADE for #982: a ball of radius 10 mm with a flat, its numbers rounded to 5 decimals, so that
+its seam ends a little beside the poles. `half_ball_two_decimals.step`,
+`tiny_ball_with_a_bore_one_decimal.step.gz` and `tiny_ball_with_a_bore_one_decimal_2.step.gz` are from
+the same script: half a ball of radius 3.06 mm, points and directions at 2 decimals, and two balls of
+radius 0.05 mm with a bore, points at 1 decimal, where an edge has collapsed onto the centre.
