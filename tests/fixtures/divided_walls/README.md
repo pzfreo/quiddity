@@ -13,5 +13,7 @@ Synthetic, made with Open CASCADE; no customer geometry is used.
 - `stepped_pocket` (from the review of that change) is a 40 x 30 x 10 mm block with a five-sided pocket
   4 mm deep and a rectangular one, 3 mm deeper, in its floor. The deeper one's walls go on in walls of
   the upper one, which still has a floor of its own.
+- `pocket_in_pocket` (from the same review) is such a block with a 20 x 12 mm pocket 4 mm deep and one
+  of 10 x 12 mm, 3 mm deeper, in its floor, all walls divided several ways.
 
 The test is `walls_however_divided_are_one` in `src/features/slots.rs`.

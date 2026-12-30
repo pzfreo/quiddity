@@ -239,7 +239,7 @@ impl From<PassageError> for ReconcileError {
 #[non_exhaustive]
 pub struct Evidence {
     pub pocket_constituent: Vec<Vec<usize>>,
-    /// Per pocket, the other pieces of its divided walls, which it leaves out.
+    /// Per pocket, the pieces of its divided walls that it leaves out or doesn't reach the end of.
     pub pocket_wall_rests: Vec<Vec<usize>>,
     pub pocket_floor_fillets: Vec<Vec<usize>>,
     pub passage_compatibility: Vec<PassageCompatibilityView>,
@@ -273,13 +273,19 @@ impl Evidence {
             pocket_wall_rests: pockets
                 .iter()
                 .map(|o| {
-                    let walls = o.defining.iter();
-                    let whole: Faces = walls
-                        .flat_map(|&w| super::regions::coplanar_region(ctx.part, w))
+                    use super::recess_records::Recess;
+                    let (along, lo, hi) = (o.record.long_axis(), o.record.lo(), o.record.hi());
+                    let slack = 1e-3 * (hi - lo);
+                    let walls: Faces = (o.defining.iter())
+                        .map(|&w| super::regions::coplanar_region(ctx.part, w))
+                        .filter(|wall| wall.len() > 1)
+                        .flatten()
                         .collect();
-                    (whole.into_iter())
-                        .filter(|f| !o.defining.contains(f))
-                        .collect()
+                    let left_out = |f: &usize| {
+                        let (low, high) = super::graph::span(ctx.part, *f, along);
+                        !o.defining.contains(f) || low < lo - slack || high > hi + slack
+                    };
+                    walls.into_iter().filter(left_out).collect()
                 })
                 .collect(),
             pocket_floor_fillets: pockets
