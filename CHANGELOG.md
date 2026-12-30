@@ -6,7 +6,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
-- **The outside of a raised rim is no longer read as a pocket (For #977).** Where a rim or a tube stood on a face and had an opening in it, its outside walls could be read as a prismatic pocket, without a warning: whether they were depended on whether one test point fell in the opening. Now such a ring is left out if beside its walls the material lies inside and the air outside, and nowhere the other way round. On about 7,000 made-up parts all 928 false pockets are gone and no real one. Other records can take the false one's place, such as the step levels a plain pad has too.
+- **The outside of a raised rim is no longer read as a pocket (For #977).** Where a rim or a tube stood on a face of a solid and had an opening in it, its outside walls could be read as a prismatic pocket, without a warning: whether they were depended on whether one test point fell in the opening. Now such a ring is left out if beside its walls the material lies inside and the air outside, and nowhere the other way round. On about 7,000 made-up parts all 928 false pockets are gone and no real one. Other records can take the false one's place, such as the step levels a plain pad has too.
 
 - **Slots and pockets with divided walls are found (For #714).** Some CAD systems write one flat wall as several faces. Quiddity joined them only where straight, square cuts divided the wall in one direction.
   - **Wrong before, without a warning:** where the dividing edge was askew or a spline, or the wall was divided both ways, a slot could be missing, or read as channels or as pockets half as deep. A pocket with divided walls and floor was read as a prismatic pocket only.

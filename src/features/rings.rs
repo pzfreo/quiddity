@@ -99,9 +99,10 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
             if !is_void(ctx.classifier(), &section, axis, low, high) {
                 continue;
             }
-            // Asked of the walls' own solid: another one may lie against them.
+            // Asked of the walls' own solid: another one may lie against them. Walls of no solid
+            // tell nothing, and their ring stays.
             let own = part.faces[ring[0]].solid.map(|s| ctx.solid_classifier(s));
-            if is_outside(own.unwrap_or(ctx.classifier()), &section, axis, low, high) {
+            if own.is_some_and(|own| is_outside(own, &section, axis, low, high)) {
                 continue; // of a rim or a tube, whatever is cut into it (#977)
             }
             let cap_nodes = capped_ends(ctx, &ring, &members, axis, low, high);
