@@ -20,7 +20,7 @@ const STEPS: usize = 16;
 /// How far from every edge used once a point of a seam must lie to be gone by, as a share of the
 /// turn and of the profile.
 const CLEAR: f64 = 0.01;
-/// How far from its place on the surface a sample may lie, as a share of what counts as touching.
+/// How far from the place found for it on the surface a sample may lie, as a share of what counts as touching.
 const OFF: f64 = 0.1;
 /// How far beside a seam, as a share of the turn, the face is asked for.
 const BESIDE: f64 = 0.0037;
@@ -197,8 +197,8 @@ impl Part {
         };
         let mut seams: Vec<P> = Vec::new();
         for (lp, uv) in f.loops.iter().zip(self.uv_loops(face)?) {
-            for (points, from) in uv.points.windows(2).zip(uv.sources.windows(2)) {
-                let (Some((place, i)), Some((other, j))) = (from[0], from[1]) else {
+            for (points, sources) in uv.points.windows(2).zip(uv.sources.windows(2)) {
+                let (Some((place, i)), Some((other, j))) = (sources[0], sources[1]) else {
                     continue;
                 };
                 if place != other || i.abs_diff(j) != 1 {
@@ -208,18 +208,36 @@ impl Part {
                 let samples = &self.edges[e].samples;
                 let (mut a, mut b) = (read(points[0]), read(points[1]));
                 let ends = (at_pole(a, samples[i]), at_pole(b, samples[j]));
-                // Close to where the profile meets the axis a sample can be found on the part
-                // across it. It lies off the surface there, and tells nothing.
+                // A sample can be found at the wrong end of the turn, or, close to where the
+                // profile meets the axis, on the part across it. It lies off the surface there.
                 let off = |p: P, x: V3| geom::dist(point(p), x) > OFF * touch;
+                let settled = |p: P, x: V3, at_pole: bool| {
+                    if at_pole || !off(p, x) {
+                        return Some(p);
+                    }
+                    let other = (from + turn - (p.0 - from), p.1);
+                    let seeds = [Some(read(other)), None];
+                    let found = seeds
+                        .into_iter()
+                        .filter_map(|seed| f.surface.parameters(x, seed));
+                    found.map(read).find(|&p| !off(p, x))
+                };
+                let (Some(x), Some(y)) = (
+                    settled(a, samples[i], ends.0),
+                    settled(b, samples[j], ends.1),
+                ) else {
+                    if uses(e) > 1 {
+                        continue;
+                    }
+                    return None;
+                };
+                (a, b) = (x, y);
                 if uses(e) > 1 {
                     // Beside the seam, not on it: a rim begins and ends there, to within rounding.
-                    if !ends.0 && !off(a, samples[i]) {
+                    if !ends.0 {
                         seams.push((a.0 + BESIDE * turn, a.1));
                     }
                     continue;
-                }
-                if !ends.0 && off(a, samples[i]) || !ends.1 && off(b, samples[j]) {
-                    return None;
                 }
                 // At a pole the angle is noise: the edge runs straight in, and straight out.
                 match ends {
