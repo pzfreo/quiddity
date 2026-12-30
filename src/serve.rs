@@ -219,7 +219,19 @@ fn pmi_read_file(
 /// says so ([`is_unread_geometry`] finds it among other warnings). One warning, however many
 /// there are: how many, the first of them, and where all faces are listed.
 pub fn unread_geometry(path: &str, part: &Part) -> Option<String> {
-    unread(part).map(|which| format!("{path}: warning: {which}; results beside it can be wrong"))
+    let (faces, edges) = (part.unresolved_faces(), part.unresolved_edges());
+    let where_all = if faces.len().max(edges.len()) > TOLD {
+        "; `quiddity recognise` names them all"
+    } else {
+        ""
+    };
+    (!faces.is_empty() || !edges.is_empty()).then(|| {
+        format!(
+            "{path}: warning: {UNREAD} (faces {}, edges {}{where_all}); results beside it can be wrong",
+            listed(faces),
+            listed(edges)
+        )
+    })
 }
 
 /// Whether a warning is about geometry that did not resolve.
@@ -239,25 +251,13 @@ fn listed(all: &[usize]) -> String {
     }
 }
 
-fn unread(part: &Part) -> Option<String> {
-    let (faces, edges) = (part.unresolved_faces(), part.unresolved_edges());
-    let where_all = if faces.len() > TOLD {
-        "; `fingerprints` lists every such face, with the surface \"unresolved\""
-    } else {
-        ""
-    };
-    (!faces.is_empty() || !edges.is_empty()).then(|| {
-        format!(
-            "{UNREAD} (faces {}, edges {}{where_all})",
-            listed(faces),
-            listed(edges)
-        )
-    })
-}
-
 /// Diagnostics of what this run actually retained, rather than promising a family was dropped.
 fn trust_warning(path: &str, part: &Part, document: &RecognitionDocument) -> Option<String> {
-    let mut reasons: Vec<String> = unread(part).into_iter().collect();
+    let mut reasons = Vec::new();
+    let (faces, edges) = (part.unresolved_faces(), part.unresolved_edges());
+    if !faces.is_empty() || !edges.is_empty() {
+        reasons.push(format!("{UNREAD} (faces {faces:?}, edges {edges:?})"));
+    }
     if part.solids.is_empty() {
         reasons.push("no solid authority (shell geometry only)".into());
     } else {
