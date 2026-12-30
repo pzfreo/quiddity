@@ -360,6 +360,7 @@ mod tests {
                 vec![[2., 4., 2.]],
             ),
             ("two_depths", vec![[2., 9.]], vec![]),
+            ("stepped_pocket", vec![], vec![[6., 10., 3.]]),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/divided_walls/{name}.step.gz"));
@@ -380,9 +381,17 @@ mod tests {
                 "{name}: {read:?}"
             );
             // Only the stepped wall leaves half walls, and no piece of a divided wall is read as
-            // the ring of a pocket of its own.
+            // the ring of a pocket of its own. The stepped pocket's upper part is one, with a floor.
             assert!(name == "step" || found.channels.is_empty(), "{name}");
-            assert!(found.prismatic_pockets.is_empty(), "{name}");
+            let rings: Vec<_> = (found.prismatic_pockets.iter())
+                .map(|p| (p.sides, p.depth))
+                .collect();
+            let upper = if name == "stepped_pocket" {
+                vec![(5, 4.)]
+            } else {
+                vec![]
+            };
+            assert_eq!(rings, upper, "{name}");
         }
     }
 }

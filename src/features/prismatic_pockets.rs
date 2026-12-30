@@ -587,16 +587,18 @@ pub(crate) fn analyse(ctx: &Context<'_>) -> super::discovery::Analysis<Prismatic
         if low_capped == high_capped {
             continue; // neither: a passage; both: an enclosed cavity, which no tool reaches
         }
-        // Half a wall divided across the run: the other half goes on from it, and is no floor.
-        let goes_on = |&n: &usize| {
-            let wall = super::regions::coplanar_region(ctx.part, n);
-            cap_nodes
-                .0
-                .iter()
-                .chain(&cap_nodes.1)
-                .any(|c| wall.contains(c))
-        };
-        if nodes.iter().any(goes_on) {
+        // Half a wall divided across the run: only the other half goes on from it, and there is no
+        // floor.
+        let goes_on: BTreeSet<usize> = (nodes.iter())
+            .filter_map(|&n| super::regions::divided_rectangle(ctx.part, n))
+            .flat_map(|(wall, _)| wall)
+            .collect();
+        if cap_nodes
+            .0
+            .iter()
+            .chain(&cap_nodes.1)
+            .all(|c| goes_on.contains(c))
+        {
             continue;
         }
         // The floor caps one end, so the opening is the other.

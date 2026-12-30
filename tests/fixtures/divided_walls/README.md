@@ -10,5 +10,8 @@ Synthetic, made with Open CASCADE; no customer geometry is used.
 - In four, a wall must not be joined over more than its own rectangle. `step`: the wall steps by 0.5 mm.
   `gap`: two slots in line, 3 mm apart. `groove_between_same_width`: two slots in line, their walls
   joined only by those of a shallow groove. `two_depths`: a through slot that goes on as a blind one.
+- `stepped_pocket` (from the review of that change) is a 40 x 30 x 10 mm block with a five-sided pocket
+  4 mm deep and a rectangular one, 3 mm deeper, in its floor. The deeper one's walls go on in walls of
+  the upper one, which still has a floor of its own.
 
 The test is `walls_however_divided_are_one` in `src/features/slots.rs`.
