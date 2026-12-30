@@ -733,3 +733,11 @@ it.
 in a point and a whole ball, both leaning. `quarter_ball.step`: an original STEP fixture under
 Apache-2.0, made by a script with Open CASCADE for #982: a quarter of a ball of radius 10.7148 mm,
 cut along two meridians.
+
+`ball_cut_beside_its_pole.step.gz`, `ball_piece_beside_its_pole.step.gz` and
+`ball_cut_through_its_pole.step.gz`: original STEP fixtures under Apache-2.0, made by a script with
+Open CASCADE for #982: balls of radius 3 and 25 mm cut by a plane 0.01 and 0.001 mm beside the axis,
+and by one that leans 20 degrees and goes through the pole. `ball_beside_rod.step.gz` (#981) is
+brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case `booleans/overlap/ball-and-rod-off-axis`, file
+`ball-beside-rod-aac6c3c7be12ce8f.e51f413aca185837.step`, unchanged but compressed: what a ball of
+radius 2 and a cylinder of radius 3 mm share, whose wall passes 0.000001 mm beside both poles.

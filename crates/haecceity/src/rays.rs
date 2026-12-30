@@ -1049,6 +1049,13 @@ impl<'a> RayCaster<'a> {
         let uv = uv.or_else(|| surface.parameters(q, None));
         let (mut inside, view) = uv.map_or((false, None), |uv| part.face_holds(i, uv, q));
         let (mut on_edge, mut in_band) = (false, None);
+        // Beside a pole, seen along the axis, an edge that strays less than its chords may still
+        // has two sides.
+        let sided = if view.is_some() {
+            CHORD_TOLERANCE
+        } else {
+            COORD_FLOOR
+        };
         // Each edge whose curve passes within reach of the point between its ends: the edge,
         // its nearest point and the reach.
         let mut near: Vec<(usize, V3, f64)> = Vec::new();
@@ -1083,7 +1090,7 @@ impl<'a> RayCaster<'a> {
             // Nearer an end than the point is to the curve, the sliver is too thin to hold it.
             let clear_of_ends = between_ends
                 && (edge.is_closed() || geom::dist(c, edge.start).min(geom::dist(c, edge.end)) > d);
-            if exact && d <= reach && clear_of_ends && deviation <= COORD_FLOOR {
+            if exact && d <= reach && clear_of_ends && deviation <= sided {
                 near.push((e, c, reach));
             }
         }

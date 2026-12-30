@@ -1178,3 +1178,71 @@ fn points_beside_a_tip_or_a_pole_lie_on_their_side() {
         assert_eq!(poles, 2, "{name}");
     }
 }
+
+/// Issues #982 and #981: an edge that passes a ball's pole a little to one side, or goes through it
+/// other than along a meridian. In longitude such an edge swings from sample to sample, and the
+/// face was read on the wrong side of it: near the pole, or (`ball_beside_rod`) as a whole.
+#[test]
+fn a_ball_cut_close_to_its_pole_keeps_its_side_of_the_cut() {
+    use haecceity::geom::{Surface, V3, add, dist, dot, norm, scale, sub};
+    for name in [
+        "ball_cut_beside_its_pole.step.gz",
+        "ball_piece_beside_its_pole.step.gz",
+        "ball_cut_through_its_pole.step.gz",
+        "ball_beside_rod.step.gz",
+    ] {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let part = read_step_file(&dir.join(name)).unwrap();
+        // Each solid is convex: what lies within all its surfaces.
+        let mut ball = None;
+        for face in &part.faces {
+            if let Surface::Sphere { frame, radius } = face.surface {
+                ball = Some((frame, radius));
+            }
+        }
+        let (frame, radius) = ball.expect("a ball");
+        let depth = |p: V3| {
+            let within = part.faces.iter().map(|face| match &face.surface {
+                Surface::Sphere { frame, radius } => radius - dist(p, frame.origin),
+                Surface::Plane { frame } => {
+                    let under = -dot(sub(p, frame.origin), frame.z);
+                    if face.reversed { -under } else { under }
+                }
+                Surface::Cylinder { frame, radius } => {
+                    let [x, y, _] = frame.to_local(p);
+                    radius - x.hypot(y)
+                }
+                _ => panic!("{name}: another surface"),
+            });
+            let within: Vec<f64> = within.collect();
+            let nearest = within.iter().map(|d| d.abs()).fold(f64::INFINITY, f64::min);
+            (within.into_iter().fold(f64::INFINITY, f64::min), nearest)
+        };
+        let solid = Classifier::new(&part);
+        let mut seed = 17_u64;
+        let mut random = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as f64 / (1_u64 << 30) as f64 - 1.0
+        };
+        let (mut asked, mut inside) = (0, 0);
+        for k in 0..4000 {
+            let pole = scale(frame.z, if k % 2 == 0 { radius } else { -radius });
+            let far = [1e-3, 1e-2, 0.1][k % 3];
+            let round = [far * random(), far * random(), far * random()];
+            let on = add(pole, round);
+            let off = 1.0 + 3e-4 * random() / radius;
+            let p = add(frame.origin, scale(on, off * radius / norm(on)));
+            let (within, nearest) = depth(p);
+            if nearest < 3e-6 {
+                continue;
+            }
+            asked += 1;
+            inside += usize::from(within > 0.0);
+            let right = if within > 0.0 { State::In } else { State::Out };
+            assert_eq!(solid.classify(p), right, "{name}: {p:?}");
+        }
+        assert!(asked > 3500 && inside > 500, "{name}: {asked}, {inside}");
+    }
+}
