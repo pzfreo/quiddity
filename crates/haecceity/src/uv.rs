@@ -1178,7 +1178,7 @@ impl Part {
             ) {
                 let resolved = mesh.is_none()
                     && boundary.is_none()
-                    && self.resolve_turns(f, lp, &mut raw, &mut origin, &mut firsts);
+                    && self.resolve_turns(face, lp, &mut raw, &mut origin, &mut firsts);
                 let (raw, placed) = route_singular_points(&f.surface, raw, f.reversed, resolved);
                 (raw, Some(placed))
             } else {
@@ -1296,28 +1296,21 @@ impl Part {
     /// Take more points from an edge where two of its samples lie far apart in angle round a pole
     /// or apex that it passes beside: the side it passes on is the curve's to tell, not the
     /// chord's, which can lie on the other (#981). Whether every such turn was followed; not so
-    /// where an edge runs through the point itself.
+    /// where an edge runs through the point itself, or as near as it strays from the surface.
     fn resolve_turns(
         &self,
-        f: &Face,
+        face: usize,
         lp: &Loop,
         raw: &mut Vec<(f64, f64)>,
         origin: &mut Vec<Option<(usize, usize)>>,
         firsts: &mut [usize],
     ) -> bool {
-        const STEP: f64 = 0.5;
-        let turn = |a: (f64, f64), b: (f64, f64)| (geom::nearest_turn(b.0, a.0) - a.0).abs();
-        // Off the axis by more than coordinates are trusted to: the angle means something.
-        let clear = |p: V3, (u, v): (f64, f64)| {
-            let axis = f.surface.singular_v(v).map(|v| f.surface.value(u, v));
-            axis.is_none_or(|pole| geom::dist(p, pole) > geom::COORD_FLOOR)
-        };
+        let surface = &self.faces[face].surface;
         let mut resolved = true;
         let mut k = 0;
         while k + 1 < raw.len() {
-            let (a, b) = (raw[k], raw[k + 1]);
             k += 1;
-            if turn(a, b) <= STEP {
+            if turn(raw[k - 1], raw[k]) <= STEP {
                 continue;
             }
             let (Some((place, i)), Some((other, j))) = (origin[k - 1], origin[k]) else {
@@ -1326,36 +1319,14 @@ impl Part {
             if place != other || i.abs_diff(j) != 1 {
                 continue;
             }
-            let edge = &self.edges[lp.edges[place].0];
-            let curve = &edge.curve;
-            let (t0, t1) = (
-                curve.parameter(edge.samples[i]),
-                curve.parameter(edge.samples[j]),
-            );
-            let t1 = curve
-                .period()
-                .map_or(t1, |period| t1 - ((t1 - t0) / period).round() * period);
-            // Halve the way between until each step round is small.
-            let mut added: Vec<(f64, f64)> = Vec::new();
-            let mut stack = vec![(t0, a, t1, b, 0)];
-            while let Some((t0, a, t1, b, depth)) = stack.pop() {
-                let tm = 0.5 * (t0 + t1);
-                let p = curve.value(tm);
-                let m = f.surface.parameters(p, None);
-                match m {
-                    Some(m) if turn(a, b) > STEP && depth < 48 && clear(p, m) => {
-                        stack.push((tm, m, t1, b, depth + 1));
-                        stack.push((t0, a, tm, m, depth + 1));
-                    }
-                    _ => {
-                        resolved &= turn(a, b) <= STEP;
-                        added.push(b);
-                    }
-                }
+            let (between, followed) = self.between_samples(face, lp.edges[place].0, i, j);
+            resolved &= followed;
+            if !followed {
+                continue;
             }
-            added.pop();
-            let n = added.len();
-            raw.splice(k..k, added);
+            let n = between.len();
+            let between = between.iter().filter_map(|&p| surface.parameters(p, None));
+            raw.splice(k..k, between.collect::<Vec<_>>());
             origin.splice(k..k, std::iter::repeat_n(None, n));
             firsts
                 .iter_mut()
@@ -1363,7 +1334,71 @@ impl Part {
                 .for_each(|first| *first += n);
             k += n;
         }
-        resolved && raw.iter().all(|&q| clear(f.surface.value(q.0, q.1), q))
+        resolved
+            && lp.edges.iter().all(|&(e, _)| {
+                [self.edges[e].start, self.edges[e].end]
+                    .iter()
+                    .all(|&p| self.clear_of_pole(face, e, p))
+            })
+    }
+
+    /// Whether *p*, on edge *e*, lies further from *face*'s pole or apex than coordinates are
+    /// trusted to and than the edge strays from the surface: its angle there means something.
+    fn clear_of_pole(&self, face: usize, e: usize, p: V3) -> bool {
+        let surface = &self.faces[face].surface;
+        let Some((u, v)) = surface.parameters(p, None) else {
+            return false;
+        };
+        surface.singular_v(v).is_none_or(|pole| {
+            let deviations = self.edge_deviation(face).iter();
+            let stray = deviations
+                .filter(|d| d.0 == e)
+                .fold(0.0, |s: f64, d| s.max(d.1));
+            geom::dist(p, surface.value(u, pole)) > geom::COORD_FLOOR + 2.0 * stray
+        })
+    }
+
+    /// Points of edge *e* between its samples *i* and *j*, next to each other, in that order: as
+    /// many as it takes for each step round *face*'s axis to be small, and whether it was.
+    pub(crate) fn between_samples(
+        &self,
+        face: usize,
+        e: usize,
+        i: usize,
+        j: usize,
+    ) -> (Vec<V3>, bool) {
+        let surface = &self.faces[face].surface;
+        let (edge, curve) = (&self.edges[e], &self.edges[e].curve);
+        let at = |t: f64| {
+            let p = curve.value(t);
+            Some((t, p, surface.parameters(p, None)?))
+        };
+        let (t0, t1) = (
+            curve.parameter(edge.samples[i]),
+            curve.parameter(edge.samples[j]),
+        );
+        let t1 = curve
+            .period()
+            .map_or(t1, |period| t1 - ((t1 - t0) / period).round() * period);
+        let (Some(first), Some(last)) = (at(t0), at(t1)) else {
+            return (Vec::new(), false);
+        };
+        let (mut out, mut followed) = (Vec::new(), true);
+        let mut stack = vec![(first, last, 0)];
+        while let Some((a, b, depth)) = stack.pop() {
+            let small = turn(a.2, b.2) <= STEP;
+            let middle = at(0.5 * (a.0 + b.0))
+                .filter(|m| !small && depth < 48 && self.clear_of_pole(face, e, m.1));
+            if let Some(m) = middle {
+                stack.push((m, b, depth + 1));
+                stack.push((a, m, depth + 1));
+            } else {
+                followed &= small;
+                out.push(b.1);
+            }
+        }
+        out.pop();
+        (out, followed)
     }
 
     /// `BRepTools::UVBounds` — (u_first, u_last, v_first, v_last) of the face's trimmed range.
@@ -2250,6 +2285,13 @@ fn close_through_collapsed_side(
     let v = if top { v1 } else { v0 };
     lp.points.extend(periodic_line(last.0, first.0, v));
     lp.points.push(first);
+}
+
+/// The furthest, in radians, that two neighbouring points of an edge may lie apart round a pole.
+const STEP: f64 = 0.5;
+
+fn turn(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (geom::nearest_turn(b.0, a.0) - a.0).abs()
 }
 
 /// Points along a constant-v line from u `a` to `b`, short enough that no segment spans half a

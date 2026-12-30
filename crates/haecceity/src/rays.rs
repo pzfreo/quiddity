@@ -1099,17 +1099,24 @@ impl<'a> RayCaster<'a> {
             };
             for &(e, c, reach) in &near {
                 // Beside a pole the boundary is read along the axis, without its seams.
-                let seen = |p: V3| view.map(|view| view.see(p).into());
                 let seam = || {
                     let uses = part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
                     uses.filter(|&&(k, _)| k == e).count() > 1
                 };
-                if view.is_some() && seam() {
+                if let Some(view) = view {
+                    if !seam() && view.misplaces(e, q, c, reach) {
+                        inside = !inside;
+                    }
                     continue;
                 }
-                let at: &dyn Fn(V3) -> Option<(f64, f64)> =
-                    if view.is_some() { &seen } else { &turned };
-                if misplaces(at, q, &part.edges[e].samples, &self.edge_runs[e], c, reach) {
+                if misplaces(
+                    &turned,
+                    q,
+                    &part.edges[e].samples,
+                    &self.edge_runs[e],
+                    c,
+                    reach,
+                ) {
                     inside = !inside;
                 }
             }

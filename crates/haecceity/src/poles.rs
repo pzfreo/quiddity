@@ -17,6 +17,12 @@ const REFERENCE: f64 = 0.3;
 /// Edges further out than this cross no way between a point in the zone and a reference point.
 const VIEW: f64 = 0.6;
 
+/// An edge's stretch between two neighbouring points of it, seen along the axis.
+struct Segment {
+    edge: usize,
+    ends: ([f64; 2], [f64; 2]),
+}
+
 pub(crate) struct PoleView {
     frame: Frame,
     /// The pole's own v, and how far from it the view is used.
@@ -24,7 +30,7 @@ pub(crate) struct PoleView {
     zone: f64,
     /// The boundary near the pole, seen along the axis, without seams: those have the face on
     /// both sides.
-    segments: Vec<([f64; 2], [f64; 2])>,
+    segments: Vec<Segment>,
     /// A point well away from the pole and from every edge, and whether it is on the face.
     reference: ([f64; 2], bool),
 }
@@ -36,7 +42,7 @@ impl std::fmt::Debug for PoleView {
 }
 
 impl PoleView {
-    pub(crate) fn see(&self, p: V3) -> [f64; 2] {
+    fn see(&self, p: V3) -> [f64; 2] {
         let [x, y, _] = self.frame.to_local(p);
         [x, y]
     }
@@ -44,17 +50,39 @@ impl PoleView {
     /// Whether the edges put *p*, a point of the surface in the zone, on the face.
     pub(crate) fn holds(&self, p: V3) -> bool {
         let (at, on) = self.reference;
-        on != crosses_oddly(&self.segments, self.see(p), at)
+        on != crosses_oddly(self.segments.iter(), self.see(p), at)
+    }
+
+    /// Whether *edge*'s polyline puts *q* on the other side of the edge from where its curve does,
+    /// whose nearest point is *c*: the way from *q* a little past *c* crosses the curve once.
+    /// *reach* is how far a chord may lie from its curve; the points taken near the pole lie
+    /// closer the nearer they are to it, and so does the next bend of the curve.
+    pub(crate) fn misplaces(&self, edge: usize, q: V3, c: V3, reach: f64) -> bool {
+        let (from, near) = (self.see(q), self.see(c));
+        let d = (near[0] - from[0]).hypot(near[1] - from[1]);
+        // On the curve to within rounding there is no side to read.
+        if geom::dist(q, c) <= 1e-10 || d <= 1e-10 {
+            return false;
+        }
+        let past = 1.0 + reach.min(0.2 * near[0].hypot(near[1])) / d;
+        let to = [0, 1].map(|k| from[k] + past * (near[k] - from[k]));
+        let own = self.segments.iter().filter(|s| s.edge == edge);
+        !crosses_oddly(own, from, to)
     }
 }
 
-fn crosses_oddly(segments: &[([f64; 2], [f64; 2])], p: [f64; 2], q: [f64; 2]) -> bool {
+fn crosses_oddly<'a>(
+    segments: impl Iterator<Item = &'a Segment>,
+    p: [f64; 2],
+    q: [f64; 2],
+) -> bool {
     let side = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| {
         (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0.0
     };
-    let crossed = segments
-        .iter()
-        .filter(|&&(a, b)| side(p, q, a) != side(p, q, b) && side(a, b, p) != side(a, b, q));
+    let crossed = segments.filter(|s| {
+        let (a, b) = s.ends;
+        side(p, q, a) != side(p, q, b) && side(a, b, p) != side(a, b, q)
+    });
     crossed.count() % 2 == 1
 }
 
@@ -166,10 +194,21 @@ impl Part {
                     if uses.filter(|&&(other, _)| other == e).count() > 1 {
                         continue;
                     }
-                    for w in self.edges[e].samples.windows(2) {
-                        let segment = (see(w[0]), see(w[1]));
-                        if (side(w[0]) || side(w[1])) && away([0.0; 2], segment) < VIEW * size {
-                            segments.push(segment);
+                    let own = &self.edges[e].samples;
+                    for (i, w) in own.windows(2).enumerate() {
+                        let ends = (see(w[0]), see(w[1]));
+                        if !(side(w[0]) || side(w[1])) || away([0.0; 2], ends) >= VIEW * size {
+                            continue;
+                        }
+                        // Chords cut the bend an edge makes close beside the pole.
+                        let mut from = ends.0;
+                        let (between, _) = self.between_samples(face, e, i, i + 1);
+                        for p in between.into_iter().map(see).chain([ends.1]) {
+                            segments.push(Segment {
+                                edge: e,
+                                ends: (from, p),
+                            });
+                            from = p;
                         }
                     }
                 }
@@ -179,11 +218,11 @@ impl Part {
                         let v = v + into * REFERENCE * span;
                         (see(f.surface.value(u, v)), domain.contains(u, v))
                     })
-                    .filter(|&(p, _)| segments.iter().all(|&s| away(p, s) > 0.01 * size))
+                    .filter(|&(p, _)| segments.iter().all(|s| away(p, s.ends) > 0.01 * size))
                     .collect();
                 let &reference = references.first()?;
                 let agree = references.iter().all(|&(p, on)| {
-                    (on != reference.1) == crosses_oddly(&segments, p, reference.0)
+                    (on != reference.1) == crosses_oddly(segments.iter(), p, reference.0)
                 });
                 agree.then_some(PoleView {
                     frame,
