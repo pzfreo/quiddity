@@ -416,7 +416,7 @@ pub fn main(args: &[String]) -> u8 {
                 Ok(part) => part,
                 Err(code) => return code,
             };
-            crate::file_api::fingerprints_file_part(
+            crate::file_api::fingerprints_file_warned(
                 &file,
                 part,
                 &crate::RecognitionOptions {
@@ -424,6 +424,10 @@ pub fn main(args: &[String]) -> u8 {
                     ..Default::default()
                 },
             )
+            .map(|(json, warnings)| {
+                warn(warnings);
+                json
+            })
         }
         Command::Evidence {
             file,
@@ -435,7 +439,12 @@ pub fn main(args: &[String]) -> u8 {
                 Ok(part) => part,
                 Err(code) => return code,
             };
-            crate::file_api::evidence_file_part(&file, part, framed, &recognition.options())
+            crate::file_api::evidence_file_warned(&file, part, framed, &recognition.options()).map(
+                |(json, warning)| {
+                    warn(warning.into_iter().collect());
+                    json
+                },
+            )
         }
         Command::Correspond {
             old,
