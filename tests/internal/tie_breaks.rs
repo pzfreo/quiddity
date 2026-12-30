@@ -132,6 +132,7 @@ fn crossing_equal_patterns_refuse_under_motion_and_member_permutation() {
                 .into(),
             diameter: 2.,
             depth: 5.,
+            exact_depth: None,
             bottom: Bottom::Through,
             cbore: None,
             spotface: None,
@@ -215,6 +216,7 @@ fn equal_pitch_grid_uses_population_to_assign_rows_under_motion() {
                     .into(),
                 diameter: 2.,
                 depth: 5.,
+                exact_depth: None,
                 bottom: Bottom::Through,
                 cbore: None,
                 spotface: None,
@@ -686,6 +688,27 @@ fn a_radial_profile_keeps_its_stronger_axis_despite_tied_budget_cutoff() {
     }
 }
 
+/// A step as published but for `exact_depth`, whose last digits move with the part.
+fn sized(step: &Option<features::holes::CounterBore>) -> Option<features::holes::CounterBore> {
+    let mut step = step.clone()?;
+    step.exact_depth = None;
+    Some(step)
+}
+
+fn exactly_as_deep(a: &features::holes::HoleRecord, b: &features::holes::HoleRecord) -> bool {
+    let depths = |h: &features::holes::HoleRecord| {
+        [&h.cbore, &h.spotface]
+            .map(|step| step.as_ref().map(|step| step.exact_depth.unwrap()))
+            .into_iter()
+            .chain([h.exact_depth])
+            .collect::<Vec<_>>()
+    };
+    depths(a).iter().zip(depths(b)).all(|(a, b)| match (a, b) {
+        (Some(a), Some(b)) => (a - b).abs() < 1e-9,
+        (a, b) => a.is_none() && b.is_none(),
+    })
+}
+
 #[test]
 fn symmetric_double_counterbores_preserve_ftc10_and_named_part_inventory() {
     if let Some(dir) = common::corpus_dir() {
@@ -719,9 +742,10 @@ fn symmetric_double_counterbores_preserve_ftc10_and_named_part_inventory() {
                     .unwrap();
                 let b = &moved.holes[j];
                 assert_eq!(
-                    (&a.cbore, a.diameter, a.depth, a.bottom),
-                    (&b.cbore, b.diameter, b.depth, b.bottom)
+                    (sized(&a.cbore), a.diameter, a.depth, a.bottom),
+                    (sized(&b.cbore), b.diameter, b.depth, b.bottom)
                 );
+                assert!(exactly_as_deep(a, b));
                 for p in bore_ends(a) {
                     let expected =
                         [0, 1, 2].map(|i| at[i][3] + (0..3).map(|j| at[i][j] * p[j]).sum::<f64>());
@@ -751,9 +775,10 @@ fn symmetric_double_counterbores_preserve_ftc10_and_named_part_inventory() {
                 (b.diameter, b.depth, b.bottom)
             );
             assert_eq!(
-                (&a.cbore, &a.spotface, &a.csink),
-                (&b.cbore, &b.spotface, &b.csink)
+                (sized(&a.cbore), sized(&a.spotface), &a.csink),
+                (sized(&b.cbore), sized(&b.spotface), &b.csink)
             );
+            assert!(exactly_as_deep(a, b));
             assert_eq!(
                 a.cbore.as_ref().map(|c| (c.diameter, c.depth)),
                 Some((10., 10.))
@@ -886,6 +911,7 @@ fn a_five_hundred_hole_perforated_plate_has_one_grid() {
                 location: ([x as f64 * 10., y as f64 * 10., 5.]).into(),
                 diameter: 2.,
                 depth: 10.,
+                exact_depth: None,
                 bottom: Bottom::Through,
                 cbore: None,
                 spotface: None,

@@ -1237,6 +1237,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         location,
         diameter,
         depth,
+        exact_depth,
         bottom,
         cbore,
         spotface,
@@ -1253,6 +1254,7 @@ fn hole(out: &mut Out, r: HoleRecord) -> HoleRecord {
         location: out.placed_point(location),
         diameter,
         depth,
+        exact_depth,
         bottom,
         cbore: cbore.map(counterbore),
         spotface: spotface.map(counterbore),
@@ -3034,11 +3036,13 @@ fn counterbore(c: CounterBore) -> CounterBore {
     let CounterBore {
         diameter,
         depth,
+        exact_depth,
         faces,
     } = c;
     CounterBore {
         diameter,
         depth,
+        exact_depth,
         faces,
     }
 }

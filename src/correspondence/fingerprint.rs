@@ -423,20 +423,26 @@ pub const FAMILIES: &[FamilyFingerprint] = &[
             ("axis", Axis),
             ("diameter", Size),
             ("depth", Size),
+            // `depth` unrounded: its last digits move with the part.
+            ("exact_depth", Ignored),
             ("bottom", Trait),
             ("cbore", Trait),
             ("cbore.diameter", Size),
             ("cbore.depth", Size),
+            ("cbore.exact_depth", Ignored),
             // Nested treatments' face indices locate them; they are not design properties.
             ("cbore.faces", Ignored),
             ("spotface", Trait),
             ("spotface.diameter", Size),
             ("spotface.depth", Size),
+            ("spotface.exact_depth", Ignored),
             ("spotface.faces", Ignored),
             // Keep each diameter paired with its depth in canonical mouth-to-bore order.
             ("outer_steps", Derived),
+            ("outer_steps[].exact_depth", Ignored),
             ("outer_steps[].faces", Ignored),
             ("far_steps", Derived),
+            ("far_steps[].exact_depth", Ignored),
             ("far_steps[].faces", Ignored),
             // Edge-break annotations do not redefine the cylindrical hole's identity.
             ("mouth_chamfers", Ignored),
