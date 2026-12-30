@@ -734,6 +734,7 @@ mod tests {
             ("tube", 0, 0, 0, 1),
             ("island", 2, 1, 0, 0),
             ("inside_out", 0, 1, 0, 0),
+            ("pane", 0, 1, 1, 0),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/raised_rims/{name}.step.gz"));
