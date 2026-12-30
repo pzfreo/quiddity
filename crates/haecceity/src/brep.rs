@@ -1815,9 +1815,14 @@ impl Part {
                     else {
                         continue;
                     };
-                    let (u, v) = surface.extreme_near(*best, step, d, round);
-                    if holds(domain, u, v, h) {
-                        out.push(f.surface.value(u, v));
+                    // Across the seam too, where the surface closes: the face can go on there
+                    // (#951), or end before it.
+                    let across = (round != (false, false)).then_some(round);
+                    for round in [Some((false, false)), across].into_iter().flatten() {
+                        let (u, v) = surface.extreme_near(*best, step, d, round);
+                        if holds(domain, u, v, h) {
+                            out.push(f.surface.value(u, v));
+                        }
                     }
                 }
             }
