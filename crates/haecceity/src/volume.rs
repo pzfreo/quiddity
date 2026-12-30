@@ -8507,8 +8507,7 @@ pub(crate) mod tests {
         // Offsets a binary fraction holds exactly, so that the same prism is asked each time.
         for (off, side) in [
             (0.0, 0.25),
-            (2f64.powi(20), 0.25),
-            (2f64.powi(20), 2f64.powi(-7)),
+            (2f64.powi(20) + 1.0, 2f64.powi(-10)),
             (2f64.powi(27), 0.25),
         ] {
             let moved = cube

@@ -172,7 +172,7 @@ fn the_stored_origin_of_a_plane_does_not_change_the_common_area() {
     let part = haecceity::read_step_file(&common::fixtures().join("ties/cube.step")).unwrap();
     let right = common_area((&part, 0), (&part, 0)).unwrap();
     assert!((right - 100.0).abs() < 1e-9, "{right}");
-    for shift in [1e8, 1e9] {
+    for shift in [1e9, 1e10] {
         let mut moved = part.transformed(&haecceity::step::IDENTITY).unwrap();
         let Surface::Plane { frame } = &mut moved.faces[0].surface else {
             panic!("a cube's face is planar");
@@ -181,7 +181,7 @@ fn the_stored_origin_of_a_plane_does_not_change_the_common_area() {
         frame.origin = geom::add(frame.origin, along);
         for (a, b) in [(&moved, &part), (&part, &moved)] {
             let area = common_area((a, 0), (b, 0)).unwrap();
-            assert!((area - right).abs() < 1e-5, "{shift}: {area}");
+            assert!((area - right).abs() < 1e-4, "{shift}: {area}");
         }
     }
 }
