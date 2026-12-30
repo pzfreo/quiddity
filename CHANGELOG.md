@@ -6,6 +6,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **The outside of a raised rim is no longer read as a pocket (For #977).** Where a rim or a tube stood on a face and had an opening in it, its four or more outside walls could be read as a prismatic pocket, without a warning: whether they were depended on whether one test point fell in the opening. The walls must now look into the pocket. Real pockets don't change.
+
 - **Slots and pockets with divided walls are found (For #714).** Some CAD systems write one flat wall as several faces. Quiddity joined them only where straight, square cuts divided the wall in one direction.
   - **Wrong before, without a warning:** where the dividing edge was askew or a spline, or the wall was divided both ways, a slot could be missing, or read as channels or as pockets half as deep. A pocket with divided walls and floor was read as a prismatic pocket only.
   - Now the faces count as one wall if together they fill one plain rectangle and the wall across is whole too. **Not covered:** other divided walls are still read face by face, for example where a slot or pocket goes on in a deeper one. Such a slot or pocket can still be missing, or get a length or depth that ends at a joint. So can one in a part turned out of the axes and written with 6 decimals or fewer: in our tests 127 of 161 were right at 6 decimals (61 before), all at 7.

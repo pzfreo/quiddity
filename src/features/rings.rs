@@ -14,6 +14,7 @@ use super::edge_open::SPAN_EPS;
 use super::graph::{is_planar, normal, span};
 use super::policy::AXIS_ZERO_COS;
 use super::sections::V2;
+use crate::kernel::brep::Part;
 use crate::kernel::classify::{Classifier, State};
 use crate::kernel::geom::{Bounds, COORD_FLOOR, Curve};
 use crate::kernel::py;
@@ -93,6 +94,9 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
             let Some(section) = cross_section(ctx, &ring, &members, axis) else {
                 continue; // the walls do not meet in a simple prismatic polygon
             };
+            if !faces_in(part, &ring, &section, axis) {
+                continue; // the outside of a rim or a tube, whatever is cut into it (#977)
+            }
             let spans: Vec<(f64, f64)> = ring.iter().map(|&n| span(part, n, axis)).collect();
             let low = spans.iter().map(|s| s.0).fold(f64::INFINITY, f64::min);
             let high = spans.iter().map(|s| s.1).fold(f64::NEG_INFINITY, f64::max);
@@ -290,6 +294,36 @@ fn turn(a: V2, b: V2, c: V2) -> f64 {
 fn within(point: V2, a: V2, b: V2, c: V2) -> bool {
     let turns = [turn(a, b, point), turn(b, c, point), turn(c, a, point)];
     turns.iter().all(|&t| t >= 0.0) || turns.iter().all(|&t| t <= 0.0)
+}
+
+/// Do a ring's walls all look into its cross-section, as a void's do? The outside of a rim round an
+/// opening closes a ring too, and a point inside that one can lie in the opening (#977).
+fn faces_in(part: &Part, ring: &[usize], section: &[V2], axis: usize) -> bool {
+    let [a0, a1] = others(axis);
+    let looks_in = |&wall: &usize| {
+        let Some(n) = normal(part, wall) else {
+            return false;
+        };
+        let middle = |a: usize| {
+            let (low, high) = span(part, wall, a);
+            0.5 * (low + high)
+        };
+        let (n, m) = ([n[a0], n[a1]], [middle(a0), middle(a1)]);
+        // The side it is: the one it runs along that passes nearest to its middle. The walk is
+        // anticlockwise, so the section lies on a side's left.
+        let count = section.len();
+        let sides = (0..count).map(|at| (section[at], section[(at + 1) % count]));
+        let along = sides.filter_map(|(a, b)| {
+            let (d, e) = ([b[0] - a[0], b[1] - a[1]], [m[0] - a[0], m[1] - a[1]]);
+            let long = d[0].hypot(d[1]);
+            let left = (n[1] * d[0] - n[0] * d[1]) / long;
+            let t = ((e[0] * d[0] + e[1] * d[1]) / (long * long)).clamp(0.0, 1.0);
+            let off = (e[0] - t * d[0]).hypot(e[1] - t * d[1]);
+            (left.abs() > 0.5).then_some((off, left > 0.0))
+        });
+        (along.min_by(|a, b| a.0.total_cmp(&b.0))).is_some_and(|(_, inwards)| inwards)
+    };
+    ring.iter().all(looks_in)
 }
 
 /// Is the ring's interior empty rather than a prism of material (`_is_void`)? Only a clean
