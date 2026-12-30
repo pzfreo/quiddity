@@ -19,7 +19,9 @@ use crate::kernel::classify::Classifier;
 use crate::kernel::geom::{self, Bounds, Curve, Surface, V3};
 use crate::kernel::py;
 use crate::kernel::sampling::arc_extremes;
-use crate::kernel::volume::{Prism, PrismEdge, Probe, common_volume};
+use crate::kernel::volume::{
+    Prism, PrismEdge, Probe, common_volume_despite_unread_faces as common_volume,
+};
 
 /// One geometrically proven through double-D bore. `major_diameter` is the parent circle's,
 /// `across_flats` the distance between the chords, and `flat_direction` their canonical unit

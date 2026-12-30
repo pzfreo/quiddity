@@ -137,7 +137,8 @@ z = minor, a nose in its tip; an apple (major > 0) and a lemon (major < 0) are w
 is a dome in a 120 mm cube. `turned` ones are turned and moved off the axes. Exact inside:
 `(rho − major)² + z² < minor²`, and what lies under a dome's upper disk.
 The `whole_*` ones are one face, bounded by its seam from pole to pole, and turned; two are written
-with six decimals, as is `thin_cap_6_decimals`, a ball cap of less than 0.02 rad on its disk.
+with six decimals, as is `thin_cap_6_decimals`, a ball cap of less than 0.02 rad on its disk. So is
+`ball_with_flats_6_decimals`, a ball cut by planes.
 
 For #786, `band_with_pole_seams` in `tests/side_net.rs` generates both senses from those
 synthetic `cylsphband_1.5_two_*` files. It adds a meridian traversed both ways from each

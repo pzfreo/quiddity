@@ -708,7 +708,7 @@ fn an_edge_used_four_times_is_valid_while_the_shell_stays_one_set() {
 #[test]
 fn volume_probes_refuse_rather_than_read_unanswered_rays_as_air() {
     use haecceity::geom::{Bounds, Surface, SurfaceType};
-    use haecceity::volume::{Probe, common_volume};
+    use haecceity::volume::{Probe, common_volume, common_volume_despite_unread_faces as measured};
     // Box(30, 30, 20) - Cylinder(5, 20), with the bore's surface made one the rays cannot
     // intersect.
     let mut part = fixture("rejected_bored_box.step");
@@ -718,12 +718,15 @@ fn volume_probes_refuse_rather_than_read_unanswered_rays_as_air() {
     part.faces[bore].surface = Surface::Other { kind: "test" };
     let solid = Classifier::new(&part);
     let probe = |min: [f64; 3], max: [f64; 3]| Probe::Box(Bounds { min, max });
-    // Lines clear of the bore still answer: a 4 × 4 × 10 box in the material.
-    let away = common_volume(&solid, &probe([8.0, 8.0, -5.0], [12.0, 12.0, 5.0])).unwrap();
-    assert!((away - 160.0).abs() <= 1e-9 * 160.0, "{away}");
+    // Lines clear of the bore still answer, for the recogniser: a 4 × 4 × 10 box in the material.
+    // The published volume refuses beside any unread face, wherever it is.
+    let away = probe([8.0, 8.0, -5.0], [12.0, 12.0, 5.0]);
+    let inner = measured(&solid, &away).unwrap();
+    assert!((inner - 160.0).abs() <= 1e-9 * 160.0, "{inner}");
+    assert_eq!(common_volume(&solid, &away), None);
     // Lines through the bore cannot be resolved: no answer, rather than air where they fail.
     assert_eq!(
-        common_volume(&solid, &probe([-8.0, -8.0, -5.0], [8.0, 8.0, 5.0])),
+        measured(&solid, &probe([-8.0, -8.0, -5.0], [8.0, 8.0, 5.0])),
         None
     );
     // With every surface unresolvable, a box clear of every face is placed by its centre, which
@@ -735,7 +738,7 @@ fn volume_probes_refuse_rather_than_read_unanswered_rays_as_air() {
     let solid = Classifier::new(&blind);
     assert_eq!(solid.classify([10.0, 10.0, 0.0]), State::Unknown);
     assert_eq!(
-        common_volume(&solid, &probe([8.0, 8.0, -5.0], [12.0, 12.0, 5.0])),
+        measured(&solid, &probe([8.0, 8.0, -5.0], [12.0, 12.0, 5.0])),
         None
     );
 }

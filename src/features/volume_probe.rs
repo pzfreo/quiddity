@@ -4,7 +4,10 @@
 
 use super::Context;
 use crate::kernel::geom::Bounds;
-use crate::kernel::volume::{Probe, common_volume, fills_at_most, probe_volume};
+use crate::kernel::volume::{
+    Probe, common_volume_despite_unread_faces as common_volume,
+    fills_at_most_despite_unread_faces as fills_at_most, probe_volume,
+};
 
 /// OpenCascade cannot construct a volumetric probe at or below this extent (`PRISM_PROBE_FLOOR`).
 pub const PRISM_PROBE_FLOOR: f64 = 1e-6;
