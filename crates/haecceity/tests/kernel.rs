@@ -1300,3 +1300,39 @@ fn a_cone_cut_just_below_its_tip_keeps_its_tiny_rim() {
     }
     assert!(asked > 3000 && inside > 500, "{asked}, {inside}");
 }
+
+/// Few decimals leave a ball's seam ending a little beside its poles. Its angle there is noise, and
+/// followed as if it passed the pole on one side, it read the whole ball as empty.
+#[test]
+fn a_seam_that_ends_a_little_beside_the_pole_ends_at_it() {
+    use haecceity::geom::{Surface, add, dot, norm, sub};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let part = read_step_file(&dir.join("ball_with_a_flat_five_decimals.step")).unwrap();
+    let solid = Classifier::new(&part);
+    let (mut ball, mut flat) = (None, None);
+    for face in &part.faces {
+        match &face.surface {
+            Surface::Sphere { frame, radius } => ball = Some((frame.origin, *radius)),
+            Surface::Plane { frame } => flat = Some((frame.origin, frame.z, face.reversed)),
+            _ => panic!("another surface"),
+        }
+    }
+    let ((centre, radius), (on, z, reversed)) = (ball.unwrap(), flat.unwrap());
+    let mut inside = 0;
+    for i in 0..11 {
+        for j in 0..11 {
+            for k in 0..11 {
+                let p = [i, j, k].map(|n: i32| (f64::from(n) - 5.0) * 0.21 * radius);
+                let above = dot(sub(add(centre, p), on), z) * if reversed { -1.0 } else { 1.0 };
+                let depth = (radius - norm(p)).min(-above);
+                if depth.abs() < 0.01 * radius {
+                    continue;
+                }
+                inside += usize::from(depth > 0.0);
+                let right = if depth > 0.0 { State::In } else { State::Out };
+                assert_eq!(solid.classify(add(centre, p)), right, "{p:?}");
+            }
+        }
+    }
+    assert!(inside > 300, "{inside}");
+}

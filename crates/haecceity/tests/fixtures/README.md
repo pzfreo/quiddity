@@ -743,3 +743,6 @@ brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case `booleans/overlap/ball-a
 radius 2 and a cylinder of radius 3 mm share, whose wall passes 0.000001 mm beside both poles.
 `cone_cut_below_its_tip.step.gz`: an original STEP fixture under Apache-2.0, made by a script with
 Open CASCADE for #982: a cone cut off 0.0001 mm below its tip.
+`ball_with_a_flat_five_decimals.step`: an original STEP fixture under Apache-2.0, made by a script with
+Open CASCADE for #982: a ball of radius 10 mm with a flat, its numbers rounded to 5 decimals, so that
+its seam ends a little beside the poles.

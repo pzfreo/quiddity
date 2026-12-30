@@ -1341,43 +1341,65 @@ impl Part {
         lp: &Loop,
         raw: &mut Vec<(f64, f64)>,
         origin: &mut Vec<Option<(usize, usize)>>,
-        firsts: &mut [usize],
+        firsts: &mut Vec<usize>,
     ) -> bool {
         let surface = &self.faces[face].surface;
-        let mut resolved = true;
+        // All of the loop or nothing: with one turn left to guess, the rest is no better known.
+        let (mut points, mut from, mut starts) = (raw.clone(), origin.clone(), firsts.clone());
+        let ends = lp.edges.iter().flat_map(|&(e, _)| {
+            let edge = &self.edges[e];
+            [(e, edge.start), (e, edge.end)]
+        });
+        if !ends
+            .into_iter()
+            .all(|(e, p)| self.clear_of_pole(face, e, p) && !self.ends_at_pole(face, p))
+        {
+            return false;
+        }
         let mut k = 0;
-        while k + 1 < raw.len() {
+        while k + 1 < points.len() {
             k += 1;
-            if turn(raw[k - 1], raw[k]) <= STEP {
+            if turn(points[k - 1], points[k]) <= STEP {
                 continue;
             }
-            let (Some((place, i)), Some((other, j))) = (origin[k - 1], origin[k]) else {
+            let (Some((place, i)), Some((other, j))) = (from[k - 1], from[k]) else {
                 continue;
             };
             if place != other || i.abs_diff(j) != 1 {
                 continue;
             }
             let (between, followed) = self.between_samples(face, lp.edges[place].0, i, j);
-            resolved &= followed;
             if !followed {
-                continue;
+                return false;
             }
             let n = between.len();
             let between = between.iter().filter_map(|&p| surface.parameters(p, None));
-            raw.splice(k..k, between.collect::<Vec<_>>());
-            origin.splice(k..k, std::iter::repeat_n(None, n));
-            firsts
+            points.splice(k..k, between.collect::<Vec<_>>());
+            from.splice(k..k, std::iter::repeat_n(None, n));
+            starts
                 .iter_mut()
                 .filter(|first| **first >= k)
                 .for_each(|first| *first += n);
             k += n;
         }
-        resolved
-            && lp.edges.iter().all(|&(e, _)| {
-                [self.edges[e].start, self.edges[e].end]
-                    .iter()
-                    .all(|&p| self.clear_of_pole(face, e, p))
-            })
+        (*raw, *origin, *firsts) = (points, from, starts);
+        true
+    }
+
+    /// Whether an edge that ends at *p* ends at a pole of *face*'s ball or an apex of its torus,
+    /// though a file's few decimals leave it a little beside: there its angle is noise.
+    fn ends_at_pole(&self, face: usize, p: V3) -> bool {
+        let surface = &self.faces[face].surface;
+        let (Surface::Sphere { radius: size, .. } | Surface::Torus { minor: size, .. }) = surface
+        else {
+            return false;
+        };
+        let Some((u, v)) = surface.parameters(p, None) else {
+            return true;
+        };
+        surface
+            .singular_v(v)
+            .is_some_and(|pole| geom::dist(p, surface.value(u, pole)) < 2e-3 + 1e-3 * size)
     }
 
     /// Whether *p*, on edge *e*, lies further from *face*'s pole or apex than coordinates are
