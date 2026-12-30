@@ -33,6 +33,10 @@ with open("part.step", "rb") as stream:
 | `capabilities()` | Versioned supported formats, inputs, operations and PMI import availability |
 | `__version__` | the package version, e.g. `"0.7.3"` (a Python string) |
 
+Where the reader could not resolve a face or an edge, `recognise`, `recognise_product`, `recognise_products`,
+`recognise_with_evidence`, `evidence`, `fingerprints` and `correspond` raise a `UserWarning` that names it, at the line of the call: results beside it can be
+wrong or missing. `warnings.simplefilter("error", UserWarning)` stops at such a part.
+
 Every geometry argument accepts a string path or STEP bytes. A string is always a
 path, never inline STEP text. Path inputs also accept the existing `.step.gz` /
 `.stp.gz` reader. Byte inputs are uncompressed STEP. File and byte recognition of

@@ -14,6 +14,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   - A four-sided pocket with divided walls that was a prismatic pocket is now in `pockets`. It loses its entry in `section_recesses`, which had the right size but called it hexagonal or polygonal; the full document lists a refusal instead.
   - A pocket whose floor is divided too is found with its size, but its floor is still listed as a step level as well, and its end walls can be too.
 
+- **More commands and Python functions warn of a face or edge that couldn't be read.** Features near one can be missing or wrong. `quiddity FILE.STEP`, `quiddity correspond` and `quiddity serve` warned already.
+  - Now `quiddity evidence` and `quiddity fingerprints` print such a line on stderr too. `fingerprints` also prints the other warnings of `quiddity FILE.STEP`, such as a missing part frame. The JSON and the exit codes don't change.
+  - In Python, `recognise`, `recognise_product`, `recognise_products`, `recognise_with_evidence`, `evidence`, `fingerprints` and `correspond` raise one `UserWarning` for such a part. **For programs that turn warnings into errors:** such a part now stops them.
+  - The line from `evidence` and `recognise_with_evidence` names at most ten faces and ten edges; `quiddity FILE.STEP` names them all.
+
 - **haecceity: solids with a spindle torus face were read wrong inside (For #915).** Such a torus (major radius smaller than the tube radius) crosses itself, and rays also counted hits on its inner sheet, which is no part of the face.
   - **Wrong before:** points inside such a solid could be told as outside, and the other way round. `common_volume` could give a wrong volume, also 0 for a block wholly inside the solid, without a warning. So could what is built on these two.
   - **Which shapes:** faces whose tube radius is more than twice the major radius, faces that run to the torus's axis, and all with a negative major radius, where rays also missed the ends of the face. Ring and horn tori aren't affected.
