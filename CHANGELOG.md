@@ -4,6 +4,10 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+- **haecceity: points right beside a tip or a pole were on the wrong side (For #982).** `Classifier::classify` could tell points within about 0.03 mm of a cone's tip or a ball's pole as inside though they were outside, and the other way round, without a warning; a sharp cone could read as empty there. Whole cones and balls had it, and those cut along edges that run into the tip or pole. The rays missed the face, or met it once too often. What is built on rays, such as `common_volume`, could be off with it. In 0.7.7 and before, at least since 0.7.4.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

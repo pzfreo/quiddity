@@ -1113,3 +1113,68 @@ fn drawn_faces_are_the_solids_faces() {
     assert!(!want.is_empty());
     assert_eq!(haecceity::hlr::drawn_faces(&part), want);
 }
+
+/// Issue #982: beside a tip or a pole the side of an edge that runs into it was read wrong. The
+/// edge has no angle of its own there, and was given that of the point asked about, so that rays
+/// missed the face. Points a few micrometres from a tip or pole were on the wrong side.
+#[test]
+fn points_beside_a_tip_or_a_pole_lie_on_their_side() {
+    use haecceity::geom::{Surface, add, scale};
+    let read = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        read_step_file(&dir.join(name)).unwrap()
+    };
+    let cone = read("sharp_cone.step");
+    let solid = Classifier::new(&cone);
+    let mut tips = 0;
+    for face in &cone.faces {
+        if let Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } = &face.surface
+        {
+            tips += 1;
+            let tip = add(frame.origin, scale(frame.z, -radius / semi_angle.tan()));
+            for up in [0.0005, 0.001, 0.002, 0.005, 0.01] {
+                let p = add(tip, scale(frame.z, up));
+                assert_eq!(solid.classify(p), State::In, "{up} mm inside the tip");
+                assert_eq!(solid.explain(p), [Some(1); 7], "{up} mm inside the tip");
+            }
+        }
+    }
+    assert_eq!(tips, 1);
+    // A whole ball, and a quarter of one: from its first cut on, a quarter turn about its axis.
+    for (name, turn) in [("leaning_ball.step", 1.0), ("quarter_ball.step", 0.25)] {
+        let ball = read(name);
+        let solid = Classifier::new(&ball);
+        let mut poles = 0;
+        for face in &ball.faces {
+            let Surface::Sphere { frame, radius } = &face.surface else {
+                continue;
+            };
+            poles += 2;
+            for k in 0..3000 {
+                let u = (0.001 + 0.999 * f64::from(k) / 3000.0) * std::f64::consts::TAU;
+                let from_cut = (4.0 * u / std::f64::consts::TAU).fract();
+                if turn < 1.0 && !(0.02..0.98).contains(&from_cut) {
+                    continue;
+                }
+                let lean = [0.0005, 0.01, 0.03][k as usize % 3] / radius;
+                let up = if k % 2 == 0 { 1.0 } else { -1.0 };
+                let round = add(scale(frame.x, u.cos()), scale(frame.y, u.sin()));
+                let dir = add(scale(frame.z, up * lean.cos()), scale(round, lean.sin()));
+                for (off, inside) in [(2e-4, false), (-2e-4, true)] {
+                    let p = add(frame.origin, scale(dir, radius + off));
+                    let right = if inside && u < turn * std::f64::consts::TAU {
+                        State::In
+                    } else {
+                        State::Out
+                    };
+                    assert_eq!(solid.classify(p), right, "{name} {k} {off}");
+                }
+            }
+        }
+        assert_eq!(poles, 2, "{name}");
+    }
+}

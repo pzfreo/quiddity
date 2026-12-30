@@ -1383,7 +1383,19 @@ fn misplaces(
     let way = (e2.0 - uv.0, e2.1 - uv.1);
     let side = |p: (f64, f64)| way.0 * (p.1 - uv.1) - way.1 * (p.0 - uv.0);
     let along = |p: (f64, f64)| way.0 * (p.0 - uv.0) + way.1 * (p.1 - uv.1);
-    let mut crossings = 0;
+    let crosses = |a: (f64, f64), b: (f64, f64)| {
+        let (sa, sb) = (side(a), side(b));
+        if (sa > 0.0) == (sb > 0.0) {
+            return false;
+        }
+        // Where the segment meets the line of the way, as a fraction of it.
+        let k = sa / (sa - sb);
+        let x = (a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
+        let s = along(x) / (way.0 * way.0 + way.1 * way.1);
+        s > 0.0 && s < 1.0
+    };
+    let pole = |p: (f64, f64)| surface.singular_v(p.1).is_some();
+    let (mut crossings, mut through_pole) = (0usize, false);
     for w in segments_near(samples, runs, q, d + beyond) {
         if point_segment_distance(q, w[0], w[1]) > d + beyond {
             continue;
@@ -1391,16 +1403,28 @@ fn misplaces(
         let (Some(a), Some(b)) = (at(w[0]), at(w[1])) else {
             continue;
         };
-        let (sa, sb) = (side(a), side(b));
-        if (sa > 0.0) == (sb > 0.0) {
+        if pole(a) || pole(b) {
+            through_pole = true;
             continue;
         }
-        // Where the segment meets the line of the way, as a fraction of it.
-        let k = sa / (sa - sb);
-        let x = (a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
-        let s = along(x) / (way.0 * way.0 + way.1 * way.1);
-        if s > 0.0 && s < 1.0 {
-            crossings += 1;
+        crossings += usize::from(crosses(a, b));
+    }
+    if through_pole {
+        // The trim doesn't follow samples this close to a pole or apex, where the angle swings
+        // fast or is any at all: it runs straight in from the sample before them and straight out
+        // to the one after (`route_singular_points`).
+        let own: Vec<Option<(f64, f64)>> = samples.iter().map(|&p| at(p)).collect();
+        for w in own.windows(2) {
+            let (Some(a), Some(b)) = (w[0], w[1]) else {
+                continue;
+            };
+            let beside = match (pole(a), pole(b)) {
+                (true, false) => b,
+                (false, true) => a,
+                _ => continue,
+            };
+            let v = surface.singular_v(if pole(a) { a.1 } else { b.1 });
+            crossings += usize::from(v.is_some_and(|v| crosses(beside, (beside.0, v))));
         }
     }
     crossings % 2 == 0
