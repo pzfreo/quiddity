@@ -30,7 +30,7 @@ impl Part {
         if matches!(surface, Surface::Plane { .. }) {
             return out;
         }
-        let (Some((u0, u1, v0, v1)), Some(domain)) = (self.uv_bounds(face), self.domain(face))
+        let (Some((u0, u1, v0, v1)), Some(domain)) = (self.uv_bounds(face), self.held_domain(face))
         else {
             return out;
         };
@@ -106,7 +106,9 @@ impl<'a> FaceProbe<'a> {
         let edge_tree = KdTree::new(&points);
         let (mut points, mut grid_at) = (Vec::new(), Vec::new());
         let f = &part.faces[face];
-        if let (Some((u0, u1, v0, v1)), Some(domain)) = (part.uv_bounds(face), part.domain(face)) {
+        if let (Some((u0, u1, v0, v1)), Some(domain)) =
+            (part.uv_bounds(face), part.held_domain(face))
+        {
             let n = 48;
             for i in 0..=n {
                 for j in 0..=n {
@@ -139,7 +141,7 @@ impl<'a> FaceProbe<'a> {
         let hint = (!self.grid_at.is_empty()).then(|| self.grid_at[self.grid_tree.nearest(q).0]);
         let on_surface = surface.parameters(q, hint).and_then(|(u, v)| {
             self.part
-                .domain(self.face)?
+                .held_domain(self.face)?
                 .contains(u, v)
                 .then(|| geom::dist(q, surface.value(u, v)))
         });
