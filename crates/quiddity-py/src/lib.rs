@@ -3,10 +3,11 @@
 //! Every function here returns JSON text; the `quiddity` Python package turns it into dicts
 //! and lists. Every failure is a `QuiddityError` (a `ValueError`) whose `code` is one of
 //! `quiddity serve`'s error codes.
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{PyTypeError, PyUserWarning, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyInt, PyString};
 use quiddity::{Part, RecognitionOptions, file_api, kernel::step, serve};
+use std::ffi::CString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 mod pmi;
@@ -75,6 +76,22 @@ fn run<T: Send>(py: Python<'_>, work: impl FnOnce() -> Result<T, Fail> + Send) -
     detached(py, work)?.map_err(|fail| raise(py, fail))
 }
 
+/// What work gave, after a ``UserWarning`` at the caller where the reader could not resolve some of
+/// the geometry: what is told of such a part can be wrong. One for a part, and the same one never
+/// twice in a call. (Only the command line tells the other warnings.)
+fn warned<T>(py: Python<'_>, (value, mut warnings): (T, Vec<String>)) -> PyResult<T> {
+    warnings.retain(|w| serve::is_unread_geometry(w));
+    warnings.dedup();
+    let category = py.get_type::<PyUserWarning>();
+    for warning in &warnings {
+        // A path can't hold a NUL; were there one, the text up to it is told.
+        let text = CString::new(warning.split('\0').next().unwrap_or_default())?;
+        // Level 2: the caller of the Python function that calls this one.
+        PyErr::warn(py, &category, &text, 2)?;
+    }
+    Ok(value)
+}
+
 /// A part argument: an integer, or `"7"`/`"p7"` text (`serve::parse_part`); `None` for the
 /// whole file.
 fn part_arg(py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<Option<usize>> {
@@ -128,6 +145,13 @@ impl Input {
         .map_err(Fail::from)
     }
 
+    fn name(&self) -> &str {
+        match self {
+            Self::Path(path) => path,
+            Self::Bytes(_) => "<bytes>",
+        }
+    }
+
     /// The STEP text: a path's bytes, gunzipped when the name ends in `.gz`.
     fn bytes(self) -> Result<Vec<u8>, Fail> {
         match self {
@@ -147,12 +171,11 @@ impl Input {
         self,
         part: Option<usize>,
         options: &RecognitionOptions,
-    ) -> Result<serve::RecognitionOutput, Fail> {
+    ) -> Result<(serve::RecognitionOutput, Vec<String>), Fail> {
         match self {
             Self::Path(path) => serve::recognise_file_part(&path, part, options),
             Self::Bytes(bytes) => serve::recognise_bytes_part("<bytes>", bytes, part, options),
         }
-        .map(|(output, _)| output)
         .map_err(Fail::from)
     }
 
@@ -160,8 +183,9 @@ impl Input {
         self,
         part: Option<usize>,
         options: &RecognitionOptions,
-    ) -> Result<quiddity::Fingerprints, Fail> {
-        Ok(self.recognition(part, options)?.recognition.fingerprints)
+    ) -> Result<(quiddity::Fingerprints, Vec<String>), Fail> {
+        let (output, warnings) = self.recognition(part, options)?;
+        Ok((output.recognition.fingerprints, warnings))
     }
 }
 
@@ -208,10 +232,11 @@ fn recognise(
     let input = Input::extract(step)?;
     let part = part_arg(py, part)?;
     let options = options(py, integration_budget, k_factor)?;
-    run(py, || {
-        let output = input.recognition(part, &options)?;
-        api(file_api::json(&output))
-    })
+    let told = run(py, || {
+        let (output, warnings) = input.recognition(part, &options)?;
+        Ok((api(file_api::json(&output))?, warnings))
+    })?;
+    warned(py, told)
 }
 
 /// Return complete recognition and evidence as JSON from shared analysis.
@@ -231,19 +256,22 @@ fn recognise_with_evidence(
 ) -> PyResult<String> {
     let input = Input::extract(step)?;
     let options = options(py, None, k_factor)?;
-    run(py, || {
-        if let Input::Path(path) = &input {
-            // Separate "cannot be read" from a refusal of what was read.
-            std::fs::read(path).map_err(|e| Fail {
-                code: "unreadable",
-                message: format!("{path}: {e}"),
-            })?;
-        }
-        api_step(match input {
-            Input::Path(path) => file_api::recognise_with_evidence_file_options(&path, &options),
-            Input::Bytes(bytes) => file_api::recognise_with_evidence_bytes_options(bytes, &options),
-        })
-    })
+    let told = run(py, || {
+        let (path, bytes) = match input {
+            Input::Path(path) => {
+                // Separate "cannot be read" from a refusal of what was read.
+                let bytes = std::fs::read(&path).map_err(|e| Fail {
+                    code: "unreadable",
+                    message: format!("{path}: {e}"),
+                })?;
+                (path, bytes)
+            }
+            Input::Bytes(bytes) => ("<bytes>".to_owned(), bytes),
+        };
+        let told = file_api::recognise_with_evidence_warned(&path, bytes, &options);
+        api_step(told.map(|(json, warning)| (json, warning.into_iter().collect())))
+    })?;
+    warned(py, told)
 }
 
 #[pyfunction]
@@ -259,14 +287,14 @@ fn evidence(
     let input = Input::extract(step)?;
     let part = part_arg(py, part)?;
     let options = options(py, integration_budget, k_factor)?;
-    run(py, || {
-        api(file_api::evidence_with(
-            // Evidence reads only the recognition caches: no second copy of the geometry (#527).
-            &input.load(part)?.into_recognition_part(),
-            framed,
-            &options,
-        ))
-    })
+    let told = run(py, || {
+        // Evidence reads only the recognition caches: no second copy of the geometry (#527).
+        let part = input.load(part)?.into_recognition_part();
+        let warning = serve::unread_geometry(input.name(), &part);
+        let json = api(file_api::evidence_with(&part, framed, &options))?;
+        Ok((json, warning.into_iter().collect()))
+    })?;
+    warned(py, told)
 }
 
 #[pyfunction]
@@ -311,9 +339,11 @@ fn fingerprints(
     let input = Input::extract(step)?;
     let part = part_arg(py, part)?;
     let options = options(py, integration_budget, None)?;
-    run(py, || {
-        api(file_api::json(&input.fingerprints(part, &options)?))
-    })
+    let told = run(py, || {
+        let (fingerprints, warnings) = input.fingerprints(part, &options)?;
+        Ok((api(file_api::json(&fingerprints))?, warnings))
+    })?;
+    warned(py, told)
 }
 
 /// One revision for ``correspond``: STEP (a path or bytes), or fingerprints already made, as the
@@ -346,7 +376,7 @@ impl Revision {
         self,
         which: &str,
         part: Option<usize>,
-    ) -> Result<quiddity::Fingerprints, Fail> {
+    ) -> Result<(quiddity::Fingerprints, Vec<String>), Fail> {
         match self {
             Self::Step(input) => input.fingerprints(part, &RecognitionOptions::default()),
             Self::Fingerprints(_) if part.is_some() => Err(Fail::bad(format!(
@@ -359,6 +389,7 @@ impl Revision {
                     message: format!("the {which} revision is not JSON: {e}"),
                 })?;
                 serve::fingerprints_value(value, &format!("the {which} revision"))
+                    .map(|fingerprints| (fingerprints, Vec::new()))
                     .map_err(Fail::from)
             }
         }
@@ -393,13 +424,14 @@ fn correspond(
             Fail::bad("part is the part of both revisions; give it, or old_part and new_part"),
         ));
     }
-    run(py, || {
-        let result = serve::correspond(
-            &old.fingerprints("old", old_part.or(both))?,
-            &new.fingerprints("new", new_part.or(both))?,
-        )?;
-        api(file_api::json(&result))
-    })
+    let told = run(py, || {
+        let (old, mut warnings) = old.fingerprints("old", old_part.or(both))?;
+        let (new, more) = new.fingerprints("new", new_part.or(both))?;
+        warnings.extend(more);
+        let result = serve::correspond(&old, &new)?;
+        Ok((api(file_api::json(&result))?, warnings))
+    })?;
+    warned(py, told)
 }
 
 /// `quiddity parts`, with the CLI's trailing newline.
@@ -528,9 +560,9 @@ impl ManifestHandle {
                 &product_id,
                 &self.options,
             )
-            .map(|(json, _)| json)
         })?
         .map_err(|e| raise(py, Fail::bad(e)))
+        .and_then(|told| warned(py, told))
     }
 }
 

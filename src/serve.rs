@@ -214,15 +214,50 @@ fn pmi_read_file(
         .map_err(|e| Failure::new("broken_step", format!("{path}: {e}")))
 }
 
+/// What to tell of a part whose faces or edges the reader could not all resolve: whatever is read
+/// from it can be wrong or missing beside them. Every program and binding that reports on a part
+/// says so ([`is_unread_geometry`] finds it among other warnings). One warning, however many
+/// there are: how many, the first of them, and where all faces are listed.
+pub fn unread_geometry(path: &str, part: &Part) -> Option<String> {
+    unread(part).map(|which| format!("{path}: warning: {which}; results beside it can be wrong"))
+}
+
+/// Whether a warning is about geometry that did not resolve.
+pub fn is_unread_geometry(warning: &str) -> bool {
+    warning.contains(UNREAD)
+}
+
+const UNREAD: &str = "geometry did not resolve";
+
+/// How many faces or edges a warning names.
+const TOLD: usize = 10;
+
+fn listed(all: &[usize]) -> String {
+    match all.len().checked_sub(TOLD) {
+        Some(more @ 1..) => format!("{}: {:?} and {more} more", all.len(), &all[..TOLD]),
+        _ => format!("{all:?}"),
+    }
+}
+
+fn unread(part: &Part) -> Option<String> {
+    let (faces, edges) = (part.unresolved_faces(), part.unresolved_edges());
+    let where_all = if faces.len() > TOLD {
+        "; `fingerprints` lists every such face, with the surface \"unresolved\""
+    } else {
+        ""
+    };
+    (!faces.is_empty() || !edges.is_empty()).then(|| {
+        format!(
+            "{UNREAD} (faces {}, edges {}{where_all})",
+            listed(faces),
+            listed(edges)
+        )
+    })
+}
+
 /// Diagnostics of what this run actually retained, rather than promising a family was dropped.
 fn trust_warning(path: &str, part: &Part, document: &RecognitionDocument) -> Option<String> {
-    let mut reasons = Vec::new();
-    let (faces, edges) = (part.unresolved_faces(), part.unresolved_edges());
-    if !faces.is_empty() || !edges.is_empty() {
-        reasons.push(format!(
-            "geometry did not resolve (faces {faces:?}, edges {edges:?})"
-        ));
-    }
+    let mut reasons: Vec<String> = unread(part).into_iter().collect();
     if part.solids.is_empty() {
         reasons.push("no solid authority (shell geometry only)".into());
     } else {
@@ -828,6 +863,20 @@ pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One warning however many faces: their number, the first of them, and where all are listed.
+    #[test]
+    fn many_unread_faces_make_one_short_warning() {
+        let step = include_str!("../tests/fixtures/broken/unresolved_surface.step");
+        let part = crate::kernel::step::read_step(step.as_bytes()).unwrap();
+        let warning = unread_geometry("a.step", &part).unwrap();
+        assert!(warning.contains("(faces [1], edges [])"), "{warning}");
+        assert!(is_unread_geometry(&warning));
+        let all: Vec<usize> = (0..250).collect();
+        let told = listed(&all);
+        assert_eq!(told, "250: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] and 240 more");
+        assert_eq!(listed(&all[..10]), format!("{:?}", &all[..10]));
+    }
 
     #[test]
     fn a_placed_step_recognition_spends_only_its_source_frame_budget() {

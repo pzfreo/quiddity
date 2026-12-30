@@ -6,6 +6,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **A face that couldn't be read is told everywhere.** Features near such a face can be missing or wrong, and only `quiddity recognise` warned of it. Now `quiddity evidence` and `quiddity fingerprints` print the same kind of line on stderr, and in Python `recognise`, `recognise_with_evidence`, `evidence`, `fingerprints` and `correspond` raise one `UserWarning` for such a part. It names up to ten of the faces and says where all are listed. The JSON doesn't change. `quiddity fingerprints` now also prints the other warnings of `quiddity recognise`, such as a missing part frame. **For Python programs that turn warnings into errors:** such a part now stops them.
+
 - **haecceity: solids with a spindle torus face were read wrong inside (For #915).** Such a torus (major radius smaller than the tube radius) crosses itself, and rays also counted hits on its inner sheet, which is no part of the face.
   - **Wrong before:** points inside such a solid could be told as outside, and the other way round. `common_volume` could give a wrong volume, also 0 for a block wholly inside the solid, without a warning. So could what is built on these two.
   - **Which shapes:** faces whose tube radius is more than twice the major radius, faces that run to the torus's axis, and all with a negative major radius, where rays also missed the ends of the face. Ring and horn tori aren't affected.

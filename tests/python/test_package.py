@@ -477,3 +477,38 @@ def test_errors_are_quiddity_errors_with_serve_codes():
         assert why.value.code == code, why.value
         with pytest.raises(ValueError):
             call()
+
+
+UNREAD = FIXTURES / "broken" / "unresolved_surface.step"
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        quiddity.recognise,
+        quiddity.recognise_with_evidence,
+        quiddity.evidence,
+        quiddity.fingerprints,
+        lambda step: quiddity.correspond(step, step),
+    ],
+)
+def test_a_face_that_could_not_be_read_is_told(call):
+    for step in (str(UNREAD), UNREAD.read_bytes()):
+        with pytest.warns(UserWarning, match=r"geometry did not resolve \(faces \[1\], edges \[\]\)") as told:
+            call(step)
+        assert len(told) == 1, [str(w.message) for w in told]
+        assert told[0].filename == __file__, "told at the caller"
+
+
+def test_a_part_read_whole_is_told_nothing(recwarn):
+    for call in (quiddity.recognise, quiddity.recognise_with_evidence, quiddity.evidence, quiddity.fingerprints):
+        call(str(PLATE))
+    assert not recwarn.list
+
+
+@pytest.mark.parametrize("command", [[], ["evidence"], ["fingerprints"]])
+def test_the_command_line_tells_of_a_face_that_could_not_be_read(command):
+    run = cli(*command, UNREAD)
+    assert run.returncode == 0 and json.loads(run.stdout)
+    assert b"geometry did not resolve (faces [1], edges [])" in run.stderr
+    assert b"did not resolve" not in cli(*command, PLATE).stderr
