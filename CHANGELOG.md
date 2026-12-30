@@ -4,6 +4,10 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+- **haecceity: `Part::bounds` panicked on parts with very short spline edges (For #969).** On an edge whose curve runs over a tiny range of its parameter, such as 0.000004 mm of a thread's edge, every sample between the ends wasn't a number. `Part::bounds` and `face_bounds` stopped the program there. Now such an edge gets its samples like any other.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
