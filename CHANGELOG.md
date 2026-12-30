@@ -24,7 +24,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: distances to a closed spline face could be too large beside its seam (For #994).** The search for the nearest place stopped where the surface's parameters end, also where the surface closes on itself and goes on. `FaceProbe::distance` was then too large in a strip beside that line, without a warning, also for points on the face itself.
   - **How much:** it grows with the part. On two made-up shapes up to 0.05 mm at a radius of about 1 mm, 0.3 mm at 10 mm and 3 mm at 100 mm. In our own test files up to 6.6 mm.
   - **Now** the search goes on across the seam. Of 857,581 places on closed faces of our test files 67,334 had a distance that wasn't 0, and 3,211 have now, on 31 faces and for other reasons. Of 690,576 distances to points round curved faces 16 changed, all to smaller ones.
-  - **Not covered:** only one nearest place is still sought. Where a spline face has several, such as on both sides of a hollow, the distance can still be far too large.
+  - **Not covered:** only one nearest place is still sought. Where a curved spline face has several, such as on both sides of a hollow, its distance can still be far too large, without a warning (#876).
 
 ## 0.7.7 (2026-12-30)
 
