@@ -29,7 +29,7 @@ use crate::kernel::brep::{Arc, Edge, Face, Loop, Part, Solid};
 use crate::kernel::geom::{self, Curve, Frame, Surface, V3};
 use crate::kernel::rays::RayCaster;
 use crate::kernel::sampling::sample_edge;
-use crate::kernel::volume::{Probe, common_volume};
+use crate::kernel::volume::{Probe, common_volume_despite_unread_faces as common_volume};
 
 /// Per axis `(low, high)`.
 pub type Bounds3 = [(f64, f64); 3];

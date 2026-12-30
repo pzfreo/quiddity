@@ -11,7 +11,9 @@ use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::Classifier;
 use crate::kernel::geom::{self, Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, V3};
 use crate::kernel::sampling::edge_interval;
-use crate::kernel::volume::{Prism, PrismEdge, Probe, common_volume};
+use crate::kernel::volume::{
+    Prism, PrismEdge, Probe, common_volume_despite_unread_faces as common_volume,
+};
 
 use super::planes::axis_aligned_axis;
 

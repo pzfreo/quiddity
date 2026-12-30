@@ -16,7 +16,10 @@ use crate::kernel::brep::{Arc, Part};
 use crate::kernel::cover::FaceRef;
 use crate::kernel::geom::{self, V3};
 use crate::kernel::rays::RayCaster;
-use crate::kernel::volume::{Probe, common_volume, fills_at_most, probe_volume};
+use crate::kernel::volume::{
+    Probe, common_volume_despite_unread_faces as common_volume,
+    fills_at_most_despite_unread_faces as fills_at_most, probe_volume,
+};
 
 /// The bevels that explain a ring's entry, and the stock faces they meet (`EntryTreatmentProof`).
 #[derive(Clone, Debug, PartialEq, Eq)]

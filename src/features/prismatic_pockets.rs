@@ -36,7 +36,9 @@ use super::wire_seed::{inner_wires, wire_seed};
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::Curve;
 use crate::kernel::py;
-use crate::kernel::volume::{Prism, PrismEdge, Probe, common_volume, probe_volume};
+use crate::kernel::volume::{
+    Prism, PrismEdge, Probe, common_volume_despite_unread_faces as common_volume, probe_volume,
+};
 
 const AXES: [&str; 3] = ["x", "y", "z"];
 

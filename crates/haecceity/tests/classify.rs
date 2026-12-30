@@ -7,9 +7,10 @@ mod common;
 use haecceity::classify::{Classifier, State};
 use haecceity::geom::{Bounds, Surface};
 use haecceity::hlr::{View, project};
+use haecceity::rays::RayCaster;
 use haecceity::read_step_file;
 use haecceity::step::read_step_file_placed;
-use haecceity::volume::{Probe, common_volume};
+use haecceity::volume::{Probe, common_volume, fills_at_most};
 
 /// The 2026-10-08 review's H7 point, outside the part: a B-spline thread flank (face 60)
 /// whose crossing the seed grid missed made a rotated placement answer In.
@@ -321,6 +322,20 @@ fn hits_on_a_spindles_inner_sheet_do_not_count() {
     }
 }
 
+/// On cgb217 a cylinder's face starts at the axis's own direction. A looser rule for seams askew
+/// on balls and tori moved such a start; it is for those alone.
+#[test]
+fn a_cylinder_keeps_where_its_range_starts() {
+    let Some(dir) = common::corpus_dir() else {
+        assert!(std::env::var_os("QUIDDITY_CORPUS_REQUIRED").is_none());
+        return;
+    };
+    let part = read_step_file(&dir.join("cadgenbench_inputs/cgb217.step.gz")).unwrap();
+    assert!(matches!(part.faces[37].surface, Surface::Cylinder { .. }));
+    let (u0, u1, ..) = part.uv_bounds(37).unwrap();
+    assert!(u0.abs() < 1e-9, "{u0} {u1}");
+}
+
 /// A closed face bounded only by its seam, from pole to pole and back, is all of its surface
 /// however it is turned: at the pole the seam's angle about the axis means nothing. Without a
 /// width a ball had no outline in a drawing, and an apple was taken to be nowhere near a block.
@@ -408,4 +423,45 @@ fn a_face_between_its_poles_has_its_whole_range() {
         asked += 1;
     }
     assert!(asked > 40, "{asked}");
+}
+
+/// A face the reader couldn't resolve is known by its edges alone, and a round one bulges past
+/// them: a block wholly inside a dome gave 0, and one across a ball void more than twice what it
+/// shares, without a warning. With such a face nothing is measured, also where the number would be
+/// right (beside an unread flat face), and whichever solid has it.
+#[test]
+fn no_volume_is_measured_beside_an_unread_face() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let block = |min: [f64; 3], side: f64| {
+        let max = min.map(|x| x + side);
+        Probe::Box(Bounds { min, max })
+    };
+    for (name, probe, want) in [
+        (
+            "spindles/ball_with_flats_6_decimals.step",
+            block([-19.7, -3.8, 5.1], 1.4),
+            2.195_474,
+        ),
+        (
+            "side_net/ball_cross.step",
+            block([-8.575, 13.8625, -3.575], 2.15),
+            4.759_67,
+        ),
+    ] {
+        let read = || read_step_file(&dir.join(name)).unwrap();
+        let whole = read();
+        let volume = common_volume(&Classifier::for_solid(&whole, 0), &probe).unwrap();
+        assert!((volume - want).abs() < 1e-4, "{name}: {volume}");
+        for unread in 0..whole.faces.len() {
+            let mut part = read();
+            part.faces[unread].surface = Surface::Other { kind: "TEST" };
+            let solid = Classifier::for_solid(&part, 0);
+            assert_eq!(common_volume(&solid, &probe), None, "{name} {unread}");
+            assert!(!fills_at_most(&solid, &probe, 1.0), "{name} {unread}");
+            let other = Probe::Solid(RayCaster::for_solid(&part, 0));
+            let solid = Classifier::for_solid(&whole, 0);
+            assert_eq!(common_volume(&solid, &other), None, "{name} {unread}");
+            assert!(!fills_at_most(&solid, &other, 1.0), "{name} {unread}");
+        }
+    }
 }

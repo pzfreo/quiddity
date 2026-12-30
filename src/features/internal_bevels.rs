@@ -13,7 +13,9 @@ use crate::kernel::classify::State;
 use crate::kernel::geom::{self, COORD_FLOOR, V3};
 use crate::kernel::py;
 use crate::kernel::rays::RayCaster;
-use crate::kernel::volume::{Probe, common_volume, probe_volume};
+use crate::kernel::volume::{
+    Probe, common_volume_despite_unread_faces as common_volume, probe_volume,
+};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[non_exhaustive]

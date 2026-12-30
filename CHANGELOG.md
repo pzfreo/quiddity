@@ -17,6 +17,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Wrong before:** `common_volume` for a whole apple or lemon (a spindle torus as one face) and another solid could be 0 or the whole of the other solid. Such pairs may now get `None`: they are refused, not measured.
   - `uv_bounds` now gives such faces their whole range. For a spindle torus as one face it runs from pole to pole. A turned profile with such a face now ends on the axis; it ended up to 0.07 mm before it in our tests.
 
+- **haecceity: no shared volume beside a face that couldn't be read.** Where the reader can't resolve a face, `common_volume` and `fills_at_most` went by its edges alone, and a round face bulges past them.
+  - **Wrong before, without a warning:** in our tests with such a face, 0 instead of 2.2 mm³ inside a ball, and 9.9 instead of 4.8 mm³ across a ball void.
+  - Now `common_volume` is `None` and `fills_at_most` never true if either solid has such a face, wherever it is. **Right answers go too:** beside flat and cylindrical faces they were right in our tests.
+  - **Still wrong, as in 0.7.6:** a solid with a ball or torus face that lacks a full seam, also one written as a surface of revolution, can give 0 or "empty" for a block inside it, without a warning (#976). We know of no real file with such a face.
+  - Recognition goes on as before in a part with an unread face: it can miss or misread features near it. `quiddity recognise` warns of such faces; `quiddity evidence`, `quiddity fingerprints` and the Python functions don't yet.
+
 ## 0.7.6 (2026-12-29)
 
 **For users of 0.7.5.** Volumes that were missing, and a crash fixed.

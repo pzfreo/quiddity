@@ -182,7 +182,7 @@ pub(crate) fn proved_published_corner(
     use crate::kernel::{
         geom,
         rays::RayCaster,
-        volume::{Probe, fills_at_most},
+        volume::{Probe, fills_at_most_despite_unread_faces as fills_at_most},
     };
     let face = *faces.first()?; // caps are evidence, not an extension of the bevel's run
     let mut run = [0.; 3];

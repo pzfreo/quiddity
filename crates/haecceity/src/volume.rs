@@ -376,11 +376,42 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// about 2e-4 mm deep, or 4e-4 mm if both are such solids; with edges that lie off their faces, a
 /// deeper one. The 2e-6 mm above is what the proof promises. It doesn't hold for this answer.
 ///
-/// `None` when the question cannot be answered: a line the rays cannot resolve (a face they
-/// cannot intersect, or crossings whose parity stays odd), a probe clear of every face whose
-/// centre the classifier cannot place, or a solid probe whose own volume is unknown. An
+/// `None` when the question cannot be answered: a solid or a solid probe with a face the reader
+/// could not resolve ([`Part::unresolved_faces`](crate::Part::unresolved_faces)), wherever it is,
+/// a line the rays cannot resolve (crossings whose parity stays odd), a probe clear of every face
+/// whose centre the classifier cannot place, or a solid probe whose own volume is unknown. An
 /// unanswered line is never read as air.
+///
+/// Known to be wrong: a solid with a ball or torus face that lacks a full seam, also one written as
+/// a surface of revolution, can give 0 for a probe inside it (#976).
 pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+    if unread(solid, probe) {
+        return None;
+    }
+    common_volume_despite_unread_faces(solid, probe)
+}
+
+/// Whether the solid or a solid probe has a face without a surface. Where such a face is, is
+/// known by its edges alone, and it can bulge past them: a line that seems to miss it proves
+/// nothing.
+fn unread(solid: &Classifier<'_>, probe: &Probe<'_>) -> bool {
+    let any = |rays: &RayCaster<'_>| {
+        let other = |&f: &usize| matches!(rays.part.faces[f].surface, Surface::Other { .. });
+        rays.faces.iter().any(other)
+    };
+    any(solid.rays()) || matches!(probe, Probe::Solid(p) if any(p))
+}
+
+/// [`common_volume`] without its refusal of faces the reader could not resolve: it can be wrong,
+/// also 0, near one that bulges past its edges. Never publish it.
+///
+/// Only for the recogniser, which asks about a part's other features too and warns of such faces.
+/// To go once it is settled what recognition does beside them.
+#[doc(hidden)]
+pub fn common_volume_despite_unread_faces(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+) -> Option<f64> {
     let first = || volume_one_way(solid, probe, f64::INFINITY);
     let (answer, used) = with_lines(usize::MAX, first);
     answer
@@ -466,7 +497,23 @@ fn volume_one_way(solid: &Classifier<'_>, probe: &Probe<'_>, smaller: f64) -> Op
 /// faces lie on each other: with *limit* 0 it means "nothing thicker than that", not "nothing at
 /// all". And as there, where the boxes round the two don't meet it is true at any *limit* from 0
 /// up without a look, which can pass over a deeper overlap.
+///
+/// Never true where either has a face the reader could not resolve, as [`common_volume`] is
+/// `None` there.
+///
+/// It can be wrongly true where [`common_volume`] is wrongly 0: a ball or torus face without a full
+/// seam (#976).
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
+    !unread(solid, probe) && fills_at_most_despite_unread_faces(solid, probe, limit)
+}
+
+/// [`fills_at_most`] as [`common_volume_despite_unread_faces`] is to [`common_volume`].
+#[doc(hidden)]
+pub fn fills_at_most_despite_unread_faces(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+    limit: f64,
+) -> bool {
     with_lines(usize::MAX, || fills(solid, probe, limit)).0
 }
 
@@ -474,7 +521,9 @@ fn fills(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     if limit == 0.0
         && let Some(members) = solid.members.as_deref().filter(|m| !m.is_empty())
         && (0..solid.rays().part.solids.len()).all(|s| solid.rays().part.solid_is_valid(s))
-        && (members.iter()).all(|m| m.rays().intersectable && fills_at_most(m, probe, 0.0))
+        && members
+            .iter()
+            .all(|m| m.rays().intersectable && fills_at_most_despite_unread_faces(m, probe, 0.0))
     {
         return true;
     }
@@ -492,7 +541,7 @@ fn fills(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     let (sb, pb, own) = (solid.rays().bounds(), probe.bounds(), own_box(probe));
     let past = (0..3).any(|k| pb.min[k] < sb.min[k] || pb.max[k] > sb.max[k]);
     if past && (pb.min != own.min || pb.max != own.max) {
-        return at_most(common_volume(solid, probe));
+        return at_most(common_volume_despite_unread_faces(solid, probe));
     }
     // Only rejection may use an original slab out of order. A positive inset
     // witness rules out emptiness; a raw witness above the limit rules out the
@@ -2923,7 +2972,7 @@ fn separated_volume(s: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
     for m in members {
         let r = m.rays();
         if FlatSolid::cached(r).is_some() {
-            sum += common_volume(m, probe)?;
+            sum += common_volume_despite_unread_faces(m, probe)?;
         } else {
             // The single-solid line integral can miss a curved silhouette.
             // For a complete body inside a box use the flux integral instead.
@@ -5224,7 +5273,7 @@ pub(crate) mod tests {
         part.faces[side.face].surface = Surface::Other { kind: "TEST" };
         let solid = Classifier::new(&part);
         SHARED_LINES.set(0);
-        assert_eq!(common_volume(&solid, &probe), None);
+        assert_eq!(common_volume_despite_unread_faces(&solid, &probe), None);
         assert_eq!(
             SHARED_LINES.get(),
             1,
@@ -5232,7 +5281,7 @@ pub(crate) mod tests {
         );
         for limit in [0.0, 0.5, 1.0] {
             SHARED_LINES.set(0);
-            assert!(!fills_at_most(&solid, &probe, limit));
+            assert!(!fills_at_most_despite_unread_faces(&solid, &probe, limit));
             assert_eq!(SHARED_LINES.get(), 1);
         }
     }
