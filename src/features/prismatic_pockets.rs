@@ -725,4 +725,34 @@ mod tests {
         let (lo, hi) = bounds(-1.0);
         assert!((lo - 4.999).abs() < 1e-12 && (hi - (5.0 - SPAN_EPS)).abs() < 1e-12);
     }
+
+    /// #977: a rim's outside walls close a ring, and a point inside it can lie in the opening.
+    #[test]
+    fn the_outside_of_a_rim_is_no_pocket() {
+        for (name, pockets, prismatic, slots, passages) in [
+            ("pocket", 1, 0, 0, 0),
+            ("opening", 0, 0, 1, 0),
+            ("bore", 0, 0, 0, 0),
+            ("tube", 0, 0, 0, 1),
+            ("island", 2, 1, 0, 0),
+            ("inside_out", 0, 1, 0, 0),
+            ("pane", 0, 1, 1, 0),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/raised_rims/{name}.step.gz"));
+            let part = crate::read_step_file(&path).unwrap();
+            let found = crate::features::inventory(&part).unwrap().accepted();
+            let read = (
+                found.pockets.len(),
+                found.prismatic_pockets.len(),
+                found.slots.len(),
+                found.section_passages.len(),
+            );
+            assert_eq!(read, (pockets, prismatic, slots, passages), "{name}");
+            // The pocket stays, 6 mm deep, and not the rim.
+            if name == "inside_out" {
+                assert_eq!(found.prismatic_pockets[0].depth, 6.0);
+            }
+        }
+    }
 }
