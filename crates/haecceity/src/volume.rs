@@ -79,10 +79,16 @@ impl Prism {
             .loops
             .iter()
             .map(|lp| {
+                // From one of its own points: absolute coordinates far from the origin leave
+                // nothing of a small area.
+                let own = lp.iter().find_map(|e| e.points.first()).copied();
+                let o = own.unwrap_or([0.0; 3]);
                 let twice: f64 = lp
                     .iter()
                     .flat_map(|e| e.points.windows(2))
-                    .map(|w| w[0][u] * w[1][v] - w[1][u] * w[0][v])
+                    .map(|w| {
+                        (w[0][u] - o[u]) * (w[1][v] - o[v]) - (w[1][u] - o[u]) * (w[0][v] - o[v])
+                    })
                     .sum();
                 0.5 * twice.abs()
             })
@@ -8488,5 +8494,38 @@ pub(crate) mod tests {
         assert!((common_volume(&moved_clf, &teeth_probe).unwrap() - 2.25).abs() < 1e-9);
         assert!(!fills_at_most(&moved_clf, &teeth_probe, 0.5));
         assert!(FLAT_EDGES_SCANNED.get() > 0 && FLAT_EDGES_SCANNED.get() < 256);
+    }
+
+    /// #858: a prism wholly inside a solid is shared whole, wherever the two stand. Its area came
+    /// from products of absolute coordinates; far out those leave nothing of it, and it gave 0.
+    #[test]
+    fn a_prism_keeps_its_area_far_from_the_origin() {
+        let cube = fixture("../../../../tests/fixtures/ties/cube.step");
+        let b = cube.solid_bounds(0);
+        let edge = b.max[0] - b.min[0];
+        let near = [0, 1, 2].map(|k| b.min[k] + 0.25 * edge);
+        // Offsets a binary fraction holds exactly, so that the same prism is asked each time.
+        for (off, side) in [
+            (0.0, 0.25),
+            (2f64.powi(20), 0.25),
+            (2f64.powi(20), 2f64.powi(-7)),
+            (2f64.powi(27), 0.25),
+        ] {
+            let moved = cube
+                .transformed(&[[1., 0., 0., off], [0., 1., 0., off], [0., 0., 1., 0.]])
+                .unwrap();
+            let solid = Classifier::for_solid(&moved, 0);
+            let side = side * edge;
+            let min = [near[0] + off, near[1] + off, near[2]];
+            let prism = box_prism(min, min.map(|x| x + side));
+            assert!((prism.area() / (side * side) - 1.0).abs() < 1e-9, "{off}");
+            let probe = Probe::Prism(prism);
+            let shared = common_volume(&solid, &probe).unwrap();
+            assert!(
+                (shared / side.powi(3) - 1.0).abs() < 1e-9,
+                "{off}: {shared}"
+            );
+            assert!(!fills_at_most(&solid, &probe, 0.5), "{off}");
+        }
     }
 }
