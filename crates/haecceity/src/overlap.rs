@@ -186,9 +186,12 @@ fn edge_points(edge: &Edge) -> Vec<V3> {
 /// The signed area of a closed polygon (last point not repeated).
 fn shoelace(points: &[[f64; 2]]) -> f64 {
     let n = points.len();
+    // From one of its own points: the face's stored origin can lie far from the face, and
+    // products of coordinates about it leave nothing of a small area.
+    let from = |i: usize| [0, 1].map(|k| points[i % n][k] - points[0][k]);
     (0..n)
         .map(|i| {
-            let (p, q) = (points[i], points[(i + 1) % n]);
+            let (p, q) = (from(i), from(i + 1));
             p[0] * q[1] - q[0] * p[1]
         })
         .sum::<f64>()
