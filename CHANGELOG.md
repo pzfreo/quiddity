@@ -9,7 +9,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: two measurements went wrong where coordinates are very large (For #858).** Both took an area from products of coordinates about a point far away, which leave nothing, or a wrong rest, of a small area.
   - **`common_volume` with a prism:** far from the origin the volume of a prism wholly inside a solid came out too large, too small or 0, without a warning. A 1 mm prism gave 0 at 100 km, one of 0.008 mm at 1 km. `Prism::area` and `probe_volume` gave 0 too, and `fills_at_most` went wrong with them.
   - **`common_area` of two flat faces:** it could be wrong if the plane's stored origin lies very far from the face, also in a part that stands near the origin.
-  - Near the origin nothing changes: in our test files no answer moved.
+  - In our test files no volume moved. Of 66,788 common areas 41 did by more than 1e-9 of their value: by at most 2.8e-7 of it on faces smaller than 0.001 mm², and by at most 4.4e-7 mm² on larger ones. None became a refusal or the other way round, and no contact between placed parts was added or lost.
 
 ## 0.7.7 (2026-12-30)
 
