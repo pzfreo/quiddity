@@ -9,8 +9,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: points beside a tip or a pole were on the wrong side (For #982, For #981).** `Classifier::classify` could tell points close to a cone's tip, a ball's pole or the points of a spindle torus as inside though they were outside, and the other way round, without a warning. What is built on rays, such as `common_volume`, could be wrong with it.
   - **Where:** beside the tip of whole cones, and beside the pole of balls and cones cut close to it or through it. On most solids within 0.03 mm; on large balls further out, up to 2 mm at a radius of 5 m.
   - **A ball cut just beside its pole (For #981)** could be read as a whole on the wrong side of the cut. One 0.000001 mm beside both poles was; now it is right.
-  - **Now:** close to such a point a face is read as seen along its axis, where nothing swings. On 607,587 points beside made-up cuts 24,456 were wrong before and 1,634 are now; 20 of those were right before.
-  - **Not covered:** solids whose edges stray from their own surfaces by more than their distance to the pole, and cones cut off less than about 0.001 mm below their tip.
+  - **Now:** close to such a point a face is read as seen along its axis, where nothing swings. On 607,587 points beside made-up cuts 24,456 were wrong before and 905 are now; 19 of those were right before.
+  - **Not covered:** solids whose edges stray from their own surfaces by more than their distance to the pole.
 
 ## 0.7.7 (2026-12-30)
 

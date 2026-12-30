@@ -741,3 +741,5 @@ and by one that leans 20 degrees and goes through the pole. `ball_beside_rod.ste
 brep-conformance 3.1.0 (MIT/Apache-2.0, synthetic) case `booleans/overlap/ball-and-rod-off-axis`, file
 `ball-beside-rod-aac6c3c7be12ce8f.e51f413aca185837.step`, unchanged but compressed: what a ball of
 radius 2 and a cylinder of radius 3 mm share, whose wall passes 0.000001 mm beside both poles.
+`cone_cut_below_its_tip.step.gz`: an original STEP fixture under Apache-2.0, made by a script with
+Open CASCADE for #982: a cone cut off 0.0001 mm below its tip.

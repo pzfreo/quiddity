@@ -1246,3 +1246,57 @@ fn a_ball_cut_close_to_its_pole_keeps_its_side_of_the_cut() {
         assert!(asked > 3500 && inside > 500, "{name}: {asked}, {inside}");
     }
 }
+
+/// Issue #982: the rim of a cone cut off 0.0001 mm below its tip is smaller than the reach within
+/// which an edge's chords are corrected, and the correction looked right across it.
+#[test]
+fn a_cone_cut_just_below_its_tip_keeps_its_tiny_rim() {
+    use haecceity::geom::{Surface, add, dot, scale, sub};
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let part = read_step_file(&dir.join("cone_cut_below_its_tip.step.gz")).unwrap();
+    let solid = Classifier::new(&part);
+    let (mut side, mut ends) = (None, Vec::new());
+    for face in &part.faces {
+        match &face.surface {
+            Surface::Cone {
+                frame,
+                radius,
+                semi_angle,
+            } => side = Some((*frame, *radius, *semi_angle)),
+            Surface::Plane { frame } => {
+                let out = if face.reversed { -1.0 } else { 1.0 };
+                ends.push((frame.origin, scale(frame.z, out)));
+            }
+            _ => panic!("another surface"),
+        }
+    }
+    let (frame, radius, slope) = side.expect("a cone");
+    assert_eq!(ends.len(), 2);
+    let tip = add(frame.origin, scale(frame.z, -radius / slope.tan()));
+    let (mut asked, mut inside) = (0, 0);
+    for k in 0..4000 {
+        let turn = 2.399_963 * f64::from(k);
+        let (across, up) = (f64::from(k % 40) * 1e-5, f64::from(k % 97) * 1e-5 - 3e-4);
+        let round = add(scale(frame.x, turn.cos()), scale(frame.y, turn.sin()));
+        let p = add(
+            tip,
+            add(scale(round, across), scale(frame.z, up * slope.signum())),
+        );
+        let [x, y, z] = frame.to_local(p);
+        let depths = ends.iter().map(|&(o, n)| -dot(sub(p, o), n));
+        let depths = depths.chain([(radius + z * slope.tan() - x.hypot(y)) * slope.cos()]);
+        let depths: Vec<f64> = depths.collect();
+        if depths.iter().any(|d| d.abs() < 3e-6) {
+            continue;
+        }
+        asked += 1;
+        let right = if depths.iter().all(|&d| d > 0.0) {
+            inside += 1;
+            State::In
+        } else {
+            State::Out
+        };
+        assert_eq!(solid.classify(p), right, "{p:?}");
+    }
+    assert!(asked > 3000 && inside > 500, "{asked}, {inside}");
+}

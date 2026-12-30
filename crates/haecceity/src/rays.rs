@@ -1122,7 +1122,8 @@ impl<'a> RayCaster<'a> {
                     &part.edges[e].samples,
                     &self.edge_runs[e],
                     c,
-                    reach,
+                    // Not right across an edge smaller than the reach, such as a tiny rim.
+                    reach.min(0.1 * self.edge_boxes[e].diagonal()),
                 ) {
                     inside = !inside;
                 }
