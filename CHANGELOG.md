@@ -13,6 +13,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **haecceity: `Part::bounds` panicked on parts with very short spline edges (For #969).** On an edge whose curve runs over a tiny range of its parameter, such as 0.000004 mm of a thread's edge, every sample between the ends wasn't a number. `Part::bounds` and `face_bounds` stopped the program there. Now such an edge gets its samples like any other.
 
+- **haecceity: a box could be too small beside the seam of a closed surface (For #951).** The search for a face's furthest point stopped at the end of its surface's parameters, also where the surface closes on itself and the face goes on. `Part::bounds`, `solid_bounds` and `face_bounds` were then short on that side, without a warning: by 0.047 mm on one side of half a lemon-shaped body. Only turned and spline faces can be affected.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
