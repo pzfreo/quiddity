@@ -395,6 +395,8 @@ pub(super) struct FaceCache {
     pub(super) uv_loops: OnceLock<Option<Vec<UvLoop>>>,
     pub(super) domain: OnceLock<Option<FaceDomain>>,
     pub(super) closed_domain: OnceLock<Option<Box<FaceDomain>>>,
+    /// The face seen along its axis beside each pole or apex ([`crate::poles`]).
+    pub(super) pole_views: OnceLock<Vec<crate::poles::PoleView>>,
     pub(super) bounds: OnceLock<Bounds>,
     pub(super) mass: OnceLock<super::mass::FaceMass>,
     // All potential holes, separately for projected and STEP boundaries.

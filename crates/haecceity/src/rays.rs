@@ -1046,9 +1046,8 @@ impl<'a> RayCaster<'a> {
         let part = self.part;
         let surface = &part.faces[i].surface;
         let exact = surface.chart().is_none();
-        let domain = part.classification_domain(i);
         let uv = uv.or_else(|| surface.parameters(q, None));
-        let mut inside = domain.is_some_and(|d| uv.is_some_and(|(u, v)| d.contains(u, v)));
+        let (mut inside, view) = uv.map_or((false, None), |uv| part.face_holds(i, uv, q));
         let (mut on_edge, mut in_band) = (false, None);
         // Each edge whose curve passes within reach of the point between its ends: the edge,
         // its nearest point and the reach.
@@ -1089,16 +1088,28 @@ impl<'a> RayCaster<'a> {
             }
         }
         if let Some(uv) = uv {
+            let (pu, pv) = surface.periodic();
+            let turned = |p: V3| {
+                surface.parameters(p, Some(uv)).map(|(u, v)| {
+                    (
+                        if pu { geom::nearest_turn(u, uv.0) } else { u },
+                        if pv { geom::nearest_turn(v, uv.1) } else { v },
+                    )
+                })
+            };
             for &(e, c, reach) in &near {
-                if misplaces(
-                    surface,
-                    q,
-                    uv,
-                    &part.edges[e].samples,
-                    &self.edge_runs[e],
-                    c,
-                    reach,
-                ) {
+                // Beside a pole the boundary is read along the axis, without its seams.
+                let seen = |p: V3| view.map(|view| view.see(p).into());
+                let seam = || {
+                    let uses = part.faces[i].loops.iter().flat_map(|lp| &lp.edges);
+                    uses.filter(|&&(k, _)| k == e).count() > 1
+                };
+                if view.is_some() && seam() {
+                    continue;
+                }
+                let at: &dyn Fn(V3) -> Option<(f64, f64)> =
+                    if view.is_some() { &seen } else { &turned };
+                if misplaces(at, q, &part.edges[e].samples, &self.edge_runs[e], c, reach) {
                     inside = !inside;
                 }
             }
@@ -1348,54 +1359,32 @@ pub(super) fn nearest_on_edge(edge: &Edge, q: V3) -> (V3, bool, Option<usize>) {
     }
 }
 
-/// Whether an edge's polyline, in *surface*'s parameters as the trim test sees it, puts the
-/// point *q* (at parameters *uv*) on the other side of the edge from where its curve does: the
+/// Whether an edge's polyline, in the plane *at* the trim test sees it in, puts the point *q* on
+/// the other side of the edge from where its curve does: the
 /// way from *q* through *c*, the curve's nearest point, to *beyond* past it crosses the curve
 /// once, and must cross the polyline an odd number of times too. Only segments within the
 /// length of that way of *q* can cross it.
 fn misplaces(
-    surface: &Surface,
+    at: &dyn Fn(V3) -> Option<(f64, f64)>,
     q: V3,
-    uv: (f64, f64),
     samples: &[V3],
     runs: &[Bounds],
     c: V3,
     beyond: f64,
 ) -> bool {
-    let (pu, pv) = surface.periodic();
-    let at = |p: V3| {
-        surface.parameters(p, Some(uv)).map(|(u, v)| {
-            (
-                if pu { geom::nearest_turn(u, uv.0) } else { u },
-                if pv { geom::nearest_turn(v, uv.1) } else { v },
-            )
-        })
-    };
     let d = geom::dist(q, c);
     // On the curve to within rounding there is no side to read.
     if d <= 1e-10 {
         return false;
     }
     let end = geom::add(c, geom::scale(geom::sub(c, q), beyond / d));
-    let Some(e2) = at(end) else {
+    let (Some(uv), Some(e2)) = (at(q), at(end)) else {
         return false;
     };
     let way = (e2.0 - uv.0, e2.1 - uv.1);
     let side = |p: (f64, f64)| way.0 * (p.1 - uv.1) - way.1 * (p.0 - uv.0);
     let along = |p: (f64, f64)| way.0 * (p.0 - uv.0) + way.1 * (p.1 - uv.1);
-    let crosses = |a: (f64, f64), b: (f64, f64)| {
-        let (sa, sb) = (side(a), side(b));
-        if (sa > 0.0) == (sb > 0.0) {
-            return false;
-        }
-        // Where the segment meets the line of the way, as a fraction of it.
-        let k = sa / (sa - sb);
-        let x = (a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
-        let s = along(x) / (way.0 * way.0 + way.1 * way.1);
-        s > 0.0 && s < 1.0
-    };
-    let pole = |p: (f64, f64)| surface.singular_v(p.1).is_some();
-    let (mut crossings, mut through_pole) = (0usize, false);
+    let mut crossings = 0;
     for w in segments_near(samples, runs, q, d + beyond) {
         if point_segment_distance(q, w[0], w[1]) > d + beyond {
             continue;
@@ -1403,28 +1392,16 @@ fn misplaces(
         let (Some(a), Some(b)) = (at(w[0]), at(w[1])) else {
             continue;
         };
-        if pole(a) || pole(b) {
-            through_pole = true;
+        let (sa, sb) = (side(a), side(b));
+        if (sa > 0.0) == (sb > 0.0) {
             continue;
         }
-        crossings += usize::from(crosses(a, b));
-    }
-    if through_pole {
-        // The trim doesn't follow samples this close to a pole or apex, where the angle swings
-        // fast or is any at all: it runs straight in from the sample before them and straight out
-        // to the one after (`route_singular_points`).
-        let own: Vec<Option<(f64, f64)>> = samples.iter().map(|&p| at(p)).collect();
-        for w in own.windows(2) {
-            let (Some(a), Some(b)) = (w[0], w[1]) else {
-                continue;
-            };
-            let beside = match (pole(a), pole(b)) {
-                (true, false) => b,
-                (false, true) => a,
-                _ => continue,
-            };
-            let v = surface.singular_v(if pole(a) { a.1 } else { b.1 });
-            crossings += usize::from(v.is_some_and(|v| crosses(beside, (beside.0, v))));
+        // Where the segment meets the line of the way, as a fraction of it.
+        let k = sa / (sa - sb);
+        let x = (a.0 + k * (b.0 - a.0), a.1 + k * (b.1 - a.1));
+        let s = along(x) / (way.0 * way.0 + way.1 * way.1);
+        if s > 0.0 && s < 1.0 {
+            crossings += 1;
         }
     }
     crossings % 2 == 0
