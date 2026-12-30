@@ -654,7 +654,13 @@ impl NurbsCurve {
             } else {
                 ((t - h).max(lo), (t + h).min(hi))
             };
-            let d = geom::scale(geom::sub(at(tb), at(ta)), 1.0 / (tb - ta));
+            // Where the step is lost in the parameter's last digit the two points are one and give
+            // no slope (#969).
+            let d = if tb > ta {
+                geom::scale(geom::sub(at(tb), at(ta)), 1.0 / (tb - ta))
+            } else {
+                self.derivative(wrap(t))
+            };
             let dd = geom::dot(d, d);
             if dd < 1e-300 {
                 break;
@@ -2814,5 +2820,53 @@ mod tests {
             // Tangent to the unit circle.
             assert!(crate::geom::dot(d, arc.value(t)).abs() < 1e-12);
         }
+    }
+
+    /// #969: a thread's edges 0.000004 mm long run over 2.9e-8 of a parameter near 60. The step
+    /// the inversion took its slope from was smaller than the parameter's last digit: no slope,
+    /// and every sample of the edge between its ends was NaN.
+    #[test]
+    fn a_very_short_parameter_range_inverts_like_a_long_one() {
+        let (a, b) = (
+            [281.78593597709994, 200.3338464556044, -77.45132466302844],
+            [281.7859384056103, 200.33384298518232, -77.45132552758406],
+        );
+        let at = |k: f64| geom::add(a, geom::scale(geom::sub(b, a), k));
+        for (lo, hi) in [
+            (59.85971557236517, 59.85971560116214),
+            (59.85971557236517, 59.85971557236517_f64.next_up()),
+            (-1e9, -1e9 + 1e-5),
+            (0.0, 1.0),
+        ] {
+            let knots = [[lo; 8], [hi; 8]].concat();
+            let points = (0..8).map(|k| at(f64::from(k) / 7.0)).collect();
+            let curve = NurbsCurve::new(7, points, vec![1.0; 8], knots).unwrap();
+            for k in 0..=16 {
+                let p = at(f64::from(k) / 16.0);
+                let t = curve.invert(p);
+                assert!((lo..=hi).contains(&t), "{lo} to {hi}: {t}");
+                // As near as the range's own numbers allow.
+                let digit = (lo.abs().max(hi.abs()) * f64::EPSILON / (hi - lo)).min(1.0);
+                let off = geom::dist(curve.value(t), p) / geom::dist(a, b);
+                assert!(off <= 1e-6 + 2.0 * digit, "{lo} to {hi}: {off}");
+            }
+            let edge = crate::geom::Curve::Nurbs(curve);
+            let samples = crate::sampling::sample_edge(&edge, a, b, true, false);
+            assert!(
+                samples.iter().flatten().all(|x| x.is_finite()),
+                "{lo} to {hi}"
+            );
+        }
+        // A corner has no exact derivative to go by: a step that isn't lost must be used.
+        let corner = NurbsCurve::new(
+            1,
+            vec![[0.0; 3], [50.0, 0.0, 0.0], [50.0, 50.0, 0.0]],
+            vec![1.0; 3],
+            vec![1e9, 1e9, 1e9 + 4.0, 1e9 + 8.0, 1e9 + 8.0],
+        )
+        .unwrap();
+        let p = [49.96, 0.0, 0.0];
+        let off = geom::dist(corner.value(corner.invert(p)), p);
+        assert!(off < 1e-5, "{off}");
     }
 }

@@ -11,6 +11,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **`common_area` of two flat faces:** it could be wrong if the plane's stored origin lies very far from the face, also in a part that stands near the origin.
   - In our test files no volume moved. Of 66,788 common areas 41 did by more than 1e-9 of their value: by at most 2.8e-7 of it on faces smaller than 0.001 mm², and by at most 4.4e-7 mm² on larger ones. None became a refusal or the other way round, and no contact between placed parts was added or lost.
 
+- **haecceity: `Part::bounds` panicked on parts with very short spline edges (For #969).** On an edge whose curve runs over a tiny range of its parameter, such as 0.000004 mm of a thread's edge, every sample between the ends wasn't a number. `Part::bounds` and `face_bounds` stopped the program there. Now such an edge gets its samples like any other.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
@@ -2552,7 +2554,6 @@ Upgrading from 0.4.9:
 - Python native entry points catch internal Rust panics as `quiddity.QuiddityError`
   (a `RuntimeError`, caught by `except Exception`) with the panic message. Normal
   input errors retain their existing `ValueError` / `PmiError` types.
-
 
 - PMI edition upgrades report R4 repairs for unset required `label`/`text` attributes,
   writing empty strings without inventing identifiers or other values. Ordinary AP242
