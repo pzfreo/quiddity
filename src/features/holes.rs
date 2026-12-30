@@ -1484,6 +1484,22 @@ mod tests {
         }
     }
 
+    /// Published steps without `exact_depth`, once each is seen to be the depth beside it: these
+    /// parts' depths have at most two decimals.
+    fn sized(steps: &serde_json::Value) -> serde_json::Value {
+        let mut steps = steps.clone();
+        let each: Vec<&mut serde_json::Value> = match &mut steps {
+            serde_json::Value::Array(steps) => steps.iter_mut().collect(),
+            step => vec![step],
+        };
+        for step in each {
+            let step = step.as_object_mut().unwrap();
+            let exact = step.remove("exact_depth").unwrap().as_f64().unwrap();
+            assert!((exact - step["depth"].as_f64().unwrap()).abs() < 1e-9);
+        }
+        steps
+    }
+
     /// #968: two decimals leave a skin where the hole is drilled again from its record.
     #[test]
     fn a_holes_exact_depth_stands_beside_its_published_one() {
@@ -2161,7 +2177,7 @@ mod tests {
             let holes: Vec<_> = doc.records.iter().filter(|r| r.family == "holes").collect();
             assert_eq!(holes.len(), 1);
             assert_eq!(
-                holes[0].parameters["cbore"],
+                sized(&holes[0].parameters["cbore"]),
                 serde_json::json!({"diameter":16.4,"depth":1.4,"faces":[2,10]})
             );
             assert!(holes[0].parameters["spotface"].is_null());
@@ -2228,7 +2244,7 @@ mod tests {
                 let doc = crate::recognition::document(&recognition, part.faces.len());
                 let record = doc.records.iter().find(|r| r.id == "holes/0").unwrap();
                 assert_eq!(
-                    record.parameters["cbore"],
+                    sized(&record.parameters["cbore"]),
                     serde_json::json!({"diameter":18.,"depth":6.,"faces":[4]})
                 );
                 assert_eq!(record.faces, [2, 4, 6]);
@@ -2242,7 +2258,7 @@ mod tests {
                 assert_eq!(fp.sizes["cbore.diameter"], 18.);
                 if outer_depth == 5. {
                     assert_eq!(
-                        record.parameters["outer_steps"],
+                        sized(&record.parameters["outer_steps"]),
                         serde_json::json!([{"diameter":60.,"depth":5.,"faces":[2]}])
                     );
                     assert_eq!(fp.sizes["outer_steps.count"], 1.);
@@ -2335,7 +2351,7 @@ mod tests {
         );
         let published = serde_json::to_value(&patterns[0]).unwrap();
         assert_eq!(
-            published["holes"][0]["outer_steps"],
+            sized(&published["holes"][0]["outer_steps"]),
             serde_json::json!([
                 {"diameter":70.,"depth":5.,"faces":[2]}, {"diameter":50.,"depth":3.,"faces":[4]}
             ])
