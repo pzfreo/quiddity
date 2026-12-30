@@ -277,7 +277,7 @@ impl Evidence {
                     let (along, lo, hi) = (o.record.long_axis(), o.record.lo(), o.record.hi());
                     let slack = 1e-3 * (hi - lo);
                     let walls: Faces = (o.defining.iter())
-                        .map(|&w| super::regions::coplanar_region(ctx.part, w))
+                        .map(|&w| super::regions::wall_region(ctx.part, w))
                         .filter(|wall| wall.len() > 1)
                         .flatten()
                         .collect();

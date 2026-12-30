@@ -348,7 +348,7 @@ impl<'c, 'a> Scan<'c, 'a> {
         (self.faces.iter().filter(across))
             .filter(|f| ahead(f) <= near + COORD_FLOOR)
             .any(|f| {
-                super::regions::coplanar_region(part, f.node).len() > 1
+                super::regions::wall_region(part, f.node).len() > 1
                     && super::regions::divided_rectangle(part, f.node).is_none()
             })
     }

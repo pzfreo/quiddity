@@ -349,6 +349,7 @@ mod tests {
         let four = vec![[2., 10.]; 4];
         for (name, slots, pockets) in [
             ("diagonal", four.clone(), vec![]),
+            ("diagonal_turned_6_decimals", four.clone(), vec![]),
             ("curved_spline", four, vec![]),
             ("grid_slot", vec![[2., 10.]], vec![]),
             ("split_pocket", vec![], vec![[4., 10., 3.]]),
@@ -365,9 +366,15 @@ mod tests {
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/divided_walls/{name}.step.gz"));
-            let part = crate::read_step_file(&path).unwrap();
+            let mut part = crate::read_step_file(&path).unwrap();
+            let turned = name.contains("turned");
+            if turned {
+                let frame = crate::frames::infer_part_frame(&part).unwrap();
+                part = part.transformed(&frame.normalisation()).unwrap();
+            }
             let found = crate::features::inventory(&part).unwrap().accepted();
-            let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+            let off = if turned { 1e-5 } else { 1e-6 };
+            let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < off);
             let mut read: Vec<_> = found.slots.iter().map(|s| [s.width, s.length]).collect();
             read.sort_by(|a, b| a[1].total_cmp(&b[1]));
             assert!(
