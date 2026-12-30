@@ -810,6 +810,14 @@
     "tests/fixtures/radial_fin_tube.step.gz": "ec4a81981322d14bb5a4c752662da7b5557727fda91ef4dbddce8dbce8716616",
     "tests/fixtures/radial_fin_walls.step.gz": "5bf3058b2d5d2080cad9284cdeda541e346c1b6fd33bd04d2865f90b1c8276e6",
     "tests/fixtures/radial_fins.README.md": "d8f249e4f06ecd46db6ab0d81a487d8a5fe6133c1221ad3051d31f9bb21f7d0b",
+    "tests/fixtures/raised_rims/README.md": "85d381f112390f8477476f114cfe4558ab4c35020673ea3b5f857ef543af5c89",
+    "tests/fixtures/raised_rims/bore.step.gz": "bfb138465c712d5a3911785b31bd4e8fe955fd2e226f001644f9835647e637e4",
+    "tests/fixtures/raised_rims/inside_out.step.gz": "0c39423231da3c9172f47fcbf07184cff62791c8469edab1c651028cfa20cb95",
+    "tests/fixtures/raised_rims/island.step.gz": "64ef7f93713865f82c4f59b521f9886595b95411319b6187155af2161b46569b",
+    "tests/fixtures/raised_rims/opening.step.gz": "0ce2c8cbfcf81f0f820eac307172599a9d9c77fedfffd005797afd1ca93f67ed",
+    "tests/fixtures/raised_rims/pane.step.gz": "0e18c4d6759ea28c9ab7745085df1680c33e9ef6518fd21552a18b71a702fb4c",
+    "tests/fixtures/raised_rims/pocket.step.gz": "0a4fec09c8b1732d394b5fceca068c1ab31b7b2f336b127cb3a09ce7dce0cc55",
+    "tests/fixtures/raised_rims/tube.step.gz": "3f8bfb52814aece736058cac124e999b0f84d7bbf1b99851484d6c29f6c72a0f",
     "tests/fixtures/recognition011_oriented.json.gz": "8e35a9e6375b3e718ede46a79aa6e8a414833ea2533561f6a2c05472c0f9d576",
     "tests/fixtures/reconcile_scenarios.json": "09b0a84ab20b84491e0073b6ad4bab53a973692b5fa3da26d217ad3f2f619993",
     "tests/fixtures/references/correspondence.json": "2566bcbe708fefa8f1ec628dfa204f83ea8c68221df502d3d94630f962dcabb9",
@@ -1002,5 +1010,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "c3574273f27794f00991ea346bb7659894043829"
+  "source_commit": "0863aa2812d2eb01d5c11fcd0b824c76b5f336cc"
 }
