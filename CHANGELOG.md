@@ -21,6 +21,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **haecceity: a box could be too small beside the seam of a closed surface (For #951).** The search for a face's furthest point stopped at the end of its surface's parameters, also where the surface closes on itself and the face goes on. `Part::bounds`, `solid_bounds` and `face_bounds` were then short on that side, without a warning: by 0.047 mm on one side of half a lemon-shaped body. Only turned and spline faces can be affected.
 
+- **haecceity: a turned face could be read as the other part of its surface (For #983).** Where a turned profile runs from its axis back to it, as in a cone with a rounded tip whose arc isn't centred exactly, a face on one part of it could be read as the other part. `Classifier::classify` then called points inside the solid `Out`, and `FaceProbe::distance`, `Part::bounds`, `solid_bounds` and `face_bounds` were wrong with it, without a warning.
+  - **Now** such a face is read from its seam, the edge it uses twice: the face lies on both sides of it. Faces without a seam, such as half a turn, are read as before (#992).
+  - **Not yet:** `Part::domain` itself still gives the other part for such a face, and so do the readings built on it: hidden lines, convex or concave edges, and the check of face senses at import.
+  - @@SETS@@
+  - **Volumes and areas** are worked out as before. @@VOLUMES@@
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

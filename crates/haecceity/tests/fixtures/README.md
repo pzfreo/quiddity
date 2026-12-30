@@ -749,3 +749,10 @@ its seam ends a little beside the poles. `half_ball_two_decimals.step`,
 `tiny_ball_with_a_bore_one_decimal.step.gz` and `tiny_ball_with_a_bore_one_decimal_2.step.gz` are from
 the same script: half a ball of radius 3.06 mm, points and directions at 2 decimals, and two balls of
 radius 0.05 mm with a bore, points at 1 decimal, where an edge has collapsed onto the centre.
+
+`turned_tip.step`, `turned_tip_six_decimals.step`, `turned_lens_six_decimals.step`,
+`turned_lobe_six_decimals.step` and `drilled_lens.step.gz`: original STEP fixtures under Apache-2.0,
+made by scripts for #983, the last one with Open CASCADE. Their profile runs from its axis back to it.
+The tips are cones with a rounded end whose arc is centred 0.000003 and 0.00001 mm off the axis; the
+lens is that arc alone; the lobe is one of the two parts of a profile that touches its axis in between;
+the drilled lens has a hole through its seam.
