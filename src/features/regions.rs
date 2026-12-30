@@ -20,6 +20,11 @@ pub type Region = BTreeSet<usize>;
 
 const LENGTH_REL: f64 = 1e-7;
 
+/// How far apart, in mm, the planes of a divided wall's faces may lie, and its rim off its box: a
+/// part turned out of the axes and written with few decimals has them off by rounding (#714). Far
+/// below any real step: faces of one wall share an edge, too.
+const WALL_SLACK: f64 = 2e-5;
+
 internal_entry! {
 /// Kernel-coordinate equality scaled to the largest of the relevant local lengths
 /// (`_length_tolerance`).
@@ -39,6 +44,16 @@ internal_entry! {
 /// Connected same-principal-plane faces, without crossing a tangent blend (`_coplanar_region`):
 /// empty when the seed is not an axis-aligned plane.
 pub fn coplanar_region(part: &Part, seed: usize) -> Region {
+    region_within(part, seed, 0.0)
+}
+}
+
+/// [`coplanar_region`] of a wall, whose faces may each have their own rounded plane.
+pub(crate) fn wall_region(part: &Part, seed: usize) -> Region {
+    region_within(part, seed, WALL_SLACK)
+}
+
+fn region_within(part: &Part, seed: usize, slack: f64) -> Region {
     let Some((axis, coord)) = axis_aligned_axis(part, seed) else {
         return Region::new();
     };
@@ -56,7 +71,9 @@ pub fn coplanar_region(part: &Part, seed: usize) -> Region {
             };
             let mut scales = vec![seed_scale];
             scales.extend(extents_across(&part.face_bounds(neighbour), axis));
-            if other_axis == axis && (other_coord - coord).abs() <= length_tolerance(&scales) {
+            if other_axis == axis
+                && (other_coord - coord).abs() <= length_tolerance(&scales).max(slack)
+            {
                 found.insert(neighbour);
                 pending.push(neighbour);
             }
@@ -64,6 +81,35 @@ pub fn coplanar_region(part: &Part, seed: usize) -> Region {
     }
     found
 }
+
+/// The coplanar region of a wall that is divided into several faces but is one plain rectangle, and
+/// its box: the faces' areas add up to the box's, however they are divided (#714), but for
+/// [`WALL_SLACK`] all along its rim.
+pub(crate) fn divided_rectangle(part: &Part, seed: usize) -> Option<(Region, Bounds)> {
+    let region = wall_region(part, seed);
+    if region.len() < 2 {
+        return None;
+    }
+    let (axis, _) = axis_aligned_axis(part, seed)?;
+    let mut bounds = part.face_bounds(seed);
+    let mut area = 0.0;
+    for &face in &region {
+        let b = part.face_bounds(face);
+        for i in 0..3 {
+            bounds.min[i] = bounds.min[i].min(b.min[i]);
+            bounds.max[i] = bounds.max[i].max(b.max[i]);
+        }
+        area += part.face_mass(face)?[0];
+    }
+    // The pieces' planes can lie apart by rounding: the wall is where the one furthest out is.
+    if super::graph::normal(part, seed)?[axis] > 0.0 {
+        bounds.min[axis] = bounds.max[axis];
+    } else {
+        bounds.max[axis] = bounds.min[axis];
+    }
+    let whole: f64 = extents_across(&bounds, axis).product();
+    let rim: f64 = 2.0 * extents_across(&bounds, axis).sum::<f64>();
+    ((area - whole).abs() <= WALL_SLACK * rim).then_some((region, bounds))
 }
 
 internal_entry! {

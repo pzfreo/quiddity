@@ -239,6 +239,8 @@ impl From<PassageError> for ReconcileError {
 #[non_exhaustive]
 pub struct Evidence {
     pub pocket_constituent: Vec<Vec<usize>>,
+    /// Per pocket, the pieces of its divided walls that it leaves out or doesn't reach the end of.
+    pub pocket_wall_rests: Vec<Vec<usize>>,
     pub pocket_floor_fillets: Vec<Vec<usize>>,
     pub passage_compatibility: Vec<PassageCompatibilityView>,
     pub risers: Vec<Vec<usize>>,
@@ -268,6 +270,24 @@ impl Evidence {
         passage_compatibility: Vec<PassageCompatibilityView>,
     ) -> Evidence {
         Evidence {
+            pocket_wall_rests: pockets
+                .iter()
+                .map(|o| {
+                    use super::recess_records::Recess;
+                    let (along, lo, hi) = (o.record.long_axis(), o.record.lo(), o.record.hi());
+                    let slack = 1e-3 * (hi - lo);
+                    let walls: Faces = (o.defining.iter())
+                        .map(|&w| super::regions::wall_region(ctx.part, w))
+                        .filter(|wall| wall.len() > 1)
+                        .flatten()
+                        .collect();
+                    let left_out = |f: &usize| {
+                        let (low, high) = super::graph::span(ctx.part, *f, along);
+                        !o.defining.contains(f) || low < lo - slack || high > hi + slack
+                    };
+                    walls.into_iter().filter(left_out).collect()
+                })
+                .collect(),
             pocket_floor_fillets: pockets
                 .iter()
                 .map(|o| o.record.floor_fillets.iter().map(|f| f.face).collect())
@@ -630,13 +650,16 @@ fn recesses(
 ) {
     // Keep the historical sharp-floor precedence. Floor-treated pockets have
     // additional defining faces and retire their ring only after acceptance below.
+    // A pocket read from only a piece of one of a ring's divided walls doesn't stand for the ring.
+    let piece =
+        |j: usize, ring: &Faces| (evidence.pocket_wall_rests[j].iter()).any(|f| ring.contains(f));
     let mut accepted_prismatic = Vec::new();
     for (i, ring) in prismatic.faces.iter().enumerate() {
         let by = winners(pockets, |walls| {
             prismatic_sides[i] == 4 && !walls.is_empty() && walls.is_subset(ring)
         })
         .into_iter()
-        .filter(|&j| evidence.pocket_floor_fillets[j].is_empty())
+        .filter(|&j| evidence.pocket_floor_fillets[j].is_empty() && !piece(j, ring))
         .collect::<Vec<_>>();
         if by.is_empty() {
             accepted_prismatic.push(i);
@@ -650,11 +673,6 @@ fn recesses(
             );
         }
     }
-    let nonrect_prismatic: Vec<usize> = accepted_prismatic
-        .iter()
-        .copied()
-        .filter(|&i| prismatic_sides[i] != 4)
-        .collect();
 
     // A pocket yields, in turn, to an edge-open circular pocket, a rectangular blind slot (by
     // its constituent faces), a passage or a non-rectangular ring containing it.
@@ -686,10 +704,11 @@ fn recesses(
             ),
             (
                 prismatic,
-                nonrect_prismatic
-                    .iter()
-                    .copied()
-                    .filter(|&r| contains(&prismatic.faces[r]))
+                (accepted_prismatic.iter().copied())
+                    .filter(|&r| {
+                        let ring = &prismatic.faces[r];
+                        contains(ring) && (prismatic_sides[r] != 4 || piece(i, ring))
+                    })
                     .collect(),
                 ReasonCode::PocketSupersededByPrismatic,
             ),

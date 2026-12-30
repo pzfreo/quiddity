@@ -32,7 +32,7 @@ pub struct Face {
     pub axis: Option<usize>,
     pub bb: Bounds,
     /// Bounded only by lines and arcs, at least one line and at most one arc, which may be drawn
-    /// in several edges (`_is_wall`).
+    /// in several edges (`_is_wall`); or a piece of a divided rectangle, whatever divides it (#714).
     pub wall: bool,
     pub node: usize,
 }
@@ -89,7 +89,7 @@ pub fn planar_faces(part: &Part, solid: usize) -> Vec<Face> {
                 normal,
                 axis: dominant_axis(normal),
                 bb: part.face_bounds(f),
-                wall: is_wall(part, f),
+                wall: is_wall(part, f) || super::regions::divided_rectangle(part, f).is_some(),
                 node: f,
             })
         })

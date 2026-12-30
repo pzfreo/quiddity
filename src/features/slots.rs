@@ -341,4 +341,66 @@ mod tests {
             }
         }
     }
+
+    /// #714: a flat wall is one wall however it is divided, but only over its own rectangle: slots
+    /// (width, length) and pockets (width, length, depth).
+    #[test]
+    fn walls_however_divided_are_one() {
+        let four = vec![[2., 10.]; 4];
+        for (name, slots, pockets) in [
+            ("diagonal", four.clone(), vec![]),
+            ("diagonal_turned_6_decimals", four.clone(), vec![]),
+            ("curved_spline", four, vec![]),
+            ("grid_slot", vec![[2., 10.]], vec![]),
+            ("split_pocket", vec![], vec![[4., 10., 3.]]),
+            ("step", vec![], vec![]),
+            ("gap", vec![[2., 6.], [2., 7.]], vec![]),
+            (
+                "groove_between_same_width",
+                vec![[2., 8.], [2., 8.]],
+                vec![[2., 4., 2.]],
+            ),
+            ("two_depths", vec![[2., 9.]], vec![]),
+            ("stepped_pocket", vec![], vec![[6., 10., 3.]]),
+            ("pocket_in_pocket", vec![], vec![[10., 12., 3.]]),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/divided_walls/{name}.step.gz"));
+            let mut part = crate::read_step_file(&path).unwrap();
+            let turned = name.contains("turned");
+            if turned {
+                let frame = crate::frames::infer_part_frame(&part).unwrap();
+                part = part.transformed(&frame.normalisation()).unwrap();
+            }
+            let found = crate::features::inventory(&part).unwrap().accepted();
+            let off = if turned { 1e-5 } else { 1e-6 };
+            let near = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < off);
+            let mut read: Vec<_> = found.slots.iter().map(|s| [s.width, s.length]).collect();
+            read.sort_by(|a, b| a[1].total_cmp(&b[1]));
+            assert!(
+                read.len() == slots.len() && read.iter().zip(&slots).all(|(a, b)| near(a, b)),
+                "{name}: {read:?}"
+            );
+            let read: Vec<_> = (found.pockets.iter())
+                .map(|p| [p.width, p.length, p.depth])
+                .collect();
+            assert!(
+                read.len() == pockets.len() && read.iter().zip(&pockets).all(|(a, b)| near(a, b)),
+                "{name}: {read:?}"
+            );
+            // Only the stepped wall leaves half walls, and no piece of a divided wall is read as
+            // the ring of a pocket of its own. The upper pockets of the last two are rings, with a
+            // floor of their own; no pocket read from a piece of a wall takes their place.
+            assert!(name == "step" || found.channels.is_empty(), "{name}");
+            let rings: Vec<_> = (found.prismatic_pockets.iter())
+                .map(|p| (p.sides, p.depth))
+                .collect();
+            let upper = match name {
+                "stepped_pocket" => vec![(5, 4.)],
+                "pocket_in_pocket" => vec![(4, 4.)],
+                _ => vec![],
+            };
+            assert_eq!(rings, upper, "{name}");
+        }
+    }
 }

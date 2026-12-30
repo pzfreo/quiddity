@@ -390,6 +390,18 @@
     "tests/fixtures/countersink_split_by_slot.step": "7e29906d0a4c9ec3089790a3fe11f062ce3b75aa564a6d341258c2eb48056b12",
     "tests/fixtures/countersink_two_face.step.gz": "0e6528f6256e1e0f74a81fcaa1e603db3f9a6ba1189a20c6a61bd75023a78a91",
     "tests/fixtures/diff_end_recesses.step": "e9796ea08fede27244c14d42e14482781e3e0d2c126f91a62b85151d89f98c29",
+    "tests/fixtures/divided_walls/README.md": "736d1636c2e4ee1ad44e84e3491870758a63621567fea5c6f375bbfe7ba24dd5",
+    "tests/fixtures/divided_walls/curved_spline.step.gz": "aa1f131f76149ba65cd46ceef0743f5c15d49150d4927c850ae0e7f9ec08d409",
+    "tests/fixtures/divided_walls/diagonal.step.gz": "ff09c8ee2b8aedec020349c242f7bd2fd260096ca0acad17d6ecaeb258fef03d",
+    "tests/fixtures/divided_walls/diagonal_turned_6_decimals.step.gz": "25b52043a6c17874a9712a5b18119926161db4f861eb9bff822de29743d31d49",
+    "tests/fixtures/divided_walls/gap.step.gz": "0ae299078b6501be156bbed4be297d91600ff1d8414cd10d6a643e116424f281",
+    "tests/fixtures/divided_walls/grid_slot.step.gz": "8b3284b4dfe802c38e46f4ef9365ec9a2c7fdb620c29b12c5605981893c6c664",
+    "tests/fixtures/divided_walls/groove_between_same_width.step.gz": "a587203601c1ff796296a6c219f79e2459e814a5d434699d90e48c662412171d",
+    "tests/fixtures/divided_walls/pocket_in_pocket.step.gz": "79404087058bce6f2c343981ae72cced4476476fdde2914f49982dda655e2383",
+    "tests/fixtures/divided_walls/split_pocket.step.gz": "d1f21b2a9fc1f6f2f13ef0a1da28ea94193330dcea331a45265c5e7b1f14b852",
+    "tests/fixtures/divided_walls/step.step.gz": "34e0d45a16bd605a8386928ca18b4e7e4bc9d836217c93a7da3179fef352ed65",
+    "tests/fixtures/divided_walls/stepped_pocket.step.gz": "a5fcb40be4a60255d51cdc4eaa524ee9cd193bfbebe68307015748605292c814",
+    "tests/fixtures/divided_walls/two_depths.step.gz": "efe10d454d60fb9e091107d3637feb30bc54de722a5172dde6354e0239a9d9bc",
     "tests/fixtures/edge_breaks/README.md": "f19e8069b7ed414b937ec71feb8920aca66d016f437cc589ada7e4cc8eccc12c",
     "tests/fixtures/edge_breaks/bicone.step": "a4d0773318aaf67efdbf4bc988d0f3d5f4d7fbd9d304de088fae5300d866a6df",
     "tests/fixtures/edge_breaks/bicone12.step": "d09775d09455b86ce2882cb5b7a58adccb7514b5e1c577a12d7f77f663926f8f",
@@ -990,5 +1002,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "27a215979dee61614662aec5dc9c4b5c5fbd078a"
+  "source_commit": "c3574273f27794f00991ea346bb7659894043829"
 }

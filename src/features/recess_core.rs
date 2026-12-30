@@ -329,12 +329,46 @@ impl<'c, 'a> Scan<'c, 'a> {
         by_axis
     }
 
+    /// Whether the nearest wall across from *wall* is a piece of a divided one that is no plain
+    /// rectangle.
+    fn faces_a_piece(&self, wall: &Face, axis: usize) -> bool {
+        let ahead = |f: &Face| (f.bb.min[axis] - wall.bb.min[axis]) * wall.normal[axis].signum();
+        let across = |f: &&Face| {
+            f.axis == Some(axis)
+                && f.normal[axis] * wall.normal[axis] < 0.0
+                && ahead(f) > COORD_FLOOR
+                && (0..3).filter(|&a| a != axis).all(|a| {
+                    f.bb.min[a].max(wall.bb.min[a]) < f.bb.max[a].min(wall.bb.max[a]) - COORD_FLOOR
+                })
+        };
+        let near = (self.faces.iter().filter(across))
+            .map(&ahead)
+            .fold(f64::INFINITY, f64::min);
+        let part = self.ctx.part;
+        (self.faces.iter().filter(across))
+            .filter(|f| ahead(f) <= near + COORD_FLOOR)
+            .any(|f| {
+                super::regions::wall_region(part, f.node).len() > 1
+                    && super::regions::divided_rectangle(part, f.node).is_none()
+            })
+    }
+
     /// The wall *face* belongs to: within its coplanar region (`regions::coplanar_region`,
     /// joined across smooth arcs only), the walls of this solid facing the same way that span
     /// *face*'s extent across one in-plane axis and abut it end to end along the other, as a
     /// split wall's strips do. Strips found along both axes, or none, leave the face a wall on
-    /// its own.
+    /// its own. A region that is one plain rectangle is one wall, however it is divided (#714),
+    /// if what it faces is a whole wall too: beside a mere piece its own pieces are read.
     fn wall_of(&self, face: &Face, axis: usize) -> Wall {
+        if let Some((region, bb)) = super::regions::divided_rectangle(self.ctx.part, face.node) {
+            let whole = Face { bb, ..face.clone() };
+            if !self.faces_a_piece(&whole, axis) {
+                return Wall {
+                    face: whole,
+                    members: region.into_iter().collect(),
+                };
+            }
+        }
         let single = || Wall {
             face: face.clone(),
             members: vec![face.node],

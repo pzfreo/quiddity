@@ -242,6 +242,8 @@ fn check_reconcile_scenarios() -> BTreeSet<String> {
                 || vec![Vec::new(); defining["pockets"].len()],
                 |v| face_lists(Some(v)),
             ),
+            // The scenarios have no divided walls.
+            pocket_wall_rests: vec![Vec::new(); defining["pockets"].len()],
             pocket_constituent: face_lists(s.get("pocket_constituent")),
             passage_compatibility: groupings.iter().map(|g| view(g).unwrap()).collect(),
             risers: face_lists(families.get("risers")),
