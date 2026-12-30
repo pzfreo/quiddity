@@ -11,6 +11,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **`common_area` of two flat faces:** it could be wrong if the plane's stored origin lies very far from the face, also in a part that stands near the origin.
   - In our test files no volume moved. Of 66,788 common areas 41 did by more than 1e-9 of their value: by at most 2.8e-7 of it on faces smaller than 0.001 mm², and by at most 4.4e-7 mm² on larger ones. None became a refusal or the other way round, and no contact between placed parts was added or lost.
 
+- **haecceity: `Part::bounds` panicked on parts with very short spline edges (For #969).** On an edge whose curve runs over a tiny range of its parameter, such as 0.000004 mm of a thread's edge, every sample between the ends wasn't a number. `Part::bounds` and `face_bounds` stopped the program there. Now such an edge gets its samples like any other.
+
 - **Holes and counterbores give their depth unrounded too (For #968).** `depth` has two decimals, so a hole drilled again from it could leave a thin skin: 1.46 for 1.462034 mm. The new `exact_depth` beside it is the same span, unrounded, on each hole and on its `cbore`, `spotface`, `outer_steps` and `far_steps`.
   - `depth` keeps its value, and fingerprints, correspondence and patterns still go by it.
   - **If you compare whole records,** you will see a new key, whose last digits can change when the part is moved.
