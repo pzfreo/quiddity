@@ -729,8 +729,9 @@ two solids cross at one place and meet slightly at another. In the `cylinders` p
 pins; `cone` and `ball` have such a face near the crossing, `ball_elsewhere` has its ball away from
 it.
 
-`sharp_cone.step` and `leaning_ball.step` are the files of #982, written by PartUp: a cone that ends
-in a point and a whole ball, both leaning. `quarter_ball.step`: an original STEP fixture under
+`sharp_cone.step` and `leaning_ball.step`: original STEP fixtures under Apache-2.0, made by a script
+from the dimensions in #982, the cone with Open CASCADE: a cone that ends in a point and a whole ball,
+both leaning. `quarter_ball.step`: an original STEP fixture under
 Apache-2.0, made by a script with Open CASCADE for #982: a quarter of a ball of radius 10.7148 mm,
 cut along two meridians.
 

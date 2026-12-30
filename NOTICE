@@ -16,6 +16,9 @@ crates/haecceity/tests/fixtures/generated_unit_cube.f3d is an Apache-2.0
 encoder-generated fixture from cadmpeg/cadmpeg; its source path and hash are recorded
 in crates/haecceity/tests/fixtures/README.md.
 
+Test fixture tests/fixtures/hole_to_channel.step is an own Apache-2.0 model, made by a script with
+Open CASCADE for #968: a 3 mm hole through the 1.462034 mm above a channel.
+
 Test fixture tests/fixtures/countersink_two_face.step.gz is from draftwright-rust's
 tests/fixtures/coverage-holes/countersink-two-face.step, a CC0/own build123d model
 by Paul Fremantle, supplied for issue #83.
