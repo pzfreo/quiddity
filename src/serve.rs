@@ -215,13 +215,15 @@ fn pmi_read_file(
 }
 
 /// What to tell of a part whose faces or edges the reader could not all resolve: whatever is read
-/// from it can be wrong or missing beside them. Every program and binding that reports on a part
-/// says so ([`is_unread_geometry`] finds it among other warnings). One warning, however many
-/// there are: how many, the first of them, and where all faces are listed.
+/// from it can be wrong or missing beside them. One warning, however many there are: how many, the
+/// first of them, and what names them all. ([`is_unread_geometry`] finds it among others.)
 pub fn unread_geometry(path: &str, part: &Part) -> Option<String> {
-    let (faces, edges) = (part.unresolved_faces(), part.unresolved_edges());
+    unread_line(path, part.unresolved_faces(), part.unresolved_edges())
+}
+
+fn unread_line(path: &str, faces: &[usize], edges: &[usize]) -> Option<String> {
     let where_all = if faces.len().max(edges.len()) > TOLD {
-        "; `quiddity recognise` names them all"
+        "; `quiddity FILE.STEP` names them all"
     } else {
         ""
     };
@@ -867,12 +869,16 @@ mod tests {
     /// One warning however many faces: their number, the first of them, and where all are listed.
     #[test]
     fn many_unread_faces_make_one_short_warning() {
+        let short = |faces: &[usize]| unread_line("a.step", faces, &[]).unwrap();
+        let all: Vec<usize> = (0..250).collect();
+        assert!(!short(&all[..10]).contains("names them all"));
+        assert!(short(&all).contains("; `quiddity FILE.STEP` names them all)"));
+        assert_eq!(unread_line("a.step", &[], &[]), None);
         let step = include_str!("../tests/fixtures/broken/unresolved_surface.step");
         let part = crate::kernel::step::read_step(step.as_bytes()).unwrap();
         let warning = unread_geometry("a.step", &part).unwrap();
         assert!(warning.contains("(faces [1], edges [])"), "{warning}");
         assert!(is_unread_geometry(&warning));
-        let all: Vec<usize> = (0..250).collect();
         let told = listed(&all);
         assert_eq!(told, "250: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] and 240 more");
         assert_eq!(listed(&all[..10]), format!("{:?}", &all[..10]));
