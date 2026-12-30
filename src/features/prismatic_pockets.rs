@@ -733,6 +733,7 @@ mod tests {
             ("bore", 0, 0, 0, 0),
             ("tube", 0, 0, 0, 1),
             ("island", 2, 1, 0, 0),
+            ("inside_out", 0, 1, 0, 0),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/raised_rims/{name}.step.gz"));
@@ -745,6 +746,10 @@ mod tests {
                 found.section_passages.len(),
             );
             assert_eq!(read, (pockets, prismatic, slots, passages), "{name}");
+            // The pocket stays, 6 mm deep, and not the rim.
+            if name == "inside_out" {
+                assert_eq!(found.prismatic_pockets[0].depth, 6.0);
+            }
         }
     }
 }
