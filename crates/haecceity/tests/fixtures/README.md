@@ -745,4 +745,7 @@ radius 2 and a cylinder of radius 3 mm share, whose wall passes 0.000001 mm besi
 Open CASCADE for #982: a cone cut off 0.0001 mm below its tip.
 `ball_with_a_flat_five_decimals.step`: an original STEP fixture under Apache-2.0, made by a script with
 Open CASCADE for #982: a ball of radius 10 mm with a flat, its numbers rounded to 5 decimals, so that
-its seam ends a little beside the poles.
+its seam ends a little beside the poles. `half_ball_two_decimals.step`,
+`tiny_ball_with_a_bore_one_decimal.step.gz` and `tiny_ball_with_a_bore_one_decimal_2.step.gz` are from
+the same script: half a ball of radius 3.06 mm, points and directions at 2 decimals, and two balls of
+radius 0.05 mm with a bore, points at 1 decimal, where an edge has collapsed onto the centre.

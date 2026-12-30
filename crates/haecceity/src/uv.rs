@@ -601,6 +601,21 @@ impl Part {
         if loops.iter().any(|lp| lp.winds_v) || !loops.iter().any(swings) {
             return None;
         }
+        let ends = self.face_edges(face).into_iter().flat_map(|e| {
+            let edge = &self.edges[e];
+            [edge.start, edge.end]
+        });
+        let on = |p: V3| {
+            let at = surface
+                .parameters(p, None)
+                .map(|(u, v)| surface.value(u, v));
+            at.is_some_and(|q| geom::dist(p, q) <= FOLLOWED_STRAY)
+        };
+        let strays = self.edge_deviation(face).iter();
+        if strays.into_iter().any(|&(_, stray)| stray > FOLLOWED_STRAY) || !ends.into_iter().all(on)
+        {
+            return None;
+        }
         let followed = self.compute_uv_loops(face, None, None, true)?;
         Some(FaceDomain::new(&followed, surface.periodic()))
     }
@@ -1446,6 +1461,9 @@ impl Part {
         let (mut out, mut followed) = (Vec::new(), true);
         let mut stack = vec![(first, last, 0)];
         while let Some((a, b, depth)) = stack.pop() {
+            if out.len() > MOST_POINTS {
+                return (Vec::new(), false);
+            }
             let small = turn(a.2, b.2) <= STEP;
             let middle = at(0.5 * (a.0 + b.0))
                 .filter(|m| !small && depth < 48 && self.clear_of_pole(face, e, m.1));
@@ -2349,6 +2367,14 @@ fn close_through_collapsed_side(
 
 /// The furthest, in radians, that two neighbouring points of an edge may lie apart round a pole.
 const STEP: f64 = 0.5;
+/// An edge is followed round a pole only in a face whose edges, ends included, all lie this near its
+/// surface, mm: what coordinates are trusted to. In a file with few decimals they lie further off,
+/// and the side an edge passes a pole on is noise.
+const FOLLOWED_STRAY: f64 = geom::COORD_FLOOR;
+/// The most points taken between two samples of an edge to follow it round a pole. Halving gets
+/// past the nearest pass that can be told, 1e-7 mm beside the pole of a ball of 100 m, in under a
+/// hundred; an edge that needs more doesn't lie on the surface, and would never end.
+const MOST_POINTS: usize = 256;
 
 fn turn(a: (f64, f64), b: (f64, f64)) -> f64 {
     (geom::nearest_turn(b.0, a.0) - a.0).abs()

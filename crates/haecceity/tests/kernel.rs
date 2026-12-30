@@ -1336,3 +1336,58 @@ fn a_seam_that_ends_a_little_beside_the_pole_ends_at_it() {
     }
     assert!(inside > 300, "{inside}");
 }
+
+/// Files with too few decimals to tell on which side an edge passes a pole keep the outline of the
+/// samples. Followed round the pole all the same, the half ball was read as its other half, and the
+/// two tiny balls, an edge of theirs rounded onto the centre, never came to an end.
+#[test]
+fn an_edge_that_strays_is_not_followed_round_a_pole() {
+    use haecceity::geom::{Surface, add, dot, norm, scale, sub};
+    let read = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        read_step_file(&dir.join(name)).unwrap()
+    };
+    let part = read("half_ball_two_decimals.step");
+    let solid = Classifier::new(&part);
+    let (mut ball, mut flat) = (None, None);
+    for face in &part.faces {
+        match &face.surface {
+            Surface::Sphere { frame, radius } => ball = Some((frame.origin, *radius)),
+            Surface::Plane { frame } => flat = Some((frame.z, face.reversed)),
+            _ => panic!("another surface"),
+        }
+    }
+    let ((centre, radius), (z, reversed)) = (ball.unwrap(), flat.unwrap());
+    let out = scale(z, if reversed { -1.0 } else { 1.0 });
+    let mut asked = [0, 0];
+    for i in -5..=5 {
+        for j in -5..=5 {
+            for k in -5..=5 {
+                let p = [i, j, k].map(|n: i32| 0.21 * radius * f64::from(n));
+                // Well away from the ball's skin and from the flat, against two decimals.
+                let (depth, below) = (radius - norm(p), -dot(p, out));
+                if depth.abs() < 0.05 * radius || below.abs() < 0.05 * radius {
+                    continue;
+                }
+                let inside = depth > 0.0 && below > 0.0;
+                asked[usize::from(inside)] += 1;
+                let right = if inside { State::In } else { State::Out };
+                assert_eq!(solid.classify(add(centre, p)), right, "{p:?}");
+            }
+        }
+    }
+    assert!(asked[0] > 500 && asked[1] > 100, "{asked:?}");
+    for name in [
+        "tiny_ball_with_a_bore_one_decimal.step.gz",
+        "tiny_ball_with_a_bore_one_decimal_2.step.gz",
+    ] {
+        let part = read(name);
+        let solid = Classifier::new(&part);
+        let bounds = part.bounds();
+        let across = sub(bounds.max, bounds.min);
+        for k in 0..27 {
+            let at = [k % 3, k / 3 % 3, k / 9].map(|n: i32| 0.5 * f64::from(n));
+            solid.classify([0, 1, 2].map(|c| bounds.min[c] + at[c] * across[c]));
+        }
+    }
+}
