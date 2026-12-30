@@ -551,7 +551,15 @@ impl Part {
 
     /// The face's trimmed region in parameter space.
     pub fn domain(&self, face: usize) -> Option<&FaceDomain> {
-        self.domain_on(face, None)
+        self.turned_region(face)
+            .or_else(|| self.domain_on(face, None))
+    }
+
+    /// The region of a turned face as its seam tells it (#983).
+    fn turned_region(&self, face: usize) -> Option<&FaceDomain> {
+        matches!(self.faces[face].surface, Surface::Freeform { .. })
+            .then(|| self.followed_or_turned(face))?
+            .filter(|d| d.turned.is_some())
     }
 
     /// Opposite uses of a seam can project to the same line. For crossings
@@ -576,6 +584,11 @@ impl Part {
     /// [`Self::domain`], but beside a pole or apex with each edge followed round it: for what the
     /// face holds and how far it goes, not for its area or mesh.
     pub(crate) fn held_domain(&self, face: usize) -> Option<&FaceDomain> {
+        self.followed_or_turned(face)
+            .or_else(|| self.domain_on(face, None))
+    }
+
+    fn followed_or_turned(&self, face: usize) -> Option<&FaceDomain> {
         self.cache[face]
             .followed_domain
             .get_or_init(|| {
@@ -583,7 +596,6 @@ impl Part {
                 followed.or_else(|| self.turned_domain(face)).map(Box::new)
             })
             .as_deref()
-            .or_else(|| self.domain(face))
     }
 
     /// The region of a ball's, cone's or torus's face whose boundary passes beside a pole or apex,
