@@ -4,9 +4,25 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
-## Unreleased
+## 0.7.7 (2026-12-30)
 
-- **The outside of a raised rim is no longer read as a pocket (For #977).** Where a rim or a tube stood on a face of a solid and had an opening in it, its outside walls could be read as a prismatic pocket, without a warning: whether they were depended on whether one test point fell in the opening. Now such a ring is left out if beside its walls the material lies inside and the air outside, and nowhere the other way round. On about 7,000 made-up parts all 928 false pockets are gone and no real one. Other records can take the false one's place, such as the step levels a plain pad has too.
+**For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
+
+- **What you must do.** Nothing for most. No format has changed. Manifests written by 0.7.6 must be made again, as after every release. If a Python program of yours turns warnings into errors, it now stops at a part with a face or edge that couldn't be read.
+- **What you gain.**
+  - Many more slots and pockets are found where a CAD system wrote a flat wall as several faces.
+  - The outside of a raised rim with an opening is no longer read as a pocket.
+  - Many more solids with an apple- or lemon-shaped face (a spindle torus) are read right inside, and whole turned balls are no longer missing from drawings.
+  - `quiddity evidence`, `quiddity fingerprints` and the Python functions warn of a face or edge that couldn't be read.
+- **What you lose.**
+  - `common_volume` gives no answer beside a face that couldn't be read, also where the answer was right.
+  - A few slots and pockets with divided walls, in parts turned out of the axes and written with 6 decimals or fewer.
+- **What reads differently.** Parts with divided walls: a pocket can move from `prismatic_pockets` to `pockets` and lose its entry in `section_recesses`, so check stored feature references there. In our 947 test files and the 4,862 conformance files none moved.
+- **What is still wrong.** Some balls and tori give a wrong shared volume, mostly 0, without a warning (#976): faces that lack a full seam, and apple- or lemon-shaped faces in files with rounded coordinates. On 5,620 made-up solids 0.7.6 gave 13,957 wrong answers: 11,578 of them are still wrong, 1,675 are right now and 704 are refused; 176 that were right or refused are wrong now, and 50 right ones are refused. Real files have balls and tori without a seam too, some NIST parts among them. We checked the 54 such faces in 10 real files closely, and all 1,916 solids with a ball or torus in our files more coarsely: no shared volume beside a face without a seam was wrong on a real file. A ball cut right beside its pole can also be read on the wrong side (#981); one conformance file is.
+- **What is still missing.** A slot or pocket whose wall is divided into faces that together don't fill one plain rectangle can still be missing, or get a wrong length or depth. Two solids that touch at cones, spheres, tori or spline faces often get no shared volume. No answer means not known, never zero.
+- **Time.** As 0.7.6: recognition of six large parts takes at most 0.04% more instructions.
+
+- **The outside of a raised rim is no longer read as a pocket (For #977).** Where a rim or a tube stood on a face of a solid and had an opening in it, its outside walls could be read as a prismatic pocket, without a warning: whether they were depended on whether one test point fell in the opening. Now such a ring is left out if beside its walls the material lies inside and the air outside, and nowhere the other way round. On about 7,000 made-up parts all 928 false pockets are gone and no real one. Other records can take the false one's place, such as the step levels a plain pad has too. A false pocket can stay on a surface body and in a file with a face missing.
 
 - **Slots and pockets with divided walls are found (For #714).** Some CAD systems write one flat wall as several faces. Quiddity joined them only where straight, square cuts divided the wall in one direction.
   - **Wrong before, without a warning:** where the dividing edge was askew or a spline, or the wall was divided both ways, a slot could be missing, or read as channels or as pockets half as deep. A pocket with divided walls and floor was read as a prismatic pocket only.
@@ -35,7 +51,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: no shared volume beside a face that couldn't be read.** Where the reader can't resolve a face, `common_volume` and `fills_at_most` went by its edges alone, and a round face bulges past them.
   - **Wrong before, without a warning:** in our tests with such a face, 0 instead of 2.2 mm³ inside a ball, and 9.9 instead of 4.8 mm³ across a ball void.
   - Now `common_volume` is `None` and `fills_at_most` never true if either solid has such a face, wherever it is. **Right answers go too:** beside flat and cylindrical faces they were right in our tests.
-  - **Still wrong, as in 0.7.6 (#976):** some balls and tori give a wrong volume, mostly 0, or a wrong "empty", without a warning. These are faces that lack a full seam, also when written as a surface of revolution, and the face of an apple or lemon (a spindle torus) in a file with rounded coordinates, even with its seam. We know of no real file with a ball or torus that lacks a full seam. On 5,620 such made-up solids, 1,675 answers that were wrong in 0.7.6 are right now and 704 are refused; 176 that were right or refused are wrong.
+  - **Still wrong, as in 0.7.6 (#976):** some balls and tori give a wrong volume, mostly 0, or a wrong "empty", without a warning. These are faces that lack a full seam, also when written as a surface of revolution, and the face of an apple or lemon (a spindle torus) in a file with rounded coordinates, even with its seam. Real files have balls and tori without a seam too; in our check none of them was wrong. On 5,620 made-up solids 0.7.6 gave 13,957 wrong answers: 11,578 of them are still wrong, 1,675 are right now and 704 are refused; 176 that were right or refused are wrong now, and 50 right ones are refused.
   - Recognition goes on as before in a part with an unread face: it can miss or misread features near it.
 
 ## 0.7.6 (2026-12-29)
