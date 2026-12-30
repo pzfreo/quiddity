@@ -1176,7 +1176,10 @@ impl Part {
                 f.surface,
                 Surface::Sphere { .. } | Surface::Cone { .. } | Surface::Torus { .. }
             ) {
-                let (raw, placed) = route_singular_points(&f.surface, raw, f.reversed);
+                let resolved = mesh.is_none()
+                    && boundary.is_none()
+                    && self.resolve_turns(f, lp, &mut raw, &mut origin, &mut firsts);
+                let (raw, placed) = route_singular_points(&f.surface, raw, f.reversed, resolved);
                 (raw, Some(placed))
             } else {
                 // These carriers have no singular-v routing. Their existing
@@ -1288,6 +1291,79 @@ impl Part {
             return None;
         }
         Some(loops)
+    }
+
+    /// Take more points from an edge where two of its samples lie far apart in angle round a pole
+    /// or apex that it passes beside: the side it passes on is the curve's to tell, not the
+    /// chord's, which can lie on the other (#981). Whether every such turn was followed; not so
+    /// where an edge runs through the point itself.
+    fn resolve_turns(
+        &self,
+        f: &Face,
+        lp: &Loop,
+        raw: &mut Vec<(f64, f64)>,
+        origin: &mut Vec<Option<(usize, usize)>>,
+        firsts: &mut [usize],
+    ) -> bool {
+        const STEP: f64 = 0.5;
+        let turn = |a: (f64, f64), b: (f64, f64)| (geom::nearest_turn(b.0, a.0) - a.0).abs();
+        // Off the axis by more than coordinates are trusted to: the angle means something.
+        let clear = |p: V3, (u, v): (f64, f64)| {
+            let axis = f.surface.singular_v(v).map(|v| f.surface.value(u, v));
+            axis.is_none_or(|pole| geom::dist(p, pole) > geom::COORD_FLOOR)
+        };
+        let mut resolved = true;
+        let mut k = 0;
+        while k + 1 < raw.len() {
+            let (a, b) = (raw[k], raw[k + 1]);
+            k += 1;
+            if turn(a, b) <= STEP {
+                continue;
+            }
+            let (Some((place, i)), Some((other, j))) = (origin[k - 1], origin[k]) else {
+                continue;
+            };
+            if place != other || i.abs_diff(j) != 1 {
+                continue;
+            }
+            let edge = &self.edges[lp.edges[place].0];
+            let curve = &edge.curve;
+            let (t0, t1) = (
+                curve.parameter(edge.samples[i]),
+                curve.parameter(edge.samples[j]),
+            );
+            let t1 = curve
+                .period()
+                .map_or(t1, |period| t1 - ((t1 - t0) / period).round() * period);
+            // Halve the way between until each step round is small.
+            let mut added: Vec<(f64, f64)> = Vec::new();
+            let mut stack = vec![(t0, a, t1, b, 0)];
+            while let Some((t0, a, t1, b, depth)) = stack.pop() {
+                let tm = 0.5 * (t0 + t1);
+                let p = curve.value(tm);
+                let m = f.surface.parameters(p, None);
+                match m {
+                    Some(m) if turn(a, b) > STEP && depth < 48 && clear(p, m) => {
+                        stack.push((tm, m, t1, b, depth + 1));
+                        stack.push((t0, a, tm, m, depth + 1));
+                    }
+                    _ => {
+                        resolved &= turn(a, b) <= STEP;
+                        added.push(b);
+                    }
+                }
+            }
+            added.pop();
+            let n = added.len();
+            raw.splice(k..k, added);
+            origin.splice(k..k, std::iter::repeat_n(None, n));
+            firsts
+                .iter_mut()
+                .filter(|first| **first >= k)
+                .for_each(|first| *first += n);
+            k += n;
+        }
+        resolved && raw.iter().all(|&q| clear(f.surface.value(q.0, q.1), q))
     }
 
     /// `BRepTools::UVBounds` — (u_first, u_last, v_first, v_last) of the face's trimmed range.
@@ -1875,6 +1951,7 @@ fn route_singular_points(
     surface: &Surface,
     raw: Vec<(f64, f64)>,
     reversed: bool,
+    resolved: bool,
 ) -> (Vec<(f64, f64)>, Vec<Option<usize>>) {
     let n = raw.len();
     let singular: Vec<bool> = raw
@@ -1935,6 +2012,16 @@ fn route_singular_points(
         let v = surface.singular_v(raw[start].1).expect("a singular sample");
         let (ua, ub) = (raw[before].0, raw[after].0);
         let mut ub = geom::nearest_turn(ub, ua);
+        if resolved {
+            // The samples follow the boundary round the pole: it turns as far as they do.
+            let steps = (start + n - 1..i + n).map(|k| (raw[k % n].0, raw[(k + 1) % n].0));
+            ub = ua
+                + steps
+                    .map(|(a, b)| geom::nearest_turn(b, a) - a)
+                    .sum::<f64>();
+            out.extend(periodic_line(ua, ub, v));
+            continue;
+        }
         let gap = |ub: f64| (regular_turn + ub - ua).abs();
         let unambiguous = runs == 1
             && (gap(ub + TAU) - gap(ub)).abs() > 1e-6
