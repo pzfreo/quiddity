@@ -49,6 +49,10 @@ const SPOTFACE_MAX_DEPTH_MM: f64 = 1.0;
 pub struct CounterBore {
     pub diameter: f64,
     pub depth: f64,
+    /// The span `depth` gives with two decimals, unrounded. Absent in records written before
+    /// 0.7.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_depth: Option<f64>,
     /// Sorted cylinder faces of this step, also among the parent hole's defining faces;
     /// with interchangeable mouths, both mouths' faces. Omitted when not located.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -127,6 +131,11 @@ pub struct HoleRecord {
     pub location: Placed<V3>,
     pub diameter: f64,
     pub depth: f64,
+    /// The span `depth` gives with two decimals, unrounded: along the axis, without mouth
+    /// chamfer or countersink, so not the depth from the surface. For measuring only: which
+    /// holes are alike is decided on `depth`. Absent in records written before 0.7.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_depth: Option<f64>,
     pub bottom: Bottom,
     pub cbore: Option<CounterBore>,
     pub spotface: Option<CounterBore>,
@@ -760,6 +769,7 @@ fn near_side_steps(steps: &[Segment]) -> NearSideSteps {
         let spec = CounterBore {
             diameter: key,
             depth: policy::round_measurement(hi - lo, 2),
+            exact_depth: Some(hi - lo),
             faces: sorted,
         };
         if spec.depth <= SPOTFACE_MAX_DEPTH_MM && spec.depth < SPOTFACE_MAX_RATIO * spec.diameter {
@@ -1202,6 +1212,7 @@ pub fn discover(
             location,
             diameter: bore.diameter,
             depth: policy::round_measurement(depth, 2),
+            exact_depth: Some(depth),
             bottom,
             cbore,
             spotface,
@@ -1464,12 +1475,102 @@ mod tests {
             let spec = Some(CounterBore {
                 diameter,
                 depth: published_depth,
+                exact_depth: Some(raw_depth),
                 faces: vec![7],
             });
             assert_eq!(spotface, if is_spotface { spec.clone() } else { None });
             assert_eq!(cbore, if is_spotface { None } else { spec });
             assert_eq!(faces, [7]);
         }
+    }
+
+    /// Published steps without `exact_depth`, once each is seen to be the depth beside it: these
+    /// parts' depths have at most two decimals.
+    fn sized(steps: &serde_json::Value) -> serde_json::Value {
+        let mut steps = steps.clone();
+        let each: Vec<&mut serde_json::Value> = match &mut steps {
+            serde_json::Value::Array(steps) => steps.iter_mut().collect(),
+            step => vec![step],
+        };
+        for step in each {
+            let step = step.as_object_mut().unwrap();
+            let exact = step.remove("exact_depth").unwrap().as_f64().unwrap();
+            assert!((exact - step["depth"].as_f64().unwrap()).abs() < 1e-9);
+        }
+        steps
+    }
+
+    /// #968: two decimals leave a skin where the hole is drilled again from its record.
+    #[test]
+    fn a_holes_exact_depth_stands_beside_its_published_one() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/hole_to_channel.step"
+        );
+        let part = crate::kernel::step::read_step_file(std::path::Path::new(path)).unwrap();
+        let (s, c) = 0.7_f64.sin_cos();
+        let (t, d) = 0.4_f64.sin_cos();
+        let moved = [
+            [c, -s * d, s * t, 123.456],
+            [s, c * d, -c * t, -78.9],
+            [0., t, d, 41.3],
+        ];
+        let sizes = |placement| {
+            let part = part.transformed(placement).unwrap();
+            let [hole] = &recognise_holes(&part, &HoleOptions::default())[..] else {
+                panic!("one hole");
+            };
+            assert_eq!(hole.depth, 1.46);
+            let exact = hole.exact_depth.unwrap();
+            assert!((exact - 1.462034).abs() < 1e-9, "{exact}");
+            let prints = crate::correspondence::fingerprints_with(
+                &part,
+                &crate::correspondence::RecognitionOptions::default(),
+            );
+            let print = prints.features.iter().find(|f| f.family == "holes");
+            print.unwrap().sizes.clone()
+        };
+        let as_written = sizes(&IDENTITY);
+        assert!(!as_written.keys().any(|key| key.contains("exact")));
+        assert_eq!(as_written, sizes(&moved));
+    }
+
+    /// A counterbore of radius 8.2 and the given depth at each end of a bore, 29 mm long.
+    fn counterbored(top: f64, bottom: Option<f64>) -> HoleRecord {
+        let mut rings = vec![(9.5, 0.), (9.5, 29.), (8.2, 29.), (8.2, 29. - top)];
+        rings.push((5., 29. - top));
+        match bottom {
+            Some(depth) => rings.extend([(5., depth), (8.2, depth), (8.2, 0.)]),
+            None => rings.push((5., 0.)),
+        }
+        let mut holes = recognise_holes(&turned_ring(&rings), &HoleOptions::default());
+        assert_eq!(holes.len(), 1);
+        holes.pop().unwrap()
+    }
+
+    #[test]
+    fn a_counterbores_exact_depth_does_not_depend_on_which_end_is_up() {
+        let close = |got: Option<f64>, right: f64| (got.unwrap() - right).abs() < 1e-9;
+        let one = counterbored(5.12345, None);
+        let step = one.cbore.unwrap();
+        assert_eq!((step.depth, one.depth), (5.12, 23.88));
+        assert!(close(step.exact_depth, 5.12345) && close(one.exact_depth, 23.87655));
+        let alike = counterbored(5.12345, Some(5.12345)).cbore.unwrap();
+        assert!(close(alike.exact_depth, 5.12345));
+        // Two counterbores alike in two decimals: the deeper is read, whichever end is up.
+        for (top, bottom) in [(5.1234, 5.1221), (5.1221, 5.1234)] {
+            let step = counterbored(top, Some(bottom)).cbore.unwrap();
+            assert_eq!(step.depth, 5.12);
+            assert!(close(step.exact_depth, 5.1234), "{:?}", step.exact_depth);
+        }
+        // A record written before the field reads as before.
+        let mut old = serde_json::to_value(counterbored(5.12345, None)).unwrap();
+        old.as_object_mut().unwrap().remove("exact_depth").unwrap();
+        let bore = old["cbore"].as_object_mut().unwrap();
+        bore.remove("exact_depth").unwrap();
+        let read: HoleRecord = serde_json::from_value(old).unwrap();
+        assert_eq!((read.depth, read.exact_depth), (23.88, None));
+        assert_eq!(read.cbore.unwrap().exact_depth, None);
     }
 
     /// Independently built turned ring: diameter 10 through, diameter 16.4 x 1.4
@@ -2076,7 +2177,7 @@ mod tests {
             let holes: Vec<_> = doc.records.iter().filter(|r| r.family == "holes").collect();
             assert_eq!(holes.len(), 1);
             assert_eq!(
-                holes[0].parameters["cbore"],
+                sized(&holes[0].parameters["cbore"]),
                 serde_json::json!({"diameter":16.4,"depth":1.4,"faces":[2,10]})
             );
             assert!(holes[0].parameters["spotface"].is_null());
@@ -2143,7 +2244,7 @@ mod tests {
                 let doc = crate::recognition::document(&recognition, part.faces.len());
                 let record = doc.records.iter().find(|r| r.id == "holes/0").unwrap();
                 assert_eq!(
-                    record.parameters["cbore"],
+                    sized(&record.parameters["cbore"]),
                     serde_json::json!({"diameter":18.,"depth":6.,"faces":[4]})
                 );
                 assert_eq!(record.faces, [2, 4, 6]);
@@ -2157,7 +2258,7 @@ mod tests {
                 assert_eq!(fp.sizes["cbore.diameter"], 18.);
                 if outer_depth == 5. {
                     assert_eq!(
-                        record.parameters["outer_steps"],
+                        sized(&record.parameters["outer_steps"]),
                         serde_json::json!([{"diameter":60.,"depth":5.,"faces":[2]}])
                     );
                     assert_eq!(fp.sizes["outer_steps.count"], 1.);
@@ -2250,7 +2351,7 @@ mod tests {
         );
         let published = serde_json::to_value(&patterns[0]).unwrap();
         assert_eq!(
-            published["holes"][0]["outer_steps"],
+            sized(&published["holes"][0]["outer_steps"]),
             serde_json::json!([
                 {"diameter":70.,"depth":5.,"faces":[2]}, {"diameter":50.,"depth":3.,"faces":[4]}
             ])
