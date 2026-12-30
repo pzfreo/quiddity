@@ -382,8 +382,9 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// whose centre the classifier cannot place, or a solid probe whose own volume is unknown. An
 /// unanswered line is never read as air.
 ///
-/// Known to be wrong: a solid with a ball or torus face that lacks a full seam, also one written as
-/// a surface of revolution, can give 0 for a probe inside it (#976).
+/// Known to be wrong (#976): beside a ball or torus face that lacks a full seam, also one written as
+/// a surface of revolution, and beside a spindle torus's face in a file with rounded coordinates,
+/// even with its seam, it can be a wrong volume, mostly 0.
 pub fn common_volume(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
     if unread(solid, probe) {
         return None;
@@ -501,8 +502,8 @@ fn volume_one_way(solid: &Classifier<'_>, probe: &Probe<'_>, smaller: f64) -> Op
 /// Never true where either has a face the reader could not resolve, as [`common_volume`] is
 /// `None` there.
 ///
-/// It can be wrongly true where [`common_volume`] is wrongly 0: a ball or torus face without a full
-/// seam (#976).
+/// It can be wrongly true where [`common_volume`] is wrongly 0, beside some ball and torus faces
+/// (#976).
 pub fn fills_at_most(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
     !unread(solid, probe) && fills_at_most_despite_unread_faces(solid, probe, limit)
 }

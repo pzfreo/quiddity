@@ -20,7 +20,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: no shared volume beside a face that couldn't be read.** Where the reader can't resolve a face, `common_volume` and `fills_at_most` went by its edges alone, and a round face bulges past them.
   - **Wrong before, without a warning:** in our tests with such a face, 0 instead of 2.2 mm³ inside a ball, and 9.9 instead of 4.8 mm³ across a ball void.
   - Now `common_volume` is `None` and `fills_at_most` never true if either solid has such a face, wherever it is. **Right answers go too:** beside flat and cylindrical faces they were right in our tests.
-  - **Still wrong, as in 0.7.6:** a solid with a ball or torus face that lacks a full seam, also one written as a surface of revolution, can give 0 or "empty" for a block inside it, without a warning (#976). We know of no real file with such a face.
+  - **Still wrong, as in 0.7.6 (#976):** some balls and tori give a wrong volume, mostly 0, or a wrong "empty", without a warning. These are faces that lack a full seam, also when written as a surface of revolution, and the face of an apple or lemon (a spindle torus) in a file with rounded coordinates, even with its seam. We know of no real file with a ball or torus that lacks a full seam.
   - Recognition goes on as before in a part with an unread face: it can miss or misread features near it. `quiddity FILE.STEP` warns of such faces; `quiddity evidence`, `quiddity fingerprints` and the Python functions don't yet.
 
 ## 0.7.6 (2026-12-29)
