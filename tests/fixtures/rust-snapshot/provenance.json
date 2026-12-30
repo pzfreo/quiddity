@@ -390,9 +390,10 @@
     "tests/fixtures/countersink_split_by_slot.step": "7e29906d0a4c9ec3089790a3fe11f062ce3b75aa564a6d341258c2eb48056b12",
     "tests/fixtures/countersink_two_face.step.gz": "0e6528f6256e1e0f74a81fcaa1e603db3f9a6ba1189a20c6a61bd75023a78a91",
     "tests/fixtures/diff_end_recesses.step": "e9796ea08fede27244c14d42e14482781e3e0d2c126f91a62b85151d89f98c29",
-    "tests/fixtures/divided_walls/README.md": "9332586a5e32a60ef4dd58df8d790c29e757354cd4457a83cd4c6d5ad2fb6c25",
+    "tests/fixtures/divided_walls/README.md": "736d1636c2e4ee1ad44e84e3491870758a63621567fea5c6f375bbfe7ba24dd5",
     "tests/fixtures/divided_walls/curved_spline.step.gz": "aa1f131f76149ba65cd46ceef0743f5c15d49150d4927c850ae0e7f9ec08d409",
     "tests/fixtures/divided_walls/diagonal.step.gz": "ff09c8ee2b8aedec020349c242f7bd2fd260096ca0acad17d6ecaeb258fef03d",
+    "tests/fixtures/divided_walls/diagonal_turned_6_decimals.step.gz": "25b52043a6c17874a9712a5b18119926161db4f861eb9bff822de29743d31d49",
     "tests/fixtures/divided_walls/gap.step.gz": "0ae299078b6501be156bbed4be297d91600ff1d8414cd10d6a643e116424f281",
     "tests/fixtures/divided_walls/grid_slot.step.gz": "8b3284b4dfe802c38e46f4ef9365ec9a2c7fdb620c29b12c5605981893c6c664",
     "tests/fixtures/divided_walls/groove_between_same_width.step.gz": "a587203601c1ff796296a6c219f79e2459e814a5d434699d90e48c662412171d",
@@ -1001,5 +1002,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "101c4c0ddcd5cedb1a9a3509cfa2ff50b5d75212"
+  "source_commit": "c3574273f27794f00991ea346bb7659894043829"
 }
