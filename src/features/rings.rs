@@ -99,6 +99,12 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
             if !is_void(ctx.classifier(), &section, axis, low, high) {
                 continue;
             }
+            // Asked of the walls' own solid: another one may lie against them. Walls of no solid
+            // tell nothing, and their ring stays.
+            let own = part.faces[ring[0]].solid.map(|s| ctx.solid_classifier(s));
+            if own.is_some_and(|own| is_outside(own, &section, axis, low, high)) {
+                continue; // of a rim or a tube, whatever is cut into it (#977)
+            }
             let cap_nodes = capped_ends(ctx, &ring, &members, axis, low, high);
             out.push(Ring {
                 nodes: ring,
@@ -290,6 +296,45 @@ fn turn(a: V2, b: V2, c: V2) -> f64 {
 fn within(point: V2, a: V2, b: V2, c: V2) -> bool {
     let turns = [turn(a, b, point), turn(b, c, point), turn(c, a, point)];
     turns.iter().all(|&t| t >= 0.0) || turns.iter().all(|&t| t <= 0.0)
+}
+
+/// Do a ring's walls have their material within the cross-section and air around it, as the outside
+/// of a rim has? A point inside that ring can still be empty, where it lies in an opening (#977).
+/// Some place beside the walls must say so, and none the opposite: a real pocket weighs more. Which
+/// way the faces look isn't asked, for a solid can be stored inside out.
+fn is_outside(
+    classifier: &Classifier<'_>,
+    section: &[V2],
+    axis: usize,
+    low: f64,
+    high: f64,
+) -> bool {
+    let [a0, a1] = others(axis);
+    let mut told = false;
+    for at in 0..section.len() {
+        let (a, b) = (section[at], section[(at + 1) % section.len()]);
+        let (d, long) = ([b[0] - a[0], b[1] - a[1]], (b[0] - a[0]).hypot(b[1] - a[1]));
+        if long <= SPAN_EPS {
+            continue;
+        }
+        let step = (0.01 / long).min(1e-3);
+        for t in [0.5, 0.23, 0.81] {
+            // Anticlockwise, so the section lies on a side's left.
+            let beside = |off: f64| {
+                let mut point = [0.0; 3];
+                point[axis] = 0.5 * (low + high);
+                point[a0] = a[0] + t * d[0] - off * d[1];
+                point[a1] = a[1] + t * d[1] + off * d[0];
+                classifier.classify(point)
+            };
+            match (beside(step), beside(-step)) {
+                (State::Out, State::In) => return false,
+                (State::In, State::Out) => told = true,
+                _ => {}
+            }
+        }
+    }
+    told
 }
 
 /// Is the ring's interior empty rather than a prism of material (`_is_void`)? Only a clean
