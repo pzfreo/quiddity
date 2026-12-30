@@ -15,7 +15,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Where:** beside the tip of whole cones, and beside the pole of balls and cones cut close to it or through it. On most solids within 0.03 mm; on large balls further out, up to 2 mm at a radius of 5 m.
   - **A ball cut just beside its pole (For #981)** could be read as a whole on the wrong side of the cut. One 0.000001 mm beside both poles was; now it is right.
   - **Now:** close to such a point a face is read as seen along its axis, where nothing swings. On 607,587 points beside made-up cuts 24,456 were wrong before and 2,052 are now, and 18,881 had no answer and 168 have none now. 48 that were right are wrong or without an answer now, nearly all in files whose edges stray from their surfaces.
-  - **Not covered:** solids whose edges stray from their own surfaces by more than their distance to the pole; a ball with a corner of its cut less than about 0.002 mm beside a pole; and points within about 0.0005 mm of the tip of a cone cut less than 0.0001 mm beside it.
+  - **Not covered:** solids whose edges stray from their own surfaces by more than their distance to the pole; a ball with a corner of its cut nearer to a pole than 0.002 mm and a thousandth of its radius together; and points within about 0.0005 mm of the tip of a cone cut less than 0.0001 mm beside it.
 
 ## 0.7.7 (2026-12-30)
 
