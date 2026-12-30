@@ -978,7 +978,7 @@ impl NurbsSurface {
     }
 
     pub fn extreme_near(&self, uv: (f64, f64), step: (f64, f64), d: V3) -> (f64, f64) {
-        self.chart().extreme_near(uv, step, d)
+        self.chart().extreme_near(uv, step, d, (false, false))
     }
 }
 
@@ -1162,10 +1162,35 @@ impl NurbsSurface {
 impl Chart<'_> {
     /// Where the surface is furthest along *d* within *reach* = (du, dv) of (u, v), inside its
     /// domain: alternate golden-section searches along u and v from the start, which should be
-    /// the best of a grid of that spacing. Never worse than the start.
-    pub fn extreme_near(&self, (u, v): (f64, f64), (du, dv): (f64, f64), d: V3) -> (f64, f64) {
+    /// the best of a grid of that spacing. Never worse than the start. Where the surface goes
+    /// *round* in u or in v, across its seam as well: the end of the domain is no edge there (#951).
+    pub fn extreme_near(
+        &self,
+        (u, v): (f64, f64),
+        (du, dv): (f64, f64),
+        d: V3,
+        round: (bool, bool),
+    ) -> (f64, f64) {
         let (u0, u1, v0, v1) = self.domain();
-        let g = |u: f64, v: f64| geom::dot(self.value(u, v), d);
+        let turned = |x: f64, lo: f64, hi: f64, round: bool| {
+            if round && !(lo..=hi).contains(&x) {
+                lo + (x - lo).rem_euclid(hi - lo)
+            } else {
+                x
+            }
+        };
+        let within = |u: f64, v: f64| (turned(u, u0, u1, round.0), turned(v, v0, v1, round.1));
+        let ends = |x: f64, by: f64, lo: f64, hi: f64, round: bool| {
+            if round {
+                (x - by, x + by)
+            } else {
+                ((x - by).max(lo), (x + by).min(hi))
+            }
+        };
+        let g = |u: f64, v: f64| {
+            let (u, v) = within(u, v);
+            geom::dot(self.value(u, v), d)
+        };
         let r = 0.5 * (5f64.sqrt() - 1.0);
         let search = |lo: f64, hi: f64, f: &dyn Fn(f64) -> f64| {
             let (mut x0, mut x1) = (lo, hi);
@@ -1181,16 +1206,18 @@ impl Chart<'_> {
         };
         let (mut bu, mut bv) = (u, v);
         for _ in 0..4 {
-            let nu = search((u - du).max(u0), (u + du).min(u1), &|s| g(s, bv));
+            let (lo, hi) = ends(u, du, u0, u1, round.0);
+            let nu = search(lo, hi, &|s| g(s, bv));
             if g(nu, bv) > g(bu, bv) {
                 bu = nu;
             }
-            let nv = search((v - dv).max(v0), (v + dv).min(v1), &|s| g(bu, s));
+            let (lo, hi) = ends(v, dv, v0, v1, round.1);
+            let nv = search(lo, hi, &|s| g(bu, s));
             if g(bu, nv) > g(bu, bv) {
                 bv = nv;
             }
         }
-        (bu, bv)
+        within(bu, bv)
     }
 }
 

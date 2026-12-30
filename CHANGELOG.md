@@ -19,6 +19,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Now:** close to such a point a face is read as seen along its axis, where nothing swings. On 607,587 points beside made-up cuts 24,456 were wrong before and 2,052 are now, and 18,881 had no answer and 168 have none now. 48 that were right are wrong or without an answer now, nearly all in files whose edges stray from their surfaces.
   - **Not covered:** solids whose edges stray from their own surfaces by more than their distance to the pole; a ball with a corner of its cut nearer to a pole than 0.002 mm and a thousandth of its radius together; and points within about 0.0005 mm of the tip of a cone cut less than 0.0001 mm beside it. In files with 6 or 7 decimals a few points within about 0.00005 mm of a cut through a pole can lose their answer.
 
+- **haecceity: a box could be too small beside the seam of a closed surface (For #951).** The search for a face's furthest point stopped at the end of its surface's parameters, also where the surface closes on itself and the face goes on. `Part::bounds`, `solid_bounds` and `face_bounds` were then short on that side, without a warning: by 0.047 mm on one side of half a lemon-shaped body. Only turned and spline faces can be affected.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
