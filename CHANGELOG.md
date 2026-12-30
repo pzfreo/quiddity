@@ -21,7 +21,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Wrong before, without a warning:** in our tests with such a face, 0 instead of 2.2 mm³ inside a ball, and 9.9 instead of 4.8 mm³ across a ball void.
   - Now `common_volume` is `None` and `fills_at_most` never true if either solid has such a face, wherever it is. **Right answers go too:** beside flat and cylindrical faces they were right in our tests.
   - **Still wrong, as in 0.7.6:** a solid with a ball or torus face that lacks a full seam, also one written as a surface of revolution, can give 0 or "empty" for a block inside it, without a warning (#976). We know of no real file with such a face.
-  - Recognition goes on as before in a part with an unread face: it can miss or misread features near it. `quiddity recognise` warns of such faces; `quiddity evidence`, `quiddity fingerprints` and the Python functions don't yet.
+  - Recognition goes on as before in a part with an unread face: it can miss or misread features near it. `quiddity FILE.STEP` warns of such faces; `quiddity evidence`, `quiddity fingerprints` and the Python functions don't yet.
 
 ## 0.7.6 (2026-12-29)
 
