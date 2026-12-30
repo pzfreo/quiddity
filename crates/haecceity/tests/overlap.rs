@@ -164,3 +164,24 @@ fn what_cannot_be_measured_is_refused() {
         "{why}"
     );
 }
+
+/// #858: the area two faces share doesn't depend on where in its plane a face's stored origin
+/// lies. It came from products of coordinates about that origin; one 1e9 mm off made 128 of 100.
+#[test]
+fn the_stored_origin_of_a_plane_does_not_change_the_common_area() {
+    let part = haecceity::read_step_file(&common::fixtures().join("ties/cube.step")).unwrap();
+    let right = common_area((&part, 0), (&part, 0)).unwrap();
+    assert!((right - 100.0).abs() < 1e-9, "{right}");
+    for shift in [1e9, 1e10] {
+        let mut moved = part.transformed(&haecceity::step::IDENTITY).unwrap();
+        let Surface::Plane { frame } = &mut moved.faces[0].surface else {
+            panic!("a cube's face is planar");
+        };
+        let along = geom::scale(geom::add(frame.x, frame.y), shift);
+        frame.origin = geom::add(frame.origin, along);
+        for (a, b) in [(&moved, &part), (&part, &moved)] {
+            let area = common_area((a, 0), (b, 0)).unwrap();
+            assert!((area - right).abs() < 1e-4, "{shift}: {area}");
+        }
+    }
+}
