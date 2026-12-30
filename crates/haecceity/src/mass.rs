@@ -1792,7 +1792,7 @@ fn stall_tolerance((lo, hi): (V3, V3)) -> f64 {
 
 /// The other end of the seam from (*u*, *v*), if it stands on one: a side where the surface
 /// closes (`spans`).
-fn across_seam(
+pub(super) fn across_seam(
     (u0, u1, v0, v1): (f64, f64, f64, f64),
     spans: (f64, f64),
     (u, v): (f64, f64),

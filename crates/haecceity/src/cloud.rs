@@ -8,6 +8,7 @@
 
 use super::brep::Part;
 use super::geom::{self, Bounds, Curve, Surface, V3};
+use super::mass::across_seam;
 use super::nurbs::{self, Bezier};
 use super::sampling::rational_pieces;
 
@@ -137,12 +138,19 @@ impl<'a> FaceProbe<'a> {
     pub fn distance(&self, q: V3) -> f64 {
         let surface = &self.part.faces[self.face].surface;
         let hint = (!self.grid_at.is_empty()).then(|| self.grid_at[self.grid_tree.nearest(q).0]);
-        let on_surface = surface.parameters(q, hint).and_then(|(u, v)| {
-            self.part
-                .domain(self.face)?
-                .contains(u, v)
-                .then(|| geom::dist(q, surface.value(u, v)))
+        // A search that ends where a closed surface's parameters do goes on from their other end,
+        // once for each parameter that closes (#994).
+        let feet = std::iter::successors(surface.parameters(q, hint), |&foot| {
+            let spans = self.part.face_closed_spans(self.face);
+            let other = across_seam(surface.chart()?.domain(), spans, foot)?;
+            surface.parameters(q, Some(other))
         });
+        let domain = self.part.domain(self.face);
+        let on_surface = feet
+            .take(3)
+            .filter(|&(u, v)| domain.is_some_and(|domain| domain.contains(u, v)))
+            .map(|(u, v)| geom::dist(q, surface.value(u, v)))
+            .min_by(f64::total_cmp);
         if self.edges.is_empty() {
             return on_surface.unwrap_or(f64::INFINITY);
         }
