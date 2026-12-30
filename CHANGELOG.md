@@ -4,6 +4,13 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+- **Holes and counterbores give their depth unrounded too (For #968).** `depth` has two decimals, so a hole drilled again from it could leave a thin skin: 1.46 for 1.462034 mm. The new `exact_depth` beside it is the same span, unrounded, on each hole and on its `cbore`, `spotface`, `outer_steps` and `far_steps`.
+  - `depth` keeps its value, and fingerprints, correspondence and patterns still go by it.
+  - **If you compare whole records,** you will see a new key, whose last digits can change when the part is moved.
+  - The dimensioning plan still states the depths it did.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

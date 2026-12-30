@@ -239,6 +239,16 @@ first, using the same step reading and spotface rule as the near-side fields. Ab
 when empty. Their cylinder faces are defining faces of the hole. They appear in
 fingerprints as `far_steps.count` and `far_steps.<i>.diameter` / `.depth`.
 
+### The unrounded depth (`exact_depth`, For #968)
+
+A hole, and each `cbore`, `spotface`, `outer_steps` and `far_steps` item on it, carries
+`exact_depth` beside `depth`: the same span along the hole's axis, unrounded. It leaves out a
+mouth chamfer or countersink, as `depth` does, so it is not the depth from the surface. Use it
+to measure or to make the hole. Its last digits can change when a part is moved or turned, so
+compare it within a tolerance. `depth` and its two decimals are unchanged, and only `depth`
+decides whether two holes are alike: fingerprints, correspondence and patterns don't read
+`exact_depth`. It is absent in records written before 0.7.8.
+
 ## Faces of nested hole sub-records (specify-core #180)
 
 `cbore`, `spotface`, each `outer_steps` and `far_steps` item and `csink` on a hole carry an optional
