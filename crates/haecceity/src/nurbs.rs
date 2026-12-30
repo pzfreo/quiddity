@@ -647,7 +647,6 @@ impl NurbsCurve {
         };
         let at = |t: f64| self.value(wrap(t));
         let h = (hi - lo) * 1e-7;
-        let resolution = 4.0 * f64::EPSILON * lo.abs().max(hi.abs());
         let mut best = (geom::dist(p, at(t)), t);
         for _ in 0..30 {
             let (ta, tb) = if closed {
@@ -655,9 +654,9 @@ impl NurbsCurve {
             } else {
                 ((t - h).max(lo), (t + h).min(hi))
             };
-            // Over a range so short that the step is lost in the parameter's last digits, the two
-            // points are one and give no slope (#969).
-            let d = if h > resolution {
+            // Where the step is lost in the parameter's last digit the two points are one and give
+            // no slope (#969).
+            let d = if tb > ta {
                 geom::scale(geom::sub(at(tb), at(ta)), 1.0 / (tb - ta))
             } else {
                 self.derivative(wrap(t))
@@ -2858,5 +2857,16 @@ mod tests {
                 "{lo} to {hi}"
             );
         }
+        // A corner has no exact derivative to go by: a step that isn't lost must be used.
+        let corner = NurbsCurve::new(
+            1,
+            vec![[0.0; 3], [50.0, 0.0, 0.0], [50.0, 50.0, 0.0]],
+            vec![1.0; 3],
+            vec![1e9, 1e9, 1e9 + 4.0, 1e9 + 8.0, 1e9 + 8.0],
+        )
+        .unwrap();
+        let p = [49.96, 0.0, 0.0];
+        let off = geom::dist(corner.value(corner.invert(p)), p);
+        assert!(off < 1e-5, "{off}");
     }
 }
