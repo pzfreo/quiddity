@@ -1810,15 +1810,22 @@ impl Part {
                 // The grid undercuts an interior bulge (cgb207 face 22, 3.1e-5 short): refine
                 // the best grid point along each direction within a grid step.
                 let step = ((u1 - u0) / n as f64, (v1 - v0) / n as f64);
+                let spans = self.face_closed_spans(face);
+                let round = (spans.0.is_finite(), spans.1.is_finite());
                 for d in dirs.iter().flat_map(|&d| [d, geom::scale(d, -1.0)]) {
                     let along = |&(u, v): &(f64, f64)| geom::dot(f.surface.value(u, v), d);
                     let Some(best) = held.iter().max_by(|a, b| along(a).total_cmp(&along(b)))
                     else {
                         continue;
                     };
-                    let (u, v) = surface.extreme_near(*best, step, d);
-                    if holds(domain, u, v, h) {
-                        out.push(f.surface.value(u, v));
+                    // Across the seam too, where the surface closes: the face can go on there
+                    // (#951), or end before it.
+                    let across = (round != (false, false)).then_some(round);
+                    for round in [Some((false, false)), across].into_iter().flatten() {
+                        let (u, v) = surface.extreme_near(*best, step, d, round);
+                        if holds(domain, u, v, h) {
+                            out.push(f.surface.value(u, v));
+                        }
                     }
                 }
             }

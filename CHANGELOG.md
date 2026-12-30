@@ -24,6 +24,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **If you compare whole records,** you will see a new key, whose last digits can change when the part is moved.
   - The dimensioning plan still states the depths it did.
 
+- **haecceity: a box could be too small beside the seam of a closed surface (For #951).** The search for a face's furthest point stopped at the end of its surface's parameters, also where the surface closes on itself and the face goes on. `Part::bounds`, `solid_bounds` and `face_bounds` could then be short on that side, without a warning: by 0.047 mm on one side of half a lemon-shaped body. Only turned and spline faces can be affected.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

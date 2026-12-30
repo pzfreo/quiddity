@@ -1345,3 +1345,23 @@ fn a_paraboloid_tip_and_a_half_lemon_have_their_exact_mass() {
         turn * (outer.1 + inner.1) + 2.0 * (outer.2 - inner.2),
     );
 }
+
+/// Issue #951: the search for a face's furthest points stopped at the end of its surface's
+/// parameters, also where the surface closes and the face goes on. `half_lemon.step` has the seam of
+/// its surface in the middle of the face; its box was 0.047 mm too small on one side. The extents
+/// were worked out from the arc turned about the axis, outside the library.
+#[test]
+fn a_box_goes_on_across_the_seam_of_a_closed_surface() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/half_lemon.step");
+    let part = haecceity::read_step_file(&path).unwrap();
+    let (min, max) = (
+        [1.899_250_876, -0.474_730_764, 0.038_701_024],
+        [4.966_523_162, 4.008_392_260, 7.021_643_555],
+    );
+    for bounds in [part.bounds(), part.solid_bounds(0)] {
+        for k in 0..3 {
+            assert!((bounds.min[k] - min[k]).abs() < 1e-6, "{bounds:?}");
+            assert!((bounds.max[k] - max[k]).abs() < 1e-6, "{bounds:?}");
+        }
+    }
+}
