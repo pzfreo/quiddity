@@ -564,7 +564,45 @@ impl Part {
                 }))
             })
             .as_deref()
+            .or_else(|| self.held_domain(face))
+    }
+
+    /// [`Self::domain`], but beside a pole or apex with each edge followed round it: for what the
+    /// face holds and how far it goes, not for its area or mesh.
+    pub(crate) fn held_domain(&self, face: usize) -> Option<&FaceDomain> {
+        self.cache[face]
+            .followed_domain
+            .get_or_init(|| self.followed_domain(face).map(Box::new))
+            .as_deref()
             .or_else(|| self.domain(face))
+    }
+
+    /// The region of a ball's, cone's or torus's face whose boundary passes beside a pole or apex,
+    /// with each edge followed round it on its own curve (#981). Only to tell which points the
+    /// face holds: area, bounds and mesh read [`Self::uv_loops`], which has its samples alone.
+    fn followed_domain(&self, face: usize) -> Option<FaceDomain> {
+        let surface = &self.faces[face].surface;
+        if !matches!(
+            surface,
+            Surface::Sphere { .. } | Surface::Cone { .. } | Surface::Torus { .. }
+        ) || self.whole_sphere(face)
+            || self.seam_sphere(face)
+            || self.sphere_zone(face).is_some()
+            || self.seam_between_poles(face).is_some()
+        {
+            return None;
+        }
+        let loops = self.uv_loops(face)?;
+        // Beside a pole the outline has points of its own, or long steps between its samples.
+        let swings = |lp: &UvLoop| {
+            lp.sources.iter().any(Option::is_none)
+                || lp.points.windows(2).any(|w| turn(w[0], w[1]) > STEP)
+        };
+        if loops.iter().any(|lp| lp.winds_v) || !loops.iter().any(swings) {
+            return None;
+        }
+        let followed = self.compute_uv_loops(face, None, None, true)?;
+        Some(FaceDomain::new(&followed, surface.periodic()))
     }
 
     pub(super) fn domain_on<'a>(
@@ -875,7 +913,7 @@ impl Part {
     ) -> Option<&'a [UvLoop]> {
         let cache = boundary.map_or(&self.cache[face].uv_loops, |b| &b.loops);
         cache
-            .get_or_init(|| self.compute_uv_loops(face, boundary, None))
+            .get_or_init(|| self.compute_uv_loops(face, boundary, None, false))
             .as_deref()
     }
 
@@ -891,7 +929,7 @@ impl Part {
                 // differ even when the set of selected topological edges is identical.
                 if matches!(chosen.samples, std::borrow::Cow::Owned(_)) {
                     return self
-                        .compute_uv_loops(face, None, Some(selected))
+                        .compute_uv_loops(face, None, Some(selected), false)
                         .map(std::borrow::Cow::Owned);
                 }
                 key.push(edge);
@@ -900,13 +938,13 @@ impl Part {
         let (cached_key, loops) = self.cache[face].mesh_loops.get_or_init(|| {
             (
                 key.clone(),
-                self.compute_uv_loops(face, None, Some(selected)),
+                self.compute_uv_loops(face, None, Some(selected), false),
             )
         });
         if &key == cached_key {
             return loops.as_deref().map(std::borrow::Cow::Borrowed);
         }
-        self.compute_uv_loops(face, None, Some(selected))
+        self.compute_uv_loops(face, None, Some(selected), false)
             .map(std::borrow::Cow::Owned)
     }
 
@@ -915,6 +953,7 @@ impl Part {
         face: usize,
         boundary: Option<&DeclaredBoundary>,
         mesh: Option<&dyn Fn(usize) -> Option<&'a crate::mesh::MeshEdge<'a>>>,
+        follow: bool,
     ) -> Option<Vec<UvLoop>> {
         let f = &self.faces[face];
         let (pu, pv) = f.surface.periodic();
@@ -1176,9 +1215,8 @@ impl Part {
                 f.surface,
                 Surface::Sphere { .. } | Surface::Cone { .. } | Surface::Torus { .. }
             ) {
-                let resolved = mesh.is_none()
-                    && boundary.is_none()
-                    && self.resolve_turns(face, lp, &mut raw, &mut origin, &mut firsts);
+                let resolved =
+                    follow && self.resolve_turns(face, lp, &mut raw, &mut origin, &mut firsts);
                 let (raw, placed) = route_singular_points(&f.surface, raw, f.reversed, resolved);
                 (raw, Some(placed))
             } else {
