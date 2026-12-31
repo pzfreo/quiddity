@@ -21,7 +21,8 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **haecceity: `common_volume` gives 0 for more solids that only touch (For #954).** The proof that they share nothing looked at one box round both. One cone, ball, torus or spline face anywhere in it, and there was no answer. Now that box is divided, and only the parts where both solids are near each other count.
   - **Who gains:** solids with cone-cut edges or a round groove that lie away from where they touch, such as a nut on a rod, or a ring that stands clear in a hole.
-  - **Not covered:** such faces close to where the solids touch each other, and mostly solids turned out of the axes: both examples have no answer then, as before. In our 947 test files the 32 questions without an answer stay so.
+  - **Not covered:** such faces close to where the solids touch each other. And solids that stand askew to the axes: the boxes follow the axes and fit worse then. Turned about one axis both examples have their 0 at any angle; turned about an askew one the nut has it up to 15 degrees and the ring up to 5, and no answer at 30 and 15.
+  - **Only on plain faces:** a solid with a ball, torus or spline face is taken as absent from a part only outside its own box, not by a point test inside it, because such a face can be read on the wrong side. In our 947 test files the 32 questions without an answer stay so.
   - **Cost:** the two examples take 6 to 13 billion instructions; before, giving up took less than 1 billion. On the 947 files these questions cost 1% less in all.
 
 - **Holes and counterbores give their depth unrounded too (For #968).** `depth` has two decimals, so a hole drilled again from it could leave a thin skin: 1.46 for 1.462034 mm. The new `exact_depth` beside it is the same span, unrounded, on each hole and on its `cbore`, `spotface`, `outer_steps` and `far_steps`.
