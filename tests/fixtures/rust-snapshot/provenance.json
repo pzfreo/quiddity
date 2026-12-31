@@ -910,6 +910,10 @@
     "tests/fixtures/sheet-metal/hanger-raised-pad.step.gz": "a79bb50b6115b2ff6180479d552bde62b3ab7a5e6b2d8dfb61b185eb19567638",
     "tests/fixtures/sheet-metal/overlapping-flanges.step.gz": "5ca35d8b35e21b6eba5126b110d9715fa04478172f337c6c2d5618def3bb1c86",
     "tests/fixtures/slanted_bead.step": "ab80079c9ab9634f539437d4fe28454a9f70e757877713d659c80d6595ac6337",
+    "tests/fixtures/slot_arms/README.md": "b9990d0a80fe1b4dee53770b62944a345610fa50559dab9293a229ee0e0dc9fb",
+    "tests/fixtures/slot_arms/crossed.step.gz": "0a5d5e85fef2048860e525df47ea3ae5cd8e84b216532c59f42000d0fa05534d",
+    "tests/fixtures/slot_arms/crossed_three_decimals.step.gz": "0a5097e32ab92fc3e0968a1d3cd907bbc5f03cc9ec336349ae38e614c67bb628",
+    "tests/fixtures/slot_arms/thin_floor.step.gz": "a24bced7d49e40f3297d6242797f110c18d9c145357e5c2ce1ae3f50f829458e",
     "tests/fixtures/slot_end_rounds.README.md": "24e7844cf928a6e7b9ea75aa76e627c53f876ee13bfa3e32b21adf40bf1a3b34",
     "tests/fixtures/slot_end_rounds.step.gz": "b3752148ac339bfa26fc68d18cdbd5f9bf0cbf80d9348eedb19d17c06178cd1b",
     "tests/fixtures/slot_without_back_wall.step": "0bca018c272a64934c3f014b0973441486c7a14135fac9ddcb1c8fab05893246",
@@ -1007,9 +1011,9 @@
   },
   "schema": 1,
   "snapshots": {
-    "corpus_summary.json.gz": "7a29e30db0284eacb181901a42cd8faf1f65007490d578f73d878c285f6bcaad",
+    "corpus_summary.json.gz": "b6db07c469542f19bdeacefb6bcace64288aa8f32c1ac406ad58d49fd98fbc0c",
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "be795ad4c1c00bba36336a8e48d943c7cbac72f4"
+  "source_commit": "8927673350068a10aaa3c96b1f9245bf986d9d5e"
 }

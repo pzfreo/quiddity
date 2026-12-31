@@ -1,6 +1,6 @@
-//! Axis-aligned prism probes (`quiddity._volume_probe.prism_material_fraction` and
-//! `prism_is_empty`): how much of an inset box a solid's material fills, answered by
-//! [`kernel::volume`](crate::kernel::volume) rather than a boolean.
+//! Axis-aligned prism probe (`quiddity._volume_probe.prism_is_empty`): whether an inset box holds
+//! none of a solid's material, answered by [`kernel::volume`](crate::kernel::volume) rather than
+//! a boolean.
 
 use super::Context;
 use crate::kernel::geom::Bounds;
@@ -18,12 +18,12 @@ pub type Spans = [(f64, f64); 3];
 /// A `prism_is_empty` question as bits: solid, spans, inset.
 pub(super) type PrismKey = (usize, [[u64; 2]; 3], u64);
 
-internal_entry! {
 /// The fraction of the prism, drawn in by *inset* (at most a quarter of each span) on every side,
 /// that *solid*'s material fills (`prism_material_fraction`). `None` for a span
 /// without positive extent; and where the volume probe cannot answer. A prism too thin to build
-/// counts as full: it cannot prove emptiness.
-pub fn prism_material_fraction(
+/// counts as full: it cannot prove emptiness. The full answer [`prism_is_empty`] is tested against.
+#[cfg(test)]
+pub(crate) fn prism_material_fraction(
     ctx: &Context<'_>,
     solid: usize,
     spans: &Spans,
@@ -39,54 +39,6 @@ pub fn prism_material_fraction(
     }
     let occupied = common_volume(ctx.solid_classifier(solid), &probe)?;
     Some(occupied / (size[0] * size[1] * size[2]))
-}
-}
-
-/// A limit for `fills_at_most`, which divides by the reconstructed box volume.
-/// Recentring the requested spans can change that divisor by a few ulps.
-fn box_fraction_limit(requested: f64, actual: f64, limit: f64) -> Option<f64> {
-    if !requested.is_normal() || requested <= 0.0 || !actual.is_normal() || actual <= 0.0 {
-        return None;
-    }
-    if requested == actual {
-        return Some(limit);
-    }
-    // Find two adjacent volumes on opposite sides of the original rounded
-    // comparison. The product only suggests a candidate. Verify both divisions.
-    let guess = requested * limit;
-    let last = if guess / requested > limit {
-        guess.next_down()
-    } else {
-        guess
-    };
-    let first = last.next_up();
-    let adjusted = last / actual;
-    // Division by either positive volume is monotone. If the new divisor can
-    // distinguish these neighbours, the accepted set is exactly the same.
-    (last / requested <= limit && first / requested > limit && adjusted < first / actual)
-        .then_some(adjusted)
-}
-
-internal_entry! {
-/// Compare the material fraction to a limit, allowing a partial integral to
-/// reject a gap between slot arms. Preserve the fraction query's thin-box and
-/// rounding conventions when the bounded comparison is unavailable.
-pub fn prism_fraction_at_most(
-    ctx: &Context<'_>,
-    solid: usize,
-    spans: &Spans,
-    inset: f64,
-    limit: f64,
-) -> bool {
-    let (size, probe) = inset_prism(spans, inset);
-    if size.iter().all(|&s| s > PRISM_PROBE_FLOOR)
-        && let Some(volume) = probe_volume(&probe)
-        && let Some(adjusted) = box_fraction_limit(size[0] * size[1] * size[2], volume, limit)
-    {
-        return fills_at_most(ctx.solid_classifier(solid), &probe, adjusted);
-    }
-    prism_material_fraction(ctx, solid, spans, inset).is_some_and(|f| f <= limit)
-}
 }
 
 internal_entry! {
@@ -153,31 +105,6 @@ mod tests {
         pub(super) static BYPASS: Cell<bool> = const { Cell::new(false) };
         /// Questions measured rather than answered from the cache.
         pub(super) static MEASURED: Cell<usize> = const { Cell::new(0) };
-    }
-
-    #[test]
-    fn a_rounded_box_must_keep_the_material_cutoff_between_the_same_neighbours() {
-        let limit = 0.01;
-        for requested in [1.0_f64, 57.0] {
-            let cut = requested * limit;
-            for actual in [requested.next_down(), requested, requested.next_up()] {
-                let adjusted = super::box_fraction_limit(requested, actual, limit).unwrap();
-                for occupied in [cut.next_down(), cut, cut.next_up()] {
-                    assert_eq!(
-                        occupied / actual <= adjusted,
-                        occupied / requested <= limit,
-                        "occupied {occupied}, requested {requested}, actual {actual}"
-                    );
-                }
-            }
-        }
-        // Here the new divisor gives identical quotients for two volumes
-        // that the original division distinguishes. Use the full fraction.
-        let actual = 9.0_f64.next_up();
-        let last = 0.09_f64;
-        assert!(last / 9.0 <= limit && last.next_up() / 9.0 > limit);
-        assert_eq!(last / actual, last.next_up() / actual);
-        assert_eq!(super::box_fraction_limit(9.0, actual, limit), None);
     }
 
     /// The run's features as JSON, and how many emptiness probes it measured.

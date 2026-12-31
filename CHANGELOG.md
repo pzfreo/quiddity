@@ -42,6 +42,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: a side of a ball's outline could be missing in drawings (For #999).** If you draw a ball knob, or a ball with a flat, that Open CASCADE or a program built on it wrote, a part of the ball's outline could be missing, without a warning: up to more than a third of it. It happened where the ball's own axis lies across the stem or flat or askew to it, and the file has no edge from pole to pole. Now the outline is looked for on the whole ball. Pins, cones, rings and whole balls had their full width before.
   - **Not covered:** a ball's face without a full edge from pole to pole can still be read as the piece that was cut away (#933): one bounded by circles alone, such as a bead with a bore, and some balls with a flat and a bore as Open CASCADE writes them. Their drawings stay as they were, with false lines. Small gaps in a ball's outline can remain, in views and sections, up to about a tenth of its radius.
 
+- **Two openings in line are one slot only if nothing is left between them (For #998).** Where something crosses a slot, its two arms are read as one slot. That was also done where up to 1% of the gap was material, such as a floor 0.129 mm thick under a 6 mm deep pocket between two openings: one slot of 20 mm was given for two of 8 mm. Near 1% the last digits decided, so the same part could give one slot or two after it was moved. And a floor or skin of up to 0.1 mm wasn't seen at all.
+  - **What you get:** two slots, if the floor or skin between them is thicker than 0.001 mm, wherever the part lies. Nearer than that a floor can't be told from the rounding of a file with few decimals, which mustn't split a slot that is one.
+  - **Not covered:** two openings with rounded ends can still get the full-length slot as well, beside the two short ones, as before. And a rib of up to 0.1 mm along a side wall of the gap (at most a quarter of the slot's width) still isn't seen, because a slot's width is rounded and its walls may lean a little.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
