@@ -404,8 +404,8 @@ mod tests {
         }
     }
 
-    /// #998: arms are joined where nothing at all is left in the gap, and not over a floor that
-    /// fills 0.5% of it, wherever the part stands: slots (width, length).
+    /// #998: arms are joined where nothing at all is left in the gap, and not over a floor of
+    /// 0.01 mm, wherever the part stands: slots (width, length).
     #[test]
     fn slot_arms_are_one_slot_only_over_an_empty_gap() {
         let (s, c) = (0.5, 0.75_f64.sqrt());

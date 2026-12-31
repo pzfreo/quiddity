@@ -12,6 +12,7 @@ use super::policy::round_measurement;
 use super::recess_faces::MERGE_TOL;
 use super::recess_records::{Recess, Slot};
 use super::volume_probe::{Spans, prism_is_empty};
+use crate::kernel::geom::COORD_FLOOR;
 use crate::kernel::py;
 
 /// One recess occurrence and the faces carried through reduction (`_RecessProposal`): planar
@@ -157,9 +158,7 @@ pub(crate) fn merge_proposals_in<R: Recess>(
         let tied: Vec<_> = members
             .iter()
             .copied()
-            .filter(|&i| {
-                (proposals[i].record.width() - width).abs() <= crate::kernel::geom::COORD_FLOOR
-            })
+            .filter(|&i| (proposals[i].record.width() - width).abs() <= COORD_FLOOR)
             .collect();
         // When width alone ties, the uniquely shallowest removed-box interpretation is
         // established by geometry (the same criterion as corner-notch recognition).
@@ -171,7 +170,7 @@ pub(crate) fn merge_proposals_in<R: Recess>(
             .into_iter()
             .filter(|&i| {
                 (proposals[i].record.d_hi() - proposals[i].record.d_lo() - depth).abs()
-                    <= crate::kernel::geom::COORD_FLOOR
+                    <= COORD_FLOOR
             })
             .collect();
         let best = &proposals[tied[0]];
@@ -199,8 +198,7 @@ pub(crate) fn merge_proposals_in<R: Recess>(
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    (extents[proposals[i].record.long_axis()] - reach).abs()
-                        <= crate::kernel::geom::COORD_FLOOR
+                    (extents[proposals[i].record.long_axis()] - reach).abs() <= COORD_FLOOR
                 })
                 .collect();
             let selected = &proposals[supported[0]];
@@ -230,14 +228,14 @@ fn equivalent_roles<R: Recess>(a: &R, b: &R) -> bool {
     if a.same_roles(b) {
         return true;
     }
-    let close = |a: f64, b: f64| (a - b).abs() <= crate::kernel::geom::COORD_FLOOR;
+    let close = |a: f64, b: f64| (a - b).abs() <= COORD_FLOOR;
     a.depth_axis() == b.depth_axis()
         && a.same_opening(b)
         && close(a.width(), a.hi() - a.lo())
         && close(b.width(), b.hi() - b.lo())
         && close(a.d_lo(), b.d_lo())
         && close(a.d_hi(), b.d_hi())
-        && py::dist(&a.region_center(), &b.region_center()) <= crate::kernel::geom::COORD_FLOOR
+        && py::dist(&a.region_center(), &b.region_center()) <= COORD_FLOOR
 }
 
 /// The gap between two collinear arms of one channel (same width axis, centreline, width and
@@ -262,25 +260,26 @@ fn same_channel_line(a: &Slot, b: &Slot) -> Option<(f64, f64)> {
     (gap.1 - gap.0 > 0.0).then_some(gap)
 }
 
-/// How far the gap's box is drawn in on every side (at most a quarter of each span), so the
-/// walls and floors that bound the gap are not in it. Material that reaches less far in is
-/// not seen.
-const VOID_INSET: f64 = 0.1;
+/// How far the gap's box is drawn in from the side walls (at most a quarter of the width): an arm's
+/// width is rounded, so a box of just that width could reach into them.
+const WALL_INSET: f64 = 0.1;
 
 /// Whether the gap between collinear arms is empty, as a crossing channel leaves it
-/// (`_gap_is_void`): exactly no material in the box drawn in by `VOID_INSET`, however little
-/// there is. No share is allowed, since at its limit the last digits would decide, and moving
-/// the part could change the answer. A probe that cannot answer proves nothing, so the arms
-/// stay apart.
-fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), arm: &Slot) -> bool {
-    let mut spans: Spans = [(0.0, 0.0); 3];
-    spans[arm.long_axis()] = gap;
-    spans[arm.width_axis()] = (
-        *arm.w_center - arm.width / 2.0,
-        *arm.w_center + arm.width / 2.0,
+/// (`_gap_is_void`): no material at all between the side walls, over the whole depth of both arms,
+/// however thin a floor or skin it is. No share is allowed: at its limit the last digits would
+/// decide. A probe that cannot answer proves nothing, so the arms stay apart.
+fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), a: &Slot, b: &Slot) -> bool {
+    let side = |arm: &Slot, sign: f64| *arm.w_center + sign * arm.width / 2.0;
+    let (low, high) = (
+        side(a, -1.0).max(side(b, -1.0)),
+        side(a, 1.0).min(side(b, 1.0)),
     );
-    spans[arm.depth_axis()] = (*arm.d_lo, *arm.d_hi);
-    prism_is_empty(ctx, solid, &spans, VOID_INSET)
+    let inset = WALL_INSET.min((high - low) / 4.0);
+    let mut spans: Spans = [(0.0, 0.0); 3];
+    spans[a.long_axis()] = gap;
+    spans[a.width_axis()] = (low + inset, high - inset);
+    spans[a.depth_axis()] = (a.d_lo.min(*b.d_lo), a.d_hi.max(*b.d_hi));
+    prism_is_empty(ctx, solid, &spans, COORD_FLOOR)
 }
 
 internal_entry! {
@@ -304,7 +303,7 @@ pub fn collapse_collinear_proposals(
         for right in left + 1..n {
             let (a, b) = (&proposals[left].record, &proposals[right].record);
             if let Some(gap) = same_channel_line(a, b)
-                && gap_is_void(ctx, solid, gap, a)
+                && gap_is_void(ctx, solid, gap, a, b)
             {
                 let (l, r) = (find(&mut parent, left), find(&mut parent, right));
                 parent[l] = r;

@@ -1918,9 +1918,11 @@ in line, of one width and one depth, are one slot if the gap between them holds 
 all. Before, up to 1% of the gap could be material. No reason for that number was recorded, and at
 such a limit the last digits decide, so a part could read differently after it was moved.
 
-The gap is asked as a box drawn in by 0.1 mm on every side (at most a quarter of its size), so the
-walls and floors round it don't count. A floor or a skin that reaches no more than 0.1 mm into the
-gap is therefore still not seen, and right at that limit the last digits can still decide.
+The gap is asked as a box between the side walls, over the whole depth of both arms. Its depth and
+length are exact, so a floor or a skin of any thickness is seen, down to the kernel's coordinate
+tolerance. Across the width it is drawn in by 0.1 mm on either side (at most a quarter of the
+width), because an arm's width is rounded and the box could reach into the walls. A rib that thin
+along a side wall is therefore not seen.
 
 ## Hole patterns are found per solid (#737)
 
