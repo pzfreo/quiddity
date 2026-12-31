@@ -32,6 +32,8 @@ pub mod framed_records;
 pub mod frames;
 #[path = "mates.rs"]
 pub mod mates;
+#[path = "mesh.rs"]
+pub mod mesh;
 #[path = "part_input.rs"]
 pub(crate) mod part_input;
 #[path = "placement.rs"]

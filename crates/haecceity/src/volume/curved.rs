@@ -496,6 +496,37 @@ pub(super) fn heights(side: &Side<'_>, other: &Side<'_>, z: V3, hs: &mut Vec<f64
     known
 }
 
+/// The thin layers beside each height along *z* where a round wall near the region turns (L1): a
+/// cylinder's with its axis across *z*.
+pub(super) fn turns(side: &Side<'_>, region: &Bounds, z: V3) -> Vec<(f64, f64)> {
+    let Some(rays) = side.rays else {
+        return Vec::new();
+    };
+    let mut layers = Vec::new();
+    for &f in &side.curved_faces {
+        let Surface::Cylinder { frame, radius } = rays.part.faces[f].surface else {
+            continue;
+        };
+        let Some(near) = overlap(&rays.face_boxes[f], region) else {
+            continue;
+        };
+        if dot(frame.z, z).abs() >= PARALLEL {
+            continue;
+        }
+        let (lo, hi) = span(&[near], z);
+        let axis = dot(frame.origin, z);
+        for (h, (below, above)) in [
+            (axis - radius, (LAYER.1, LAYER.0)),
+            (axis + radius, (LAYER.0, LAYER.1)),
+        ] {
+            if lo - COORD_FLOOR <= h && h <= hi + COORD_FLOOR {
+                layers.push((h - below, h + above));
+            }
+        }
+    }
+    layers
+}
+
 pub(super) fn widths(
     side: &Side<'_>,
     frame: Frame,

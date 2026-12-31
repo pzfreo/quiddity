@@ -26,6 +26,9 @@ pub enum EvidenceStatus {
     Verified,
     #[default]
     Unproved,
+    /// Sizes and positions were estimated from a converted triangle mesh rather than exact B-rep.
+    #[serde(rename = "estimated_from_mesh")]
+    EstimatedFromMesh,
 }
 
 internal_entry! {

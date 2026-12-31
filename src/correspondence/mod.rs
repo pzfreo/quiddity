@@ -71,6 +71,9 @@ pub struct Recognition {
     /// What to tell of faces that bound several regions ([`crate::regions`]).
     #[serde(skip)]
     pub(crate) face_notes: Vec<String>,
+    /// Which faces were fitted to a triangle mesh ([`crate::mesh`]); empty where none was.
+    #[serde(skip)]
+    pub(crate) estimated_faces: Vec<bool>,
 }
 
 /// Caller choices for one recognition ([`recognise_with`], [`fingerprints_with`],
@@ -190,6 +193,7 @@ fn normalisation_refused(part: &Part) -> Recognition {
         budget: crate::recognition::Budget::of(part),
         body_evidence: BTreeMap::new(),
         face_notes: Vec::new(),
+        estimated_faces: Vec::new(),
     }
 }
 
@@ -223,6 +227,7 @@ fn publish(
             budget: crate::recognition::Budget::of(part),
             body_evidence,
             face_notes: Vec::new(),
+            estimated_faces: Vec::new(),
         }
     } else {
         let features: PublishedFeatures = features.into();
@@ -237,6 +242,7 @@ fn publish(
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
             face_notes: Vec::new(),
+            estimated_faces: Vec::new(),
         }
     }
 }
@@ -372,6 +378,7 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
             face_notes: Vec::new(),
+            estimated_faces: Vec::new(),
         }
     })
 }

@@ -113,7 +113,6 @@ const UNSEEN_JOINED: &[&str] = &[
     "tapers",
     "v_grooves",
     "round_bottom_blind_slots",
-    "semicircular_blind_slots",
     "rectangular_blind_slots",
     "double_d_bores",
     "edge_open_circular_pockets",
@@ -574,6 +573,7 @@ fn beside(
 #[test]
 fn joined_coplanar_faces_give_what_separate_ones_give() {
     let (mut seen, mut pairs, mut unclear, mut wrong) = (BTreeSet::new(), 0, 0, Vec::new());
+    let mut estimated = 0;
     for path in fixtures() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let Some(text) = text(&path) else { continue };
@@ -638,6 +638,23 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
         for (key, value) in theirs.as_object().unwrap() {
             differences(&ours[key], value, key, &mut found);
         }
+        // Marks of a mesh, on every other face: each region has its face's.
+        let marks: Vec<bool> = (0..count).map(|f| f % 2 == 0).collect();
+        let status = |found: &crate::correspondence::Recognition, faces: usize| -> Vec<Value> {
+            let document = crate::recognition::document(found, faces);
+            assert!(document.mesh_estimated);
+            let records = document.records.into_iter();
+            records.map(|r| json!([r.id, r.evidence_status])).collect()
+        };
+        let mut marked = crate::correspondence::recognise(&one);
+        marked.estimated_faces.clone_from(&marks);
+        let mut separate = apart.clone();
+        separate.estimated_faces = (0..many.faces.len())
+            .map(|f| marks[owners().of(f)])
+            .collect();
+        let (a, b) = (status(&marked, count), status(&separate, many.faces.len()));
+        estimated += a.iter().filter(|r| r[1] == "estimated_from_mesh").count();
+        differences(&json!(a), &json!(b), "marks", &mut found);
         for (key, a, b) in beside(&one, (&many, &apart), &owners()) {
             differences(&a, &b, key, &mut found);
         }
@@ -664,6 +681,6 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
         unseen(&seen)
     );
     assert!(wrong.is_empty(), "{} of {pairs}: {wrong:#?}", wrong.len());
-    assert!(pairs > 90, "{pairs}");
+    assert!(pairs > 90 && estimated > 90, "{pairs}, {estimated}");
     assert_eq!(unseen(&seen), UNSEEN_JOINED);
 }

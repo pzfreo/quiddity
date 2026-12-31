@@ -138,6 +138,7 @@ pub(crate) mod tests {
             budget: None,
             body_evidence: BTreeMap::new(),
             face_notes: Vec::new(),
+            estimated_faces: Vec::new(),
         };
         assert!(recognition.fingerprints.features.is_empty());
         let doc = document(&recognition, part.faces.len());

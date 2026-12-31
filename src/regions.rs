@@ -133,7 +133,8 @@ impl Owners {
         self.0.len()
     }
 
-    fn of(&self, face: usize) -> usize {
+    /// The file's face that *face* is, or is a region of.
+    pub fn of(&self, face: usize) -> usize {
         self.0.get(face).copied().unwrap_or(face)
     }
 
@@ -642,6 +643,116 @@ mod tests {
                 found.continuations
             );
         }
+    }
+
+    /// A mesh of the block has the rims of block and post in one plane, whether they were one face
+    /// before or two: 36 x 28 x 14 mm, the post's bore 7 mm across.
+    #[test]
+    fn a_mesh_of_a_joined_face_reads_like_one_of_separate_faces() {
+        let read = |name: &str| {
+            let faces = part(name).mesh(0.01, 0.1);
+            let triangles: Vec<_> = faces
+                .into_iter()
+                .map(|f| f.unwrap())
+                .flat_map(|f| {
+                    let at = f.triangles.iter().map(|t| t.map(|i| f.points[i]));
+                    at.collect::<Vec<_>>()
+                })
+                .collect();
+            let read = crate::mesh::recognise_triangles(&triangles);
+            assert!(read.conversion.converted, "{name}: {:?}", read.warnings);
+            read.document
+        };
+        let [one, apart] = ["", "_apart"].map(|suffix| {
+            read(&format!(
+                "face_regions/open_pocket_with_post{suffix}.step.gz"
+            ))
+        });
+        for (family, count) in [("holes", 1), ("prismatic_pockets", 1), ("step_levels", 2)] {
+            let found: Vec<_> = one.records.iter().filter(|r| r.family == family).collect();
+            assert_eq!(found.len(), count, "{family}");
+            let status = EvidenceStatus::EstimatedFromMesh;
+            assert!(
+                found.iter().all(|r| r.evidence_status == status),
+                "{family}"
+            );
+        }
+        let hole = &one
+            .records
+            .iter()
+            .find(|r| r.family == "holes")
+            .unwrap()
+            .parameters;
+        let is = |key: &str, exact: f64| (hole[key].as_f64().unwrap() - exact).abs() < 0.01;
+        assert!(is("diameter", 7.0) && is("depth", 14.0), "{hole:?}");
+        let families = |d: &RecognitionDocument| -> Vec<_> {
+            d.records
+                .iter()
+                .map(|r| (r.family.clone(), r.evidence_status))
+                .collect()
+        };
+        assert_eq!(families(&one), families(&apart));
+    }
+
+    /// Beside a mesh an exact solid keeps its joined face, and the mark that a face was fitted is
+    /// that of each of its regions.
+    #[test]
+    fn a_joined_face_beside_a_mesh_is_split_and_hands_its_mark_on() {
+        use crate::mesh::tests::{both, plate_with_two_holes_tris, tris_to_faceted_part};
+        let far: Vec<_> = plate_with_two_holes_tris(48)
+            .into_iter()
+            .map(|t| t.map(|p| [p[0], p[1], p[2] + 100.0]))
+            .collect();
+        let mesh = tris_to_faceted_part(&far);
+        let read = |suffix: &str| {
+            let exact = part(&format!(
+                "face_regions/blind_hole_level_with_step{suffix}.step.gz"
+            ));
+            crate::mesh::recognise_faceted_part(&both(&exact, &mesh)).unwrap()
+        };
+        let [mut one, mut apart] = [read(""), read("_apart")];
+        let status = |d: &RecognitionDocument| -> Vec<_> {
+            d.records
+                .iter()
+                .map(|r| (r.id.clone(), r.evidence_status))
+                .collect()
+        };
+        assert_eq!(status(&one.document), status(&apart.document));
+        let holes = |status| {
+            let mut all = one.document.records.iter().filter(|r| r.family == "holes");
+            all.by_ref().filter(|r| r.evidence_status == status).count()
+        };
+        assert_eq!(holes(EvidenceStatus::Verified), 1);
+        assert_eq!(holes(EvidenceStatus::EstimatedFromMesh), 2);
+        let told = "bound 2 separate regions";
+        assert!(
+            one.warnings.iter().any(|w| w.contains(told)),
+            "{:?}",
+            one.warnings
+        );
+        let count = one.conversion.part.faces.len();
+        assert_eq!(one.document.face_count, count);
+        assert!(last_face(&serde_json::to_value(&one.document).unwrap(), false) < count as u64);
+
+        // As if the step and the hole's floor had been fitted, and nothing else.
+        let marked = |read: &mut crate::mesh::MeshRecognition| {
+            let part = &read.conversion.part;
+            read.recognition.estimated_faces = (0..part.faces.len())
+                .map(|f| {
+                    part.face_edges(f).iter().all(|&e| {
+                        let edge = &part.edges[e];
+                        [edge.start[2], edge.end[2]] == [12.0; 2]
+                    })
+                })
+                .collect();
+            status(&document(&read.recognition, part.faces.len()))
+        };
+        let (one, apart) = (marked(&mut one), marked(&mut apart));
+        let fitted = |(id, s): &(String, EvidenceStatus)| {
+            id.starts_with("holes/") && *s == EvidenceStatus::EstimatedFromMesh
+        };
+        assert_eq!(one.iter().filter(|r| fitted(r)).count(), 1, "{one:?}");
+        assert_eq!(one, apart);
     }
 
     #[test]
