@@ -264,9 +264,14 @@ fn same_channel_line(a: &Slot, b: &Slot) -> Option<(f64, f64)> {
 /// width is rounded, so a box of just that width could reach into them.
 const WALL_INSET: f64 = 0.1;
 
+/// How far it is drawn in at the floor, the mouth and the ends. In a file with few decimals the walls
+/// of one slot lean and miss each other by about as much: nearer than this no floor can be told from
+/// rounding.
+const END_INSET: f64 = 1e-3;
+
 /// Whether the gap between collinear arms is empty, as a crossing channel leaves it
 /// (`_gap_is_void`): no material at all between the side walls, over the whole depth of both arms,
-/// however thin a floor or skin it is. No share is allowed: at its limit the last digits would
+/// also no thin floor or skin. No share is allowed: at its limit the last digits would
 /// decide. A probe that cannot answer proves nothing, so the arms stay apart.
 fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), a: &Slot, b: &Slot) -> bool {
     let side = |arm: &Slot, sign: f64| *arm.w_center + sign * arm.width / 2.0;
@@ -279,7 +284,7 @@ fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), a: &Slot, b: &S
     spans[a.long_axis()] = gap;
     spans[a.width_axis()] = (low + inset, high - inset);
     spans[a.depth_axis()] = (a.d_lo.min(*b.d_lo), a.d_hi.max(*b.d_hi));
-    prism_is_empty(ctx, solid, &spans, COORD_FLOOR)
+    prism_is_empty(ctx, solid, &spans, END_INSET)
 }
 
 internal_entry! {

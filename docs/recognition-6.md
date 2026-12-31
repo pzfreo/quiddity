@@ -1918,11 +1918,11 @@ in line, of one width and one depth, are one slot if the gap between them holds 
 all. Before, up to 1% of the gap could be material. No reason for that number was recorded, and at
 such a limit the last digits decide, so a part could read differently after it was moved.
 
-The gap is asked as a box between the side walls, over the whole depth of both arms. Its depth and
-length are exact, so a floor or a skin of any thickness is seen, down to the kernel's coordinate
-tolerance. Across the width it is drawn in by 0.1 mm on either side (at most a quarter of the
-width), because an arm's width is rounded and the box could reach into the walls. A rib that thin
-along a side wall is therefore not seen.
+The gap is asked as a box between the side walls, over the whole depth of both arms, drawn in by
+0.001 mm at the floor, the mouth and the ends. In a file with few decimals the walls of one slot lean
+and miss each other by about as much, so nearer than that no floor can be told from rounding. Across
+the width it is drawn in by 0.1 mm on either side (at most a quarter of the width), because an arm's
+width is rounded and its walls may lean a little. A rib that thin along a side wall is not seen.
 
 ## Hole patterns are found per solid (#737)
 

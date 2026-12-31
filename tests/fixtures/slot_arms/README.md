@@ -8,4 +8,7 @@ Synthetic, made with Open CASCADE as exact booleans of boxes.
 - `crossed` is a 60 x 60 x 6 mm plate, cut right through at x -2 to 2 and y -20 to 20, and at x -20 to 20
   and y -5 to 5. Each cut clears the gap in the other, so these are two slots, 40 mm long each.
 
+- `crossed_three_decimals` is a plate with a slot 60 mm long whose floor edges are rounded, crossed by a
+  deeper channel, written with 3 decimals. Nothing is left in the gap: one slot.
+
 The test is `slot_arms_are_one_slot_only_over_an_empty_gap` in `src/features/slots.rs`.
