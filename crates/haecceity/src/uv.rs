@@ -63,7 +63,8 @@ fn share_of_ball(loops: &[UvLoop]) -> f64 {
         };
         // The meridians at (k + 0.5) steps from a, included, to b, not included.
         let first = (a.0 / step - 0.5).ceil() as i64;
-        for k in first.. {
+        // Never more than two turns of them, whatever the points are.
+        for k in (0..=2 * MERIDIANS as i64).map(|k| first.saturating_add(k)) {
             let u = (k as f64 + 0.5) * step;
             if u >= b.0 {
                 break;
@@ -756,6 +757,15 @@ impl Part {
             || edges().next().is_none()
             || edges().any(|&(e, _)| edges().filter(|&&(other, _)| other == e).count() > 1)
         {
+            return false;
+        }
+        // An outline is followed in steps of far less than a turn. What isn't a number, or leaps, is no
+        // outline to add up.
+        let mut steps = loops.iter().flat_map(|lp| lp.points.windows(2));
+        if !steps.all(|w| {
+            let numbers = [w[0].0, w[0].1, w[1].0, w[1].1];
+            numbers.iter().all(|x| x.is_finite()) && (w[1].0 - w[0].0).abs() <= 2.0 * TAU
+        }) {
             return false;
         }
         let inside = share_of_ball(loops);
@@ -2584,6 +2594,43 @@ fn into_period(c: f64, periodic: bool) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    /// Settling the balls of a part must come to an end whatever its edges hold (#933).
+    #[test]
+    fn a_ball_with_a_broken_outline_is_left_as_read() {
+        let file = std::path::Path::new("tests/fixtures/bead_of_circles.step");
+        let part = crate::read_step_file(file).unwrap();
+        let ball = (part.faces.iter())
+            .position(|f| matches!(f.surface, Surface::Sphere { .. }))
+            .unwrap();
+        assert!(part.faces[ball].rest_of_ball[0]);
+        let edge = part.face_edges(ball)[0];
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, 0.0] {
+            for axis in 0..3 {
+                let mut broken = part.fresh_copy();
+                broken.faces[ball].rest_of_ball = [false; 2];
+                let half = broken.edges[edge].samples.len() / 2;
+                broken.edges[edge].samples[half][axis] = bad;
+                broken.settle_balls();
+            }
+        }
+        // The sum itself ends too.
+        for u in [f64::NAN, f64::INFINITY, 1e300, -1e300] {
+            for pair in [
+                [(0.0, 0.0), (u, 0.5)],
+                [(u, 0.0), (0.0, 0.5)],
+                [(u, 0.0), (u, 0.5)],
+            ] {
+                super::share_of_ball(&[super::UvLoop {
+                    points: pair.to_vec(),
+                    anchors: Vec::new(),
+                    winds_u: false,
+                    winds_v: false,
+                    sources: Vec::new(),
+                }]);
+            }
+        }
+    }
+
     #[test]
     fn analytic_mapping_preserves_order_and_all_coordinate_bits() {
         use crate::geom::Frame;
