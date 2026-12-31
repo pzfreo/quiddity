@@ -15,6 +15,7 @@
 //! arrives inside the material.
 
 use std::collections::HashMap;
+use std::f64::consts::{PI, TAU};
 
 use super::brep::{Arc, Part};
 use super::classify::{Classifier, ON_TOLERANCE, State};
@@ -1526,9 +1527,63 @@ fn contour(
     g: &dyn Fn((f64, f64)) -> f64,
     touch: Option<(f64, &[usize])>,
 ) -> Vec<Vec<V3>> {
+    let Some((u0, u1, v0, v1)) = part.uv_bounds(face) else {
+        return Vec::new();
+    };
+    let mut out = contour_in(part, face, g, touch, (u0, u1, v0, v1), false);
+    // A ball's edges needn't reach its poles: it can be bounded by circles alone, or have a point at
+    // one of them. What lies beyond the edges is searched as well, round the whole turn (#999).
+    if let Surface::Sphere { radius, .. } = part.faces[face].surface {
+        let pole = 0.5 * PI;
+        let beyond: Vec<_> = [
+            (u0, u0 + TAU, -pole, v0),
+            (u0, u0 + TAU, v1, pole),
+            (u1, u0 + TAU, v0, v1),
+        ]
+        .into_iter()
+        .filter(|&(a, b, c, d)| b - a > 1e-9 && d - c > 1e-9)
+        .collect();
+        if !beyond.is_empty() && ball_has_its_area(part, face, radius) {
+            for range in beyond {
+                out.extend(contour_in(part, face, g, touch, range, true));
+            }
+        }
+    }
+    out
+}
+
+/// Whether the region of a ball's face has the face's area, which its edges and its sense give. A
+/// face that is read as the rest of its ball has not (#933), and nothing beyond its edges is drawn.
+fn ball_has_its_area(part: &Part, face: usize, radius: f64) -> bool {
+    let (Some([area, _]), Some(domain)) = (part.face_mass(face), part.domain(face)) else {
+        return false;
+    };
+    let cells = CONTOUR_GRID;
+    let middle = |k: usize| (k as f64 + 0.5) / cells as f64;
+    let held: f64 = (0..cells)
+        .map(|j| {
+            // Rings of equal height have equal areas.
+            let v = (2.0 * middle(j) - 1.0).asin();
+            let round = (0..cells).filter(|&i| domain.contains(TAU * middle(i), v));
+            round.count() as f64
+        })
+        .sum();
+    let whole = 4.0 * PI * radius * radius;
+    (held / (cells * cells) as f64 * whole - area.abs()).abs() <= 0.02 * whole
+}
+
+/// [`contour`] over one range of the face's parameters. In the *rest* of a ball, beyond the range its
+/// edges give, only places on the face count for *touch*.
+fn contour_in(
+    part: &Part,
+    face: usize,
+    g: &dyn Fn((f64, f64)) -> f64,
+    touch: Option<(f64, &[usize])>,
+    (u0, u1, mut v0, mut v1): (f64, f64, f64, f64),
+    rest: bool,
+) -> Vec<Vec<V3>> {
     let surface = &part.faces[face].surface;
-    let (Some((u0, u1, mut v0, mut v1)), Some(domain)) = (part.uv_bounds(face), part.domain(face))
-    else {
+    let Some(domain) = part.domain(face) else {
         return Vec::new();
     };
     // A cone closed at its apex by no edge (a drill point bounded by its rim alone) has a range
@@ -1543,23 +1598,26 @@ fn contour(
             (v0, v1) = (v0.min(apex), v1.max(apex));
         }
     }
+    // Beyond the edges, cells as wide as those of the whole ball: what is left of it can be a sliver.
+    let cells = |width: f64, whole: f64| match rest {
+        true => ((width / whole * CONTOUR_GRID as f64).ceil() as usize).clamp(1, CONTOUR_GRID),
+        false => CONTOUR_GRID,
+    };
+    let (cu, cv) = (cells(u1 - u0, TAU), cells(v1 - v0, PI));
     // The grid is set off its range by an irrational fraction of a cell, and one cell wider:
     // a contour at a symmetric place (a silhouette at u = 0, π on an axis-aligned cylinder)
     // would otherwise lie along a grid line, where the sign of g is rounding.
     const OFFSET: f64 = 0.381_966_011_250_105_1;
-    let n = CONTOUR_GRID + 1;
-    let (hu, hv) = (
-        (u1 - u0) / CONTOUR_GRID as f64,
-        (v1 - v0) / CONTOUR_GRID as f64,
-    );
+    let (nu, nv) = (cu + 1, cv + 1);
+    let (hu, hv) = ((u1 - u0) / cu as f64, (v1 - v0) / cv as f64);
     let at = |i: usize, j: usize| {
         (
             u0 + hu * (i as f64 - 1.0 + OFFSET),
             v0 + hv * (j as f64 - 1.0 + OFFSET),
         )
     };
-    let values: Vec<Vec<f64>> = (0..=n)
-        .map(|i| (0..=n).map(|j| g(at(i, j))).collect())
+    let values: Vec<Vec<f64>> = (0..=nu)
+        .map(|i| (0..=nv).map(|j| g(at(i, j))).collect())
         .collect();
     // g vanishing everywhere (a cylinder seen along its axis, a face in the cutting plane)
     // gives no contour of the face's own: its outline is its edges.
@@ -1573,11 +1631,11 @@ fn contour(
     if let Some((touch, vanish)) = touch {
         // Judged within the range alone: the grid's extra cells run past the face's boundary
         // (a half cylinder split along the plane reaches the other half's side).
-        let ranged: Vec<f64> = (0..=n)
-            .flat_map(|i| (0..=n).map(move |j| (i, j)))
+        let ranged: Vec<f64> = (0..=nu)
+            .flat_map(|i| (0..=nv).map(move |j| (i, j)))
             .filter(|&(i, j)| {
                 let (u, v) = at(i, j);
-                (u0..=u1).contains(&u) && (v0..=v1).contains(&v)
+                (u0..=u1).contains(&u) && (v0..=v1).contains(&v) && (!rest || domain.contains(u, v))
             })
             .map(|(i, j)| values[i][j])
             .chain(part.face_edges(face).into_iter().flat_map(|e| {
@@ -1629,8 +1687,8 @@ fn contour(
             .collect(),
     };
     let mut out = Vec::new();
-    for i in 0..n {
-        for j in 0..n {
+    for i in 0..nu {
+        for j in 0..nv {
             let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
             let mut crossing = Vec::new();
             for k in 0..4 {
