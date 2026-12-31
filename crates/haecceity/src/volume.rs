@@ -4560,6 +4560,7 @@ pub(crate) mod tests {
                         compared: true,
                         turn,
                         pieces: &[],
+                        layers: None,
                     };
                     let (pair, _) = measured_in_frame(
                         &body,

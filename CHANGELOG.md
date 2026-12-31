@@ -26,8 +26,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Cost:** the two examples take 6 to 13 billion instructions; before, giving up took less than 1 billion. On the 947 files these questions cost 1% less in all.
 
 - **haecceity: `common_volume` measures more solids with round walls that dip into flat ones (For #954).** Beside a height where a round wall is only just touched, such as the lowest line of a wire, the slices of the measurement are so narrow that their sum could fail to settle, and the whole answer was `None`. Layers 1e-8 mm thick are left out there now, and what they can hold is counted against the agreement of two measurements in different directions.
-  - **Who gains:** @GAIN@
-  - **How exact:** each such volume can be short by what its layers can hold: at most a millionth of the smaller solid. In our examples the error was far smaller.
+  - **Who gains:** solids with round walls that dip into others or run through them, such as a grid of wires in its frame. In six of our own sets, about 14,600 files, 124 more questions have a volume. In our 947 test files the 32 questions without an answer stay so.
+  - **How exact:** each such volume can be short by what its layers can hold: at most a millionth of the smaller solid. Where we had a second value it was off by at most 0.000023 mm³.
+  - **Cost:** on the 947 files unchanged. A question that fails beside such a height took up to 13 billion instructions more, under a second, also where it stays without an answer.
   - **Not covered:** cones, balls, tori and splines that are only just touched, a shared volume below a millionth of the smaller solid, and sums that fail to settle elsewhere. No volume that was given before changes.
 
 - **Holes and counterbores give their depth unrounded too (For #968).** `depth` has two decimals, so a hole drilled again from it could leave a thin skin: 1.46 for 1.462034 mm. The new `exact_depth` beside it is the same span, unrounded, on each hole and on its `cbore`, `spotface`, `outer_steps` and `far_steps`.
