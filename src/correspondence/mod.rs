@@ -32,6 +32,7 @@ use crate::frames::{self, PartFrame, RecordFrame};
 use crate::kernel::brep::Part;
 use crate::kernel::geom::{self, V3};
 use crate::published_records::PublishedFeatures;
+use crate::regions::Regions;
 
 pub use align::Motion;
 pub use congruent::{congruent, congruent_with};
@@ -67,6 +68,9 @@ pub struct Recognition {
     /// Positive body evidence in the inferred frame; never a feature claim.
     #[serde(skip)]
     pub(crate) body_evidence: BTreeMap<usize, crate::recognition::BodyReason>,
+    /// What to tell of faces that bound several regions ([`crate::regions`]).
+    #[serde(skip)]
+    pub(crate) face_notes: Vec<String>,
 }
 
 /// Caller choices for one recognition ([`recognise_with`], [`fingerprints_with`],
@@ -138,6 +142,16 @@ pub(crate) fn recognise_with_k_factor(part: &Part, k_factor: KFactor) -> Recogni
     #[cfg(test)]
     RECOGNITIONS.with(|n| n.set(n.get() + 1));
     let part = part.recognition_part();
+    let regions = Regions::of(part);
+    let mut recognition = match regions.cut {
+        Some((cut, owners)) => owners.recognition(part, recognise_copy(&cut, k_factor)),
+        None => recognise_copy(part, k_factor),
+    };
+    recognition.face_notes = regions.notes;
+    recognition
+}
+
+fn recognise_copy(part: &Part, k_factor: KFactor) -> Recognition {
     let frame = match frames::infer_part_frame(part) {
         Ok(frame) => frame,
         Err(reason) => {
@@ -175,6 +189,7 @@ fn normalisation_refused(part: &Part) -> Recognition {
         bodies: crate::recognition::Bodies::of(part),
         budget: crate::recognition::Budget::of(part),
         body_evidence: BTreeMap::new(),
+        face_notes: Vec::new(),
     }
 }
 
@@ -207,6 +222,7 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence,
+            face_notes: Vec::new(),
         }
     } else {
         let features: PublishedFeatures = features.into();
@@ -220,6 +236,7 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
+            face_notes: Vec::new(),
         }
     }
 }
@@ -262,6 +279,26 @@ pub struct RecognitionWithEvidence {
 }
 
 fn joint_analysis(
+    part: &Part,
+    k_factor: KFactor,
+) -> (
+    Recognition,
+    Result<crate::evidence_view::EvidenceDocument, crate::evidence_view::EvidenceViewError>,
+) {
+    let regions = Regions::of(part);
+    let (mut recognition, evidence) = match regions.cut {
+        Some((cut, owners)) => {
+            let (recognition, evidence) = joint_analysis_of_copy(&cut, k_factor);
+            let evidence = evidence.map(|document| owners.evidence(part, document));
+            (owners.recognition(part, recognition), evidence)
+        }
+        None => joint_analysis_of_copy(part, k_factor),
+    };
+    recognition.face_notes = regions.notes;
+    (recognition, evidence)
+}
+
+fn joint_analysis_of_copy(
     part: &Part,
     k_factor: KFactor,
 ) -> (
@@ -334,6 +371,7 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
+            face_notes: Vec::new(),
         }
     })
 }

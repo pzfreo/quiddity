@@ -32,7 +32,7 @@ impl Input {
         datums: Vec<Datum>,
         policy: Policy,
     ) -> Result<Self, String> {
-        Self::build(part, None, datums, policy)
+        Self::of_regions(part, None, datums, policy)
     }
 
     /// [`Input::from_recognition`] for a caller that already holds *part*'s recognition, so
@@ -47,7 +47,24 @@ impl Input {
         datums: Vec<Datum>,
         policy: Policy,
     ) -> Result<Self, String> {
-        Self::build(part, Some(recognition), datums, policy)
+        Self::of_regions(part, Some(recognition), datums, policy)
+    }
+
+    /// [`Input::build`], where a face that bounds several regions is planned as recognised.
+    fn of_regions(
+        part: &crate::Part,
+        recognition: Option<&crate::correspondence::Recognition>,
+        datums: Vec<Datum>,
+        policy: Policy,
+    ) -> Result<Self, String> {
+        let Some((cut, owners)) = crate::regions::Regions::of(part).cut else {
+            return Self::build(part, recognition, datums, policy);
+        };
+        // The copy's own recognition: *recognition* has the file's numbers.
+        let input = Self::build(&cut, None, datums, policy)?;
+        let mut value = serde_json::to_value(&input).map_err(|e| e.to_string())?;
+        owners.put_back_in(&mut value);
+        serde_json::from_value(value).map_err(|e| e.to_string())
     }
 
     fn build(

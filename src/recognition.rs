@@ -635,6 +635,14 @@ pub(crate) fn working_families(features: &Features) -> Vec<(String, Vec<Value>)>
 /// The document of *recognition*, a part of *face_count* faces: each record with its
 /// fingerprint's faces (or source evidence's defining faces for a refusal).
 pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocument {
+    match &recognition.features.owners {
+        Some(owners) => owners.document(recognised_document(recognition, owners.len()), face_count),
+        None => recognised_document(recognition, face_count),
+    }
+}
+
+/// [`document`] of the faces recognition worked on.
+fn recognised_document(recognition: &Recognition, face_count: usize) -> RecognitionDocument {
     let working = recognition.features.working();
     let faces: BTreeMap<&str, &Vec<usize>> = recognition
         .fingerprints
@@ -643,7 +651,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
         .map(|f| (f.id.as_str(), &f.faces))
         .collect();
     let mut records = Vec::new();
-    let families = recognition.features.families();
+    let families = recognition.features.recognised_families();
     for (family, list) in &families {
         for (n, record) in list.iter().enumerate() {
             let id = format!("{family}/{n}");

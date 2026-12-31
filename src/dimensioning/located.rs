@@ -87,6 +87,10 @@ fn holes(part: &crate::Part, recognition: &crate::correspondence::Recognition) -
         .into_iter()
         .flatten()
         .filter_map(|faces| {
+            let mut faces = faces.clone();
+            if let Some(owners) = &recognition.features.owners {
+                owners.put_back(&mut faces);
+            }
             let (point, axis) = faces
                 .iter()
                 .find_map(|&f| match &part.faces.get(f)?.surface {
@@ -96,8 +100,8 @@ fn holes(part: &crate::Part, recognition: &crate::correspondence::Recognition) -
                     _ => None,
                 })?;
             Some(Hole {
-                id: super::recognition::face_id("hole", faces),
-                faces: faces.clone(),
+                id: super::recognition::face_id("hole", &faces),
+                faces,
                 point,
                 axis,
             })

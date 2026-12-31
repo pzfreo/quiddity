@@ -6,6 +6,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
+  - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
+  - **Face numbers are the file's.** Every region is given under the number of the one face it is in, each number once in a list. So two features can name the same face, and in `face_accounting` a face counts as claimed if one of its regions is. A warning names each face that was split.
+  - **When the loops leave it open,** the face stays whole and a warning names it: a loop doesn't close, runs the wrong way for its region, or comes within 0.000001 mm of another. This warning is new also for a face with just one region whose hole touches or crosses its rim.
+  - **If you saved results for such a part,** make them again: it can have more features and dimensions, and records that are now `verified`.
+  - The part as read, its measurements, `write_step`, PMI and the output format are unchanged. So `solid_is_geometrically_valid` still says no for such a part.
+  - **Not covered:** curved faces; and separate regions bounded by curves other than lines and circles that lie within 0.0004 mm of each other, which stay whole. `quiddity evidence` and the Python function that gives recognition and evidence together split the face too, but don't print the warning.
+
 - **A square notch cut in from an edge is found also if it is shorter than wide (For #970).** Cut down from a face and open to one side, along the part's main directions, it was a slot only if it was at least as long as it is wide, one way or the other. A shorter one mostly gave step levels and no cut, so a drawing couldn't size or place it.
   - **Also found now:** such a notch of any length that opens in a face lying further in than the part's outermost one, such as in the floor of a step. The blind slot rule only takes one in the outermost face.
   - **What you get:** one record in `edge_open_prismatic_recesses`, and one in `section_recesses`. Such a notch is open on two sides. Where it can be read from both it is given with the smaller depth. Where the two depths are within 0.005 mm of each other, it is given as open in the larger face. A notch that was a `rectangular_blind_slots` or `pockets` record before still is, and nothing is added.

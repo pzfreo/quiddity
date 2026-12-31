@@ -9,6 +9,9 @@ use super::geom::{self, Bounds, Curve, Surface, V3};
 use super::sampling::{edge_interval, extremes_along, sampled_extremes};
 use super::uv::{FaceDomain, UvLoop, touches_singular_point};
 
+mod regions;
+pub use regions::{FaceRegions, UnclearLoops};
+
 const AXES: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 #[derive(Clone, Debug)]

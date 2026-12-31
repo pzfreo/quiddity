@@ -263,9 +263,19 @@ fn trust_warning(path: &str, part: &Part, document: &RecognitionDocument) -> Opt
     if part.solids.is_empty() {
         reasons.push("no solid authority (shell geometry only)".into());
     } else {
-        let invalid: Vec<_> = (0..part.solids.len())
-            .filter(|&s| !part.solid_is_geometrically_valid(s))
-            .collect();
+        let invalid = |part: &Part| -> Vec<usize> {
+            (0..part.solids.len())
+                .filter(|&s| !part.solid_is_geometrically_valid(s))
+                .collect()
+        };
+        let mut invalid_solids = invalid(part);
+        // A face of several regions is a fault only until it is recognised as those.
+        if !invalid_solids.is_empty()
+            && let Some(cut) = part.face_regions().part
+        {
+            invalid_solids = invalid(&cut);
+        }
+        let invalid = invalid_solids;
         if !invalid.is_empty() {
             reasons.push(format!("solids {invalid:?} fail strict geometric validity"));
         }
@@ -408,6 +418,12 @@ pub(crate) fn recognition_warnings(
         part.input_repairs()
             .iter()
             .map(|repair| format!("{path}: warning: {repair}")),
+    );
+    warnings.extend(
+        recognition
+            .face_notes
+            .iter()
+            .map(|note| format!("{path}: warning: {note}")),
     );
     if let Some(bodies) = document.bodies.as_ref().filter(|b| b.solids > 1) {
         warnings.push(format!(

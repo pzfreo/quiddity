@@ -1,0 +1,475 @@
+//! One flat STEP face whose loops bound several separate regions is recognised as those regions.
+//!
+//! The kernel cuts such a face on a copy of the part ([`Part::face_regions`]), recognition runs
+//! on the copy, and everything it gives out is put back to the file's own face numbers here,
+//! each once in its list. The part as read is not changed.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use crate::correspondence::Recognition;
+use crate::evidence_view::EvidenceDocument;
+use crate::kernel::brep::{Part, UnclearLoops};
+use crate::recognition::{FaceAccounting, RecognitionDocument};
+
+/// For each face recognition worked on, the file's face it is (a region of).
+#[derive(Clone, Debug)]
+pub(crate) struct Owners(Arc<[usize]>);
+
+/// A part's flat faces read for their regions, before the first recogniser.
+pub(crate) struct Regions {
+    /// The copy to recognise, where a face was cut.
+    pub cut: Option<(Part, Owners)>,
+    /// One line for each face that was cut, or could not be.
+    pub notes: Vec<String>,
+}
+
+impl Regions {
+    pub fn of(part: &Part) -> Self {
+        let read = part.face_regions();
+        let cut = read.cut.iter().map(|(face, count)| {
+            format!(
+                "face {face}: its loops bound {count} separate regions, so it was recognised as \
+                 {count} faces, all given as face {face}"
+            )
+        });
+        let unclear = read.unclear.iter().map(|(face, why)| {
+            let why = match why {
+                UnclearLoops::Open => "a loop of it does not close",
+                UnclearLoops::Misplaced => "its loops run the wrong way for the regions they bound",
+                _ => "its loops cross, touch or lie too close together to tell",
+            };
+            format!("face {face}: {why}, so it was not split into its regions")
+        });
+        Self {
+            notes: cut.chain(unclear).collect(),
+            cut: read.part.map(|p| (p, Owners(read.owners.into()))),
+        }
+    }
+}
+
+/// Whether *key* holds face numbers in a record, an evidence record or a dimensioning input.
+fn holds_faces(key: &str) -> bool {
+    key.ends_with("face")
+        || key.ends_with("faces")
+        || matches!(
+            key,
+            "carriers"
+                | "end_walls"
+                | "floor"
+                | "opening_rims"
+                | "openings"
+                | "rim_regions"
+                | "stage"
+                | "start"
+        )
+}
+
+/// Whether *key* holds feature ids of a dimensioning input, which end in their faces.
+fn holds_ids(key: &str) -> bool {
+    matches!(key, "feature" | "holes" | "id" | "members")
+}
+
+impl Owners {
+    /// How many faces recognition worked on.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn of(&self, face: usize) -> usize {
+        self.0.get(face).copied().unwrap_or(face)
+    }
+
+    /// The file's numbers for *faces*, each once; an ascending list stays ascending.
+    pub fn put_back(&self, faces: &mut Vec<usize>) {
+        let ascending = faces.is_sorted();
+        for face in faces.iter_mut() {
+            *face = self.of(*face);
+        }
+        if ascending {
+            faces.sort_unstable();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        faces.retain(|&f| seen.insert(f));
+    }
+
+    /// The file's numbers in every field of *value* that holds faces, or ids made from them.
+    pub fn put_back_in(&self, value: &mut Value) {
+        self.walk(value, false, false);
+    }
+
+    /// Whether anything changed.
+    fn walk(&self, value: &mut Value, faces: bool, ids: bool) -> bool {
+        match value {
+            Value::Object(fields) => fields
+                .iter_mut()
+                .map(|(key, v)| self.walk(v, holds_faces(key), holds_ids(key)))
+                .fold(false, |a, b| a | b),
+            Value::Array(items) => {
+                let numbers: Option<Vec<u64>> = items.iter().map(Value::as_u64).collect();
+                let ascending = numbers.is_some_and(|n| n.is_sorted());
+                let mut changed = false;
+                for item in items.iter_mut() {
+                    changed |= self.walk(item, faces, ids);
+                }
+                if changed && ascending {
+                    items.sort_by_key(Value::as_u64);
+                    items.dedup();
+                } else if changed {
+                    let mut kept: Vec<Value> = Vec::with_capacity(items.len());
+                    for item in std::mem::take(items) {
+                        if !kept.contains(&item) {
+                            kept.push(item);
+                        }
+                    }
+                    *items = kept;
+                }
+                changed
+            }
+            Value::Number(n) if faces => {
+                let Some(face) = n.as_u64().and_then(|f| usize::try_from(f).ok()) else {
+                    return false;
+                };
+                let own = self.of(face);
+                *value = own.into();
+                own != face
+            }
+            Value::String(id) if ids => {
+                let Some((role, listed)) = id.rsplit_once(':') else {
+                    return false;
+                };
+                let listed: Result<Vec<usize>, _> = listed.split('.').map(str::parse).collect();
+                let Ok(mut listed) = listed else {
+                    return false;
+                };
+                if listed.iter().all(|&f| self.of(f) == f) {
+                    return false;
+                }
+                self.put_back(&mut listed);
+                let listed: Vec<String> = listed.iter().map(usize::to_string).collect();
+                *id = format!("{role}:{}", listed.join("."));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// *recognition* of the cut copy as that of *part*: the features' faces and the faces'
+    /// own fingerprints are the file's. What a feature measures stays that of its regions.
+    pub fn recognition(self, part: &Part, mut recognition: Recognition) -> Recognition {
+        for feature in &mut recognition.fingerprints.features {
+            self.put_back(&mut feature.faces);
+        }
+        recognition.fingerprints.faces =
+            crate::correspondence::fingerprint(part, &Default::default()).faces;
+        recognition.bodies = crate::recognition::Bodies::of(part);
+        recognition.budget = crate::recognition::Budget::of(part);
+        recognition.features.owners = Some(self);
+        recognition
+    }
+
+    /// The document made on the cut copy as that of a part of *face_count* faces.
+    pub fn document(
+        &self,
+        mut document: RecognitionDocument,
+        face_count: usize,
+    ) -> RecognitionDocument {
+        for record in &mut document.records {
+            self.put_back(&mut record.faces);
+            self.put_back(&mut record.constituent_faces);
+            let mut parameters = Value::Object(std::mem::take(&mut record.parameters));
+            self.put_back_in(&mut parameters);
+            if let Value::Object(parameters) = parameters {
+                record.parameters = parameters;
+            }
+        }
+        for set in &mut document.hole_sets {
+            self.put_back(&mut set.faces);
+        }
+        if let Some(groups) = &mut document.face_accounting {
+            let order: BTreeMap<String, usize> = document
+                .records
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (r.id.clone(), i))
+                .collect();
+            for (region, group) in groups.split_off(face_count).into_iter().enumerate() {
+                let own = &mut groups[self.of(face_count + region)];
+                join(own, group, &order);
+            }
+        }
+        document.face_count = face_count;
+        document
+    }
+
+    /// Evidence projected from the cut copy as that of *part*.
+    pub fn evidence(&self, part: &Part, mut document: EvidenceDocument) -> EvidenceDocument {
+        for feature in &mut document.features {
+            self.put_back_in(&mut feature.record);
+            self.put_back(&mut feature.defining_faces);
+            self.put_back(&mut feature.constituent_faces);
+            self.put_back(&mut feature.host_faces);
+            for faces in &mut feature.instance_faces {
+                self.put_back(faces);
+            }
+        }
+        for candidate in &mut document.candidates {
+            self.put_back(&mut candidate.defining);
+            self.put_back(&mut candidate.constituent);
+        }
+        document.face_count = part.faces.len();
+        document.face_sources.truncate(part.faces.len());
+        document.budget = crate::recognition::Budget::of(part);
+        document
+    }
+}
+
+/// One face's accounting from two of its regions': the stronger group, both regions' records in
+/// the document's order.
+fn join(own: &mut FaceAccounting, other: FaceAccounting, order: &BTreeMap<String, usize>) {
+    use FaceAccounting::{Body, Feature, Refused, Supporting, Unexplained};
+    let rank = |group: &FaceAccounting| match group {
+        Feature { .. } => 0,
+        Refused { .. } => 1,
+        Body { .. } => 2,
+        Supporting { .. } => 3,
+        Unexplained => 4,
+    };
+    let merge = |ids: &mut Vec<String>, more: Vec<String>| {
+        ids.extend(more);
+        ids.sort_by_key(|id| order.get(id));
+        ids.dedup();
+    };
+    let stronger = rank(&other) < rank(own);
+    match (&mut *own, other) {
+        (Feature { record_ids }, Feature { record_ids: more })
+        | (Supporting { record_ids }, Supporting { record_ids: more }) => merge(record_ids, more),
+        (Refused { refusals }, Refused { refusals: more }) => {
+            refusals.extend(more);
+            refusals.sort_by_key(|r| order.get(&r.record_id));
+            refusals.dedup();
+        }
+        (_, other) if stronger => *own = other,
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RecognitionOptions;
+    use crate::correspondence::{Verdict, correspond, recognise_with_evidence};
+    use crate::features::evidence::{EvidenceStatus, RunMode};
+    use crate::recognition::document;
+
+    fn step(name: &str) -> String {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        let bytes = std::fs::read(&path).unwrap();
+        String::from_utf8(crate::kernel::step::decode_step_file_bytes(&path, bytes).unwrap())
+            .unwrap()
+    }
+
+    fn part(name: &str) -> Part {
+        crate::read_step(step(name).as_bytes()).unwrap()
+    }
+
+    /// The largest number *value* gives for a face.
+    fn last_face(value: &Value, faces: bool) -> u64 {
+        match value {
+            Value::Object(fields) => fields
+                .iter()
+                .map(|(key, v)| last_face(v, holds_faces(key)))
+                .max()
+                .unwrap_or(0),
+            Value::Array(items) => items.iter().map(|v| last_face(v, faces)).max().unwrap_or(0),
+            Value::Number(n) if faces => n.as_u64().unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// Equal but for the last digits, which the order of the faces decides.
+    fn same(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Object(a), Value::Object(b)) => {
+                a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w)))
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(v, w)| same(v, w))
+            }
+            (Value::Number(a), Value::Number(b)) => {
+                (a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-9
+            }
+            _ => a == b,
+        }
+    }
+
+    /// The records of *name*, and of *apart*, the same shape with its regions as faces of their
+    /// own, under *name*'s face numbers. Everything given out for *name* stays within them.
+    fn both(name: &str, apart: &str) -> [RecognitionDocument; 2] {
+        let (one, many) = (part(name), part(apart));
+        let count = one.faces.len();
+        let regions = Regions::of(&one);
+        let (cut, owners) = regions.cut.as_ref().unwrap();
+        assert_eq!(cut.faces.len(), many.faces.len());
+        assert_eq!(regions.notes.len(), 1, "{:?}", regions.notes);
+
+        let found = recognise_with_evidence(&one);
+        let ours = document(&found.recognition, count);
+        let input = crate::dimensioning::Input::from_recognition(&one, vec![], Default::default());
+        // Features mapped a second time stay in the file's numbers too.
+        let still = crate::framed_records::Rigid {
+            rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            translation: [0.0; 3],
+        };
+        let mapped =
+            crate::framed_records::map_features(found.recognition.features.clone(), &still);
+        for given in [
+            serde_json::to_value(&mapped.features).unwrap(),
+            serde_json::to_value(&ours).unwrap(),
+            serde_json::to_value(&found.recognition).unwrap(),
+            serde_json::to_value(found.evidence.unwrap()).unwrap(),
+            serde_json::to_value(input.unwrap()).unwrap(),
+        ] {
+            assert!(last_face(&given, false) < count as u64);
+        }
+        assert_eq!(ours.face_accounting.as_ref().unwrap().len(), count);
+        assert_eq!(found.recognition.fingerprints.faces.len(), count);
+
+        // The face of the copy that has the same edges' middles as each face of *apart*.
+        let marks = |p: &Part, f: usize| {
+            let mut marks: Vec<[i64; 3]> = p
+                .face_edges(f)
+                .iter()
+                .map(|&e| p.edges[e].midpoint().map(|x| (x * 1e6).round() as i64))
+                .collect();
+            marks.sort_unstable();
+            marks
+        };
+        let numbers: Vec<usize> = (0..many.faces.len())
+            .map(|f| {
+                let same = |&g: &usize| marks(cut, g) == marks(&many, f);
+                owners.of((0..cut.faces.len()).find(same).unwrap())
+            })
+            .collect();
+        let theirs = document(&crate::correspondence::recognise(&many), many.faces.len());
+        // Its accounting is by position, so it is not renumbered with the records.
+        let theirs = RecognitionDocument {
+            face_accounting: None,
+            ..theirs
+        };
+        [ours, Owners(numbers.into()).document(theirs, count)]
+    }
+
+    #[test]
+    fn regions_of_one_face_give_the_features_of_separate_faces() {
+        for (name, apart, families) in [
+            (
+                "face_regions/open_pocket_with_post.step.gz",
+                "face_regions/open_pocket_with_post_apart.step.gz",
+                &[
+                    ("holes", 1),
+                    ("prismatic_pockets", 1),
+                    ("section_recesses", 1),
+                    ("step_levels", 2),
+                ][..],
+            ),
+            (
+                "face_regions/comb_three_teeth_as_one_face.step.gz",
+                "fine_pitch_comb.step.gz",
+                &[("slots", 8), ("section_recesses", 8)][..],
+            ),
+        ] {
+            let [ours, theirs] = both(name, apart);
+            for &(family, count) in families {
+                let found: Vec<_> = ours.records.iter().filter(|r| r.family == family).collect();
+                assert_eq!(found.len(), count, "{name}: {family}");
+                for record in found {
+                    assert_eq!(
+                        record.evidence_status,
+                        EvidenceStatus::Verified,
+                        "{}",
+                        record.id
+                    );
+                }
+            }
+            assert_eq!(ours.run_mode, RunMode::Strict);
+            assert_eq!(ours.records.len(), theirs.records.len(), "{name}");
+            for (a, b) in ours.records.iter().zip(&theirs.records) {
+                assert_eq!((&a.family, &a.faces), (&b.family, &b.faces), "{name}");
+                let [x, y] = [a, b].map(|r| Value::Object(r.parameters.clone()));
+                assert!(same(&x, &y), "{name}, {}: {x} for {y}", a.id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_face_whose_loops_meet_stays_whole_and_is_named() {
+        let text = step("face_regions/open_pocket_with_post.step.gz");
+        // The post's rim, drawn large enough to cross the pocket's.
+        let wide = text.replace(",6.);", ",12.);");
+        assert_ne!(wide, text);
+        let one = crate::read_step(wide.as_bytes()).unwrap();
+        let regions = Regions::of(&one);
+        assert!(regions.cut.is_none());
+        let (_, warnings) = crate::serve::recognise_bytes_with(
+            "wide.step",
+            wide.into_bytes(),
+            &RecognitionOptions::default(),
+        )
+        .unwrap();
+        let told: Vec<_> = warnings
+            .iter()
+            .filter(|w| w.contains("so it was not split into its regions"))
+            .collect();
+        assert!(!told.is_empty(), "{warnings:?}");
+        assert_eq!(told.len(), regions.notes.len());
+    }
+
+    /// The post's rim lies inside the hole that the outer rim leaves for the pocket.
+    #[test]
+    fn a_region_inside_anothers_hole_takes_only_its_own_loops() {
+        let one = part("face_regions/open_pocket_with_post.step.gz");
+        let read = one.face_regions();
+        let [(face, 2)] = read.cut[..] else {
+            panic!("{:?}", read.cut)
+        };
+        let cut = read.part.unwrap();
+        let regions = [face, one.faces.len()];
+        assert_eq!(regions.map(|f| read.owners[f]), [face; 2]);
+        assert_eq!(regions.map(|f| cut.faces[f].loops.len()), [2, 2]);
+        let pi = std::f64::consts::PI;
+        let mut areas = regions.map(|f| cut.face_mass(f).unwrap()[0]);
+        areas.sort_by(f64::total_cmp);
+        // 12 mm across with a 7 mm hole, and 36 x 28 less 32 x 24.
+        for (area, exact) in areas.iter().zip([pi * (36.0 - 12.25), 240.0]) {
+            assert!((area - exact).abs() < 1e-9, "{area} for {exact}");
+        }
+        assert!(cut.solid_is_geometrically_valid(0) && !one.solid_is_geometrically_valid(0));
+    }
+
+    #[test]
+    fn a_turned_copy_is_split_alike_and_corresponds() {
+        let one = part("face_regions/open_pocket_with_post.step.gz");
+        // A third of a turn about the diagonal, a quarter about z and a shift.
+        let turned = one
+            .transformed(&[
+                [0.0, -1.0, 0.0, 310.0],
+                [0.0, 0.0, 1.0, -45.5],
+                [-1.0, 0.0, 0.0, 12.25],
+            ])
+            .unwrap();
+        let [a, b] = [&one, &turned].map(crate::correspondence::recognise);
+        assert_eq!(Regions::of(&turned).notes, Regions::of(&one).notes);
+        let same = correspond(&a.fingerprints, &b.fingerprints).unwrap();
+        assert!(
+            matches!(same.verdict, Verdict::Unchanged | Verdict::Symmetric),
+            "{:?}",
+            same.verdict
+        );
+        assert_eq!(same.feature_map().len(), a.fingerprints.features.len());
+    }
+}

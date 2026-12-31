@@ -42,6 +42,8 @@ pub mod pmi_json;
 pub(crate) mod published_records;
 #[path = "recognition.rs"]
 pub mod recognition;
+#[path = "regions.rs"]
+pub(crate) mod regions;
 // The implementation of `quiddity serve` and the Python wheel, not a library API.
 #[doc(hidden)]
 #[path = "serve.rs"]

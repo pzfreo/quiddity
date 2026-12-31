@@ -885,6 +885,18 @@ pub(crate) fn document_with_k_factor(
     k_factor: crate::features::sheet_metal::KFactor,
 ) -> Result<EvidenceDocument, EvidenceViewError> {
     let part = part.recognition_part();
+    if let Some((cut, owners)) = crate::regions::Regions::of(part).cut {
+        let document = document_of_copy(&cut, framed, k_factor)?;
+        return Ok(owners.evidence(part, document));
+    }
+    document_of_copy(part, framed, k_factor)
+}
+
+fn document_of_copy(
+    part: &Part,
+    framed: bool,
+    k_factor: crate::features::sheet_metal::KFactor,
+) -> Result<EvidenceDocument, EvidenceViewError> {
     let frame = if framed {
         Some(
             crate::frames::infer_part_frame(part)
