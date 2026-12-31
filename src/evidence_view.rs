@@ -885,6 +885,26 @@ pub(crate) fn document_with_k_factor(
     k_factor: crate::features::sheet_metal::KFactor,
 ) -> Result<EvidenceDocument, EvidenceViewError> {
     let part = part.recognition_part();
+    if let Some(mut conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
+        if !conv.converted {
+            let reason = conv.warnings.first().cloned().unwrap_or_else(|| {
+                "faceted triangle mesh could not be converted to analytic surfaces".into()
+            });
+            return Err(EvidenceViewError(reason));
+        }
+        if let Some(budget) = part.integration_budget() {
+            conv.part = conv.part.with_integration_budget(budget.limit);
+        }
+        return document_brep_with_k_factor(&conv.part, framed, k_factor);
+    }
+    document_brep_with_k_factor(part, framed, k_factor)
+}
+
+fn document_brep_with_k_factor(
+    part: &Part,
+    framed: bool,
+    k_factor: crate::features::sheet_metal::KFactor,
+) -> Result<EvidenceDocument, EvidenceViewError> {
     let frame = if framed {
         Some(
             crate::frames::infer_part_frame(part)

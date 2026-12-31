@@ -403,6 +403,13 @@ pub(crate) fn recognition_warnings(
     recognition: &Recognition,
     document: &RecognitionDocument,
 ) -> Vec<String> {
+    if document.mesh_estimated && document.face_count == 0 {
+        return recognition
+            .mesh_warnings
+            .iter()
+            .map(|mw| format!("{path}: warning: {mw}"))
+            .collect();
+    }
     let mut warnings: Vec<String> = trust_warning(path, part, document).into_iter().collect();
     warnings.extend(
         part.input_repairs()

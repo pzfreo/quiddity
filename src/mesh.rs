@@ -37,7 +37,12 @@ pub fn recognise_triangles_with(
     triangles: &[[V3; 3]],
     options: &RecognitionOptions,
 ) -> MeshRecognition {
-    let conversion = mesh_surfaces::triangles_to_part(triangles);
+    let mut conversion = mesh_surfaces::triangles_to_part(triangles);
+    if conversion.converted
+        && let Some(limit) = options.integration_budget
+    {
+        conversion.part = conversion.part.with_integration_budget(limit);
+    }
     let recognition = correspondence::recognise_converted_mesh(&conversion, options.k_factor);
     let document = recognition::document(&recognition, conversion.part.faces.len());
     let mut warnings = conversion.warnings.clone();
@@ -360,5 +365,414 @@ mod tests {
             dt_sphere.as_secs_f64() < 3.0,
             "50k freeform refusal took {dt_sphere:?}"
         );
+
+        // Verify `serve::recognition_warnings` emits only mesh refusal warnings on refused meshes
+        // (no spurious trust_warning or "no part frame" noise).
+        let faceted_sphere = tris_to_faceted_part(&sphere_tris[..4000.min(sphere_tris.len())]);
+        let refused_doc = recognition::document(&freeform.recognition, 0);
+        let serve_warnings = crate::serve::recognition_warnings(
+            "sphere.step",
+            &faceted_sphere,
+            &freeform.recognition,
+            &refused_doc,
+        );
+        assert!(!serve_warnings.is_empty());
+        assert!(
+            serve_warnings
+                .iter()
+                .all(|w| !w.contains("no part frame") && !w.contains("unproved records")),
+            "unexpected spurious warnings on refused mesh: {serve_warnings:?}"
+        );
+    }
+
+    fn radial_ring_plate(outer: &[[f64; 2]], inner: &[[f64; 2]], z0: f64, z1: f64) -> Vec<[V3; 3]> {
+        let n = outer.len();
+        let mut tris = Vec::new();
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            let (o0, o1, i0, i1) = (outer[k], outer[k1], inner[k], inner[k1]);
+            tris.push([[o0[0], o0[1], z0], [o1[0], o1[1], z0], [o1[0], o1[1], z1]]);
+            tris.push([[o0[0], o0[1], z0], [o1[0], o1[1], z1], [o0[0], o0[1], z1]]);
+            tris.push([[i0[0], i0[1], z1], [o0[0], o0[1], z1], [o1[0], o1[1], z1]]);
+            tris.push([[i0[0], i0[1], z1], [o1[0], o1[1], z1], [i1[0], i1[1], z1]]);
+            tris.push([[i0[0], i0[1], z0], [o1[0], o1[1], z0], [o0[0], o0[1], z0]]);
+            tris.push([[i0[0], i0[1], z0], [i1[0], i1[1], z0], [o1[0], o1[1], z0]]);
+            tris.push([[i0[0], i0[1], z0], [i1[0], i1[1], z1], [i1[0], i1[1], z0]]);
+            tris.push([[i0[0], i0[1], z0], [i0[0], i0[1], z1], [i1[0], i1[1], z1]]);
+        }
+        tris
+    }
+
+    fn box_tris(lo: V3, hi: V3, inward: bool) -> Vec<[V3; 3]> {
+        let p = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [2, 3, 7, 6],
+            [0, 4, 7, 3],
+            [1, 2, 6, 5],
+        ];
+        let mut tris = Vec::with_capacity(12);
+        for [a, b, c, d] in quads {
+            if inward {
+                tris.push([p[a], p[c], p[b]]);
+                tris.push([p[a], p[d], p[c]]);
+            } else {
+                tris.push([p[a], p[b], p[c]]);
+                tris.push([p[a], p[c], p[d]]);
+            }
+        }
+        tris
+    }
+
+    /// Build a square plate ([-hx,hx] x [-hy,hy] x [0,z_top]) with an axisymmetric top-entry
+    /// cavity or boss defined by radial profile rings `(r, z)` from top outer rim inward.
+    fn plate_with_axial_profile(
+        hx: f64,
+        hy: f64,
+        z_top: f64,
+        segs: usize,
+        // Consecutive rings `(r, z)` starting at `z_top` down to the cavity floor or up to boss top.
+        // If the last ring has `r == 0.0`, it closes at a point (drill-point apex or flat center).
+        profile: &[(f64, f64)],
+    ) -> Vec<[V3; 3]> {
+        let angles: Vec<f64> = (0..segs).map(|k| TAU * k as f64 / segs as f64).collect();
+        let outer: Vec<[f64; 2]> = angles
+            .iter()
+            .map(|&a| {
+                let (c, s) = (a.cos(), a.sin());
+                let t = (if c.abs() > 1e-12 {
+                    hx / c.abs()
+                } else {
+                    f64::INFINITY
+                })
+                .min(if s.abs() > 1e-12 {
+                    hy / s.abs()
+                } else {
+                    f64::INFINITY
+                });
+                [c * t, s * t]
+            })
+            .collect();
+        let ring_pts = |r: f64, z: f64| -> Vec<V3> {
+            angles
+                .iter()
+                .map(|&a| [r * a.cos(), r * a.sin(), z])
+                .collect()
+        };
+        let mut tris = Vec::new();
+        let first_ring = ring_pts(profile[0].0, z_top);
+        let bottom_through = profile
+            .last()
+            .is_some_and(|&(r, z)| r > 0.0 && z.abs() < 1e-9);
+        let last_ring = if bottom_through {
+            ring_pts(profile.last().unwrap().0, 0.0)
+        } else {
+            Vec::new()
+        };
+        for k in 0..segs {
+            let k1 = (k + 1) % segs;
+            let (o0, o1) = (outer[k], outer[k1]);
+            // Outer box walls
+            tris.push([
+                [o0[0], o0[1], 0.0],
+                [o1[0], o1[1], 0.0],
+                [o1[0], o1[1], z_top],
+            ]);
+            tris.push([
+                [o0[0], o0[1], 0.0],
+                [o1[0], o1[1], z_top],
+                [o0[0], o0[1], z_top],
+            ]);
+            // Top annular cap from first_ring to outer
+            tris.push([first_ring[k], [o0[0], o0[1], z_top], [o1[0], o1[1], z_top]]);
+            tris.push([first_ring[k], [o1[0], o1[1], z_top], first_ring[k1]]);
+            // Bottom cap
+            if bottom_through {
+                tris.push([last_ring[k], [o1[0], o1[1], 0.0], [o0[0], o0[1], 0.0]]);
+                tris.push([last_ring[k], last_ring[k1], [o1[0], o1[1], 0.0]]);
+            } else {
+                tris.push([[0.0, 0.0, 0.0], [o1[0], o1[1], 0.0], [o0[0], o0[1], 0.0]]);
+            }
+        }
+        for w in profile.windows(2) {
+            let (r0, z0) = w[0];
+            let (r1, z1) = w[1];
+            let a = ring_pts(r0, z0);
+            if r1 == 0.0 {
+                let apex = [0.0, 0.0, z1];
+                for k in 0..segs {
+                    let k1 = (k + 1) % segs;
+                    tris.push([apex, a[k], a[k1]]);
+                }
+            } else {
+                let b = ring_pts(r1, z1);
+                for k in 0..segs {
+                    let k1 = (k + 1) % segs;
+                    // Top cap has edge first_ring[k1] -> first_ring[k], so profile walls run
+                    // a[k] -> a[k1] at the top and b[k1] -> b[k] at the bottom.
+                    tris.push([a[k], a[k1], b[k1]]);
+                    tris.push([a[k], b[k1], b[k]]);
+                }
+            }
+        }
+        tris
+    }
+
+    #[test]
+    fn recognises_blind_drill_point_cbore_csink_boss_obround_slot_fillets_void_and_mixed_solids() {
+        // 1. Flat-bottom blind hole (Ø8 x 6 mm deep in 30 x 30 x 12 plate).
+        let blind_flat =
+            plate_with_axial_profile(15.0, 15.0, 12.0, 32, &[(4.0, 12.0), (4.0, 6.0), (0.0, 6.0)]);
+        let r_flat = recognise_triangles(&blind_flat);
+        assert!(
+            r_flat.conversion.converted,
+            "flat blind: {:?}",
+            r_flat.warnings
+        );
+        let h_flat: Vec<_> = r_flat
+            .document
+            .records
+            .iter()
+            .filter(|r| r.family == "holes")
+            .collect();
+        assert_eq!(h_flat.len(), 1);
+        assert_eq!(h_flat[0].parameters["bottom"], "flat");
+        assert_eq!(h_flat[0].evidence_status, EvidenceStatus::EstimatedFromMesh);
+
+        // 2. 118-degree drill-point blind hole (Ø8, 6 mm cylindrical + 118° cone tip).
+        let z_apex = 6.0 - 4.0 / 59.0_f64.to_radians().tan();
+        let blind_drill = plate_with_axial_profile(
+            15.0,
+            15.0,
+            12.0,
+            32,
+            &[(4.0, 12.0), (4.0, 6.0), (0.0, z_apex)],
+        );
+        let r_drill = recognise_triangles(&blind_drill);
+        assert!(
+            r_drill.conversion.converted,
+            "drill point: {:?}",
+            r_drill.warnings
+        );
+        let h_drill: Vec<_> = r_drill
+            .document
+            .records
+            .iter()
+            .filter(|r| r.family == "holes")
+            .collect();
+        assert_eq!(h_drill.len(), 1);
+        assert_eq!(h_drill[0].parameters["bottom"], "drill_point");
+        assert_eq!(
+            h_drill[0].evidence_status,
+            EvidenceStatus::EstimatedFromMesh
+        );
+
+        // 3. Counterbored through-hole (Ø14 x 4 mm cbore over Ø8 through bore).
+        let cbore = plate_with_axial_profile(
+            20.0,
+            20.0,
+            12.0,
+            32,
+            &[(7.0, 12.0), (7.0, 8.0), (4.0, 8.0), (4.0, 0.0)],
+        );
+        let r_cbore = recognise_triangles(&cbore);
+        assert!(
+            r_cbore.conversion.converted,
+            "cbore: {:?}",
+            r_cbore.warnings
+        );
+        let h_cbore: Vec<_> = r_cbore
+            .document
+            .records
+            .iter()
+            .filter(|r| r.family == "holes")
+            .collect();
+        assert_eq!(h_cbore.len(), 1);
+        assert!(
+            h_cbore[0].parameters["cbore"].is_object(),
+            "expected counterbore on hole: {:?}",
+            h_cbore[0].parameters
+        );
+
+        // 4. Countersunk through-hole (90-degree Ø14 csink into Ø8 through bore).
+        let csink =
+            plate_with_axial_profile(20.0, 20.0, 12.0, 32, &[(7.0, 12.0), (4.0, 9.0), (4.0, 0.0)]);
+        let r_csink = recognise_triangles(&csink);
+        assert!(
+            r_csink.conversion.converted,
+            "csink: {:?}",
+            r_csink.warnings
+        );
+        let h_csink: Vec<_> = r_csink
+            .document
+            .records
+            .iter()
+            .filter(|r| r.family == "holes")
+            .collect();
+        assert_eq!(h_csink.len(), 1);
+        assert!(
+            h_csink[0].parameters["csink"].is_object(),
+            "expected countersink on hole: {:?}",
+            h_csink[0].parameters
+        );
+
+        // 5. Cylindrical boss on a plate (Ø14 x 8 mm tall boss on 40 x 40 x 10 plate).
+        let boss = plate_with_axial_profile(
+            20.0,
+            20.0,
+            10.0,
+            32,
+            &[(7.0, 10.0), (7.0, 18.0), (0.0, 18.0)],
+        );
+        let r_boss = recognise_triangles(&boss);
+        assert!(r_boss.conversion.converted, "boss: {:?}", r_boss.warnings);
+        assert!(
+            r_boss
+                .document
+                .records
+                .iter()
+                .any(|r| r.family == "bosses"
+                    && r.evidence_status == EvidenceStatus::EstimatedFromMesh),
+            "expected boss record, got {:?}",
+            r_boss.document.records
+        );
+
+        // 6. Obround rounded through-slot in 60 x 40 x 10 plate.
+        let (hx, hy, sr, sh) = (30.0_f64, 20.0_f64, 4.0_f64, 8.0_f64);
+        let mut slot = Vec::new();
+        for s in 0..=16 {
+            let a = -FRAC_PI_2 + PI * s as f64 / 16.0;
+            slot.push([sh + sr * a.cos(), sr * a.sin()]);
+        }
+        for s in 0..=16 {
+            let a = FRAC_PI_2 + PI * s as f64 / 16.0;
+            slot.push([-sh + sr * a.cos(), sr * a.sin()]);
+        }
+        let outer: Vec<[f64; 2]> = slot
+            .iter()
+            .map(|&[x, y]| {
+                let t = (if x.abs() > 1e-12 {
+                    hx / x.abs()
+                } else {
+                    f64::INFINITY
+                })
+                .min(if y.abs() > 1e-12 {
+                    hy / y.abs()
+                } else {
+                    f64::INFINITY
+                });
+                [x * t, y * t]
+            })
+            .collect();
+        let slot_tris = radial_ring_plate(&outer, &slot, 0.0, 10.0);
+        let r_slot = recognise_triangles(&slot_tris);
+        assert!(
+            r_slot.conversion.converted,
+            "obround slot: {:?}",
+            r_slot.warnings
+        );
+        assert!(
+            r_slot
+                .document
+                .records
+                .iter()
+                .any(|r| (r.family == "slots" || r.family == "oriented_slots")
+                    && r.evidence_status == EvidenceStatus::EstimatedFromMesh),
+            "expected slot record, got {:?}",
+            r_slot.document.records
+        );
+
+        // 7. Hollow box with enclosed interior void -> 1 solid + InteriorVoid record.
+        let mut hollow = box_tris([-20.0, -20.0, 0.0], [20.0, 20.0, 20.0], false);
+        hollow.extend(box_tris([-8.0, -8.0, 5.0], [8.0, 8.0, 15.0], true));
+        let r_void = recognise_triangles(&hollow);
+        assert!(r_void.conversion.converted, "void: {:?}", r_void.warnings);
+        assert_eq!(r_void.conversion.part.solids.len(), 1);
+        assert!(
+            r_void
+                .document
+                .records
+                .iter()
+                .any(|r| r.family == "interior_voids"),
+            "expected interior_voids record, got {:?}",
+            r_void.document.records
+        );
+
+        // 8. Mixed 2-solid Part (1 faceted STL plate-with-holes + 1 exact analytic box) +
+        //    evidence_view projection on faceted part.
+        let faceted = tris_to_faceted_part(&plate_with_two_holes_tris(32));
+        // Build an exact 6-face analytic box solid shifted far away at x in [100, 120].
+        let analytic_box = {
+            let conv_box = mesh_surfaces::triangles_to_part(&box_tris(
+                [100.0, 0.0, 0.0],
+                [120.0, 20.0, 10.0],
+                false,
+            ));
+            assert!(conv_box.converted);
+            conv_box.part
+        };
+        assert!(!mesh_surfaces::is_faceted_mesh_part(&analytic_box));
+        // Combine faceted solid 0 and analytic solid 1 into one multi-solid Part.
+        let edge_off = faceted.edges.len();
+        let mut faces = faceted.faces.clone();
+        let mut edges = faceted.edges.clone();
+        let mut v_off = 0usize;
+        for ed in &edges {
+            v_off = v_off.max(ed.vertices.0 + 1).max(ed.vertices.1 + 1);
+        }
+        for ed in &analytic_box.edges {
+            let mut c = ed.clone();
+            c.vertices = (c.vertices.0 + v_off, c.vertices.1 + v_off);
+            edges.push(c);
+        }
+        let mut s1_faces = Vec::new();
+        for f in &analytic_box.faces {
+            let mut cf = f.clone();
+            cf.solid = Some(1);
+            for lp in &mut cf.loops {
+                for (e, _) in &mut lp.edges {
+                    *e += edge_off;
+                }
+            }
+            s1_faces.push(faces.len());
+            faces.push(cf);
+        }
+        let mixed = Part::new(
+            faces,
+            edges,
+            vec![faceted.solids[0].clone(), Solid::new(s1_faces)],
+        );
+        assert!(mesh_surfaces::is_faceted_mesh_part(&mixed));
+        let conv_mixed = mesh_surfaces::faceted_part_to_surfaces(&mixed).unwrap();
+        assert!(
+            conv_mixed.converted,
+            "mixed warnings: {:?}",
+            conv_mixed.warnings
+        );
+        assert_eq!(conv_mixed.part.solids.len(), 2);
+        let rec_mixed = correspondence::recognise(&mixed);
+        let doc_mixed = recognition::document(&rec_mixed, mixed.faces.len());
+        assert_eq!(
+            doc_mixed
+                .records
+                .iter()
+                .filter(|r| r.family == "holes")
+                .count(),
+            2
+        );
+        // `evidence_view::document` also works directly on faceted parts.
+        let ev = crate::evidence_view::document(&faceted, true);
+        assert!(ev.is_ok(), "evidence_view on faceted part failed: {ev:?}");
     }
 }

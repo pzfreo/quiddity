@@ -147,7 +147,12 @@ pub(crate) fn recognise_with_k_factor(part: &Part, k_factor: KFactor) -> Recogni
     #[cfg(test)]
     RECOGNITIONS.with(|n| n.set(n.get() + 1));
     let part = part.recognition_part();
-    if let Some(conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
+    if let Some(mut conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
+        if conv.converted
+            && let Some(budget) = part.integration_budget()
+        {
+            conv.part = conv.part.with_integration_budget(budget.limit);
+        }
         return recognise_converted_mesh(&conv, k_factor);
     }
     recognise_brep_with_k_factor(part, k_factor)
@@ -324,7 +329,7 @@ fn joint_analysis(
 ) {
     use crate::evidence_view::EvidenceViewError;
 
-    if let Some(conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
+    if let Some(mut conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
         if !conv.converted {
             let reason = conv.warnings.first().cloned().unwrap_or_else(|| {
                 "faceted triangle mesh could not be converted to analytic surfaces".into()
@@ -333,6 +338,9 @@ fn joint_analysis(
                 recognise_converted_mesh(&conv, k_factor),
                 Err(EvidenceViewError(reason)),
             );
+        }
+        if let Some(budget) = part.integration_budget() {
+            conv.part = conv.part.with_integration_budget(budget.limit);
         }
         let (mut rec, ev) = joint_analysis_brep(&conv.part, k_factor);
         rec.mesh_estimated = true;

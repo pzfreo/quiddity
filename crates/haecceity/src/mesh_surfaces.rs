@@ -2,14 +2,16 @@
 //! B-rep faces (planes, cylinders, cones) with exact topological loops, edges and vertices.
 //!
 //! The algorithm runs in O(T log T) time in the triangle count T:
-//! 1. Quantised vertex welding and half-edge manifold adjacency.
+//! 1. Origin-rebased 8-cell nearest-octant vertex welding and half-edge manifold adjacency.
 //! 2. Sharp-crease segmentation into smooth patches, with whole-patch analytic fitting (plane,
-//!    cylinder, cone) and composite sub-segmentation for tangent transitions (e.g. rounded slots)
-//!    or shallow creases.
+//!    cylinder, cone) and strip-chain curved-first composite sub-segmentation for tangent
+//!    transitions (obround slots, corner fillets, radiused pockets, tangent bosses) or shallow
+//!    creases.
 //! 3. Boundary chain extraction between adjacent fitted patches, Gauss-Newton corner vertex
 //!    snapping onto exact surface intersections, analytic edge curve construction (lines,
-//!    circles, ellipses, NURBS fallback), seam-edge assembly for closed cylinders/cones, and
-//!    geometric validity verification.
+//!    circles, ellipses, coaxial cone-cone circles, NURBS fallback), seam-edge assembly for
+//!    closed cylinders/cones, apex `VERTEX_LOOP` closure for pointed cones, interior void-shell
+//!    attachment onto enclosing exterior solids, and geometric validity verification.
 //!
 //! Meshes that are open, non-manifold, or contain freeform surfaces that cannot be cleanly
 //! represented as analytic faces are refused gracefully (`MeshConversion::converted == false`)
@@ -18,7 +20,7 @@
 // Small dense matrix operations read clearest by index.
 #![allow(clippy::needless_range_loop)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::TAU;
 use std::fmt;
 
@@ -142,7 +144,6 @@ fn looks_like_ascii_stl(bytes: &[u8]) -> bool {
     if !starts_solid {
         return false;
     }
-    // Check whether the byte length matches a valid binary STL exactly.
     let binary_exact = if let Some(count_bytes) = bytes.get(80..84) {
         let count = u32::from_le_bytes([
             count_bytes[0],
@@ -160,8 +161,6 @@ fn looks_like_ascii_stl(bytes: &[u8]) -> bool {
     if !binary_exact {
         return true;
     }
-    // Rare coincidence where an ASCII file's length equals 84 + 50 * header_u32:
-    // verify the content is printable ASCII containing "facet" and "vertex".
     let sample = &bytes[..bytes.len().min(4096)];
     if sample.contains(&0) {
         return false;
@@ -291,7 +290,10 @@ fn read_ascii_stl(bytes: &[u8], max_triangles: usize) -> Result<Vec<[V3; 3]>, St
             }
             let parse_coord = |tok: Option<&str>| -> Result<f64, StlError> {
                 let s = tok.ok_or_else(|| {
-                    StlError::InvalidAscii(format!("line {}: missing vertex coordinate", line_no + 1))
+                    StlError::InvalidAscii(format!(
+                        "line {}: missing vertex coordinate",
+                        line_no + 1
+                    ))
                 })?;
                 let v = s.parse::<f64>().map_err(|_| {
                     StlError::InvalidAscii(format!("line {}: invalid number {s:?}", line_no + 1))
@@ -352,83 +354,92 @@ pub fn stl_to_part(bytes: &[u8]) -> Result<MeshConversion, StlError> {
     Ok(triangles_to_part(&tris))
 }
 
-/// Detect whether *part* is a faceted triangle-mesh B-rep (e.g. a STEP file exported from an STL
-/// solid) rather than an analytic CAD B-rep.
+fn is_faceted_solid_group(part: &Part, group: &[usize]) -> bool {
+    if group.len() < 12 {
+        return false;
+    }
+    let all_planar_tris = group.iter().all(|&f| {
+        let Some(face) = part.faces.get(f) else {
+            return false;
+        };
+        matches!(face.surface, Surface::Plane { .. })
+            && face.loops.len() == 1
+            && face.loops[0].edges.len() == 3
+            && face.loops[0].edges.iter().all(|&(e, _)| {
+                part.edges
+                    .get(e)
+                    .is_some_and(|ed| matches!(ed.curve, Curve::Line { .. }))
+            })
+    });
+    if !all_planar_tris {
+        return false;
+    }
+    let cos_coplanar = 0.5_f64.to_radians().cos();
+    let cos_smooth = 30.0_f64.to_radians().cos();
+    let mut coplanar_faces = 0usize;
+    let mut smooth_faces = 0usize;
+    let edge_faces = part.edge_faces();
+    for &f in group {
+        let Some(nf) = part.face_normal(f, 0.0, 0.0) else {
+            continue;
+        };
+        let mut has_coplanar = false;
+        let mut has_smooth = false;
+        for &(e, _) in &part.faces[f].loops[0].edges {
+            for &other in &edge_faces[e] {
+                if other == f {
+                    continue;
+                }
+                if let Some(no) = part.face_normal(other, 0.0, 0.0) {
+                    let d = geom::dot(nf, no);
+                    if d >= cos_coplanar {
+                        has_coplanar = true;
+                    } else if d >= cos_smooth {
+                        has_smooth = true;
+                    }
+                }
+            }
+        }
+        if has_coplanar {
+            coplanar_faces += 1;
+        }
+        if has_smooth {
+            smooth_faces += 1;
+        }
+    }
+    if coplanar_faces == 0 {
+        // Guard against exact planar polyhedra (e.g. a 24-face crystal with a few shallow edges):
+        // without coplanar triangulated faces, require >= 32 triangles with at least half on
+        // smooth curved bands.
+        group.len() >= 32 && smooth_faces * 2 >= group.len()
+    } else {
+        group.len() >= 24 || (group.len() >= 12 && coplanar_faces * 2 >= group.len())
+    }
+}
+
+/// Detect whether *part* contains at least one faceted triangle-mesh solid (e.g. a STEP file
+/// exported from an STL solid, or a multi-solid assembly containing an imported STL solid).
 ///
-/// Exact planar polyhedra with few faces (tetrahedra, pyramids, octahedra, icosahedra) and any
-/// B-rep containing non-triangle faces or non-planar surfaces return `false`.
+/// Exact planar polyhedra with few faces (tetrahedra, pyramids, octahedra, icosahedra, faceted
+/// crystals without coplanar triangles) and purely analytic STEP B-reps return `false`.
 pub fn is_faceted_mesh_part(part: &Part) -> bool {
     if part.faces.len() < 12 {
         return false;
     }
-    let groups: Vec<Vec<usize>> = if part.solids.is_empty() {
-        vec![(0..part.faces.len()).collect()]
-    } else {
-        part.solids.iter().map(|s| s.faces.clone()).collect()
-    };
-    let mut any_faceted_group = false;
-    for group in &groups {
-        if group.len() < 12 {
-            return false;
-        }
-        let all_planar_tris = group.iter().all(|&f| {
-            let face = &part.faces[f];
-            matches!(face.surface, Surface::Plane { .. })
-                && face.loops.len() == 1
-                && face.loops[0].edges.len() == 3
-                && face.loops[0]
-                    .edges
-                    .iter()
-                    .all(|&(e, _)| matches!(part.edges[e].curve, Curve::Line { .. }))
-        });
-        if !all_planar_tris {
-            return false;
-        }
-        let cos_coplanar = 0.5_f64.to_radians().cos();
-        let cos_smooth = 30.0_f64.to_radians().cos();
-        let mut coplanar_faces = 0usize;
-        let mut smooth_pairs = 0usize;
-        let edge_faces = part.edge_faces();
-        for &f in group {
-            let Some(nf) = part.face_normal(f, 0.0, 0.0) else {
-                continue;
-            };
-            let mut has_coplanar = false;
-            for &(e, _) in &part.faces[f].loops[0].edges {
-                for &other in &edge_faces[e] {
-                    if other == f {
-                        continue;
-                    }
-                    if let Some(no) = part.face_normal(other, 0.0, 0.0) {
-                        let d = geom::dot(nf, no);
-                        if d >= cos_coplanar {
-                            has_coplanar = true;
-                        }
-                        if d >= cos_smooth && d < cos_coplanar {
-                            smooth_pairs += 1;
-                        }
-                    }
-                }
-            }
-            if has_coplanar {
-                coplanar_faces += 1;
-            }
-        }
-        let is_faceted = (group.len() >= 24 && (coplanar_faces > 0 || smooth_pairs > 0))
-            || (group.len() >= 12 && coplanar_faces * 2 >= group.len());
-        if is_faceted {
-            any_faceted_group = true;
-        } else {
-            return false;
-        }
+    if part.solids.is_empty() {
+        let all: Vec<usize> = (0..part.faces.len()).collect();
+        return is_faceted_solid_group(part, &all);
     }
-    any_faceted_group
+    part.solids
+        .iter()
+        .any(|s| is_faceted_solid_group(part, &s.faces))
 }
 
-/// Extract outward-oriented triangles from a faceted triangle-mesh [`Part`].
-pub fn extract_part_triangles(part: &Part) -> Option<Vec<[V3; 3]>> {
-    let mut tris = Vec::with_capacity(part.faces.len());
-    for (fi, face) in part.faces.iter().enumerate() {
+/// Extract outward-oriented triangles from the listed faces of a faceted [`Part`].
+fn extract_group_triangles(part: &Part, group: &[usize]) -> Option<Vec<[V3; 3]>> {
+    let mut tris = Vec::with_capacity(group.len());
+    for &fi in group {
+        let face = part.faces.get(fi)?;
         if !matches!(face.surface, Surface::Plane { .. }) || face.loops.len() != 1 {
             return None;
         }
@@ -452,14 +463,228 @@ pub fn extract_part_triangles(part: &Part) -> Option<Vec<[V3; 3]>> {
     Some(tris)
 }
 
-/// If *part* is a faceted triangle-mesh B-rep, convert it to analytic surfaces; otherwise return
-/// `None` so exact analytic STEP B-reps pass through untouched.
+/// Extract outward-oriented triangles from a faceted triangle-mesh [`Part`].
+pub fn extract_part_triangles(part: &Part) -> Option<Vec<[V3; 3]>> {
+    let all: Vec<usize> = (0..part.faces.len()).collect();
+    extract_group_triangles(part, &all)
+}
+
+/// If *part* has any faceted triangle-mesh solids, convert those solids to analytic surfaces
+/// while preserving any exact analytic solids in a mixed multi-solid part verbatim. Returns
+/// `None` for purely analytic STEP B-reps so they pass through untouched.
 pub fn faceted_part_to_surfaces(part: &Part) -> Option<MeshConversion> {
     if !is_faceted_mesh_part(part) {
         return None;
     }
-    let tris = extract_part_triangles(part)?;
-    Some(triangles_to_part(&tris))
+    if part.solids.is_empty() {
+        let tris = extract_part_triangles(part)?;
+        return Some(triangles_to_part(&tris));
+    }
+
+    let faceted_flags: Vec<bool> = part
+        .solids
+        .iter()
+        .map(|s| is_faceted_solid_group(part, &s.faces))
+        .collect();
+    if faceted_flags.iter().all(|&f| f) {
+        let mut all_tris = Vec::with_capacity(part.faces.len());
+        for s in &part.solids {
+            all_tris.extend(extract_group_triangles(part, &s.faces)?);
+        }
+        return Some(triangles_to_part(&all_tris));
+    }
+
+    // Mixed multi-solid part: convert faceted solids via `triangles_to_part`, and copy
+    // non-faceted exact analytic solids verbatim with remapped edge/vertex/solid indices.
+    let mut combined_faces: Vec<Face> = Vec::new();
+    let mut combined_edges: Vec<Edge> = Vec::new();
+    let mut combined_solids: Vec<Solid> = Vec::new();
+    let mut combined_voids: Vec<Vec<usize>> = Vec::new();
+    let mut next_vid = 0usize;
+
+    let mut triangle_count = 0usize;
+    let mut classified_triangles = 0usize;
+    let mut unclassified_triangles = 0usize;
+    let mut plane_count = 0usize;
+    let mut cylinder_count = 0usize;
+    let mut cone_count = 0usize;
+    let mut warnings = Vec::new();
+
+    for (si, solid) in part.solids.iter().enumerate() {
+        if faceted_flags[si] {
+            let tris = extract_group_triangles(part, &solid.faces)?;
+            let conv = triangles_to_part(&tris);
+            triangle_count += conv.triangle_count;
+            classified_triangles += conv.classified_triangles;
+            unclassified_triangles += conv.unclassified_triangles;
+            plane_count += conv.plane_count;
+            cylinder_count += conv.cylinder_count;
+            cone_count += conv.cone_count;
+            warnings.extend(conv.warnings);
+            if !conv.converted {
+                return Some(MeshConversion::refused(
+                    triangle_count,
+                    classified_triangles,
+                    unclassified_triangles,
+                    warnings.pop().unwrap_or_else(|| {
+                        "faceted solid in multi-solid part could not be converted to analytic faces"
+                            .into()
+                    }),
+                ));
+            }
+            append_part_solids(
+                &conv.part,
+                &mut combined_faces,
+                &mut combined_edges,
+                &mut combined_solids,
+                &mut combined_voids,
+                &mut next_vid,
+            );
+        } else {
+            append_exact_solid(
+                part,
+                si,
+                &mut combined_faces,
+                &mut combined_edges,
+                &mut combined_solids,
+                &mut combined_voids,
+                &mut next_vid,
+            );
+        }
+    }
+
+    let mut merged = Part::new(combined_faces, combined_edges, combined_solids);
+    if combined_voids.iter().any(|v| !v.is_empty()) {
+        merged = merged.with_declared_voids(combined_voids);
+    }
+    let all_valid = !merged.solids.is_empty()
+        && (0..merged.solids.len()).all(|s| merged.solid_is_geometrically_valid(s));
+    if !all_valid {
+        return Some(MeshConversion::refused(
+            triangle_count,
+            classified_triangles,
+            unclassified_triangles,
+            "combined analytic and mesh-converted solids failed geometric validity",
+        ));
+    }
+    Some(MeshConversion {
+        part: merged,
+        converted: true,
+        triangle_count,
+        classified_triangles,
+        unclassified_triangles,
+        plane_count,
+        cylinder_count,
+        cone_count,
+        warnings,
+    })
+}
+
+fn append_part_solids(
+    src: &Part,
+    dst_faces: &mut Vec<Face>,
+    dst_edges: &mut Vec<Edge>,
+    dst_solids: &mut Vec<Solid>,
+    dst_voids: &mut Vec<Vec<usize>>,
+    next_vid: &mut usize,
+) {
+    let edge_base = dst_edges.len();
+    let mut vid_map: HashMap<usize, usize> = HashMap::new();
+    let mut map_v = |old_v: usize| -> usize {
+        *vid_map.entry(old_v).or_insert_with(|| {
+            let id = *next_vid;
+            *next_vid += 1;
+            id
+        })
+    };
+    for ed in &src.edges {
+        let mut cloned = ed.clone();
+        cloned.vertices = (map_v(ed.vertices.0), map_v(ed.vertices.1));
+        dst_edges.push(cloned);
+    }
+    for (si, solid) in src.solids.iter().enumerate() {
+        let new_solid_idx = dst_solids.len();
+        let mut new_faces = Vec::with_capacity(solid.faces.len());
+        for &old_fi in &solid.faces {
+            let mut face = src.faces[old_fi].clone();
+            face.solid = Some(new_solid_idx);
+            for lp in &mut face.loops {
+                for (e, _) in &mut lp.edges {
+                    *e += edge_base;
+                }
+            }
+            for (e, _) in &mut face.pcurves {
+                *e += edge_base;
+            }
+            let new_fi = dst_faces.len();
+            dst_faces.push(face);
+            new_faces.push(new_fi);
+        }
+        let void_counts: Vec<usize> = src
+            .declared_void_faces(si)
+            .into_iter()
+            .map(<[usize]>::len)
+            .collect();
+        dst_solids.push(Solid::new(new_faces));
+        dst_voids.push(void_counts);
+    }
+}
+
+fn append_exact_solid(
+    src: &Part,
+    solid_idx: usize,
+    dst_faces: &mut Vec<Face>,
+    dst_edges: &mut Vec<Edge>,
+    dst_solids: &mut Vec<Solid>,
+    dst_voids: &mut Vec<Vec<usize>>,
+    next_vid: &mut usize,
+) {
+    let solid = &src.solids[solid_idx];
+    let new_solid_idx = dst_solids.len();
+    let mut edge_map: HashMap<usize, usize> = HashMap::new();
+    let mut vid_map: HashMap<usize, usize> = HashMap::new();
+    let mut map_v = |old_v: usize| -> usize {
+        *vid_map.entry(old_v).or_insert_with(|| {
+            let id = *next_vid;
+            *next_vid += 1;
+            id
+        })
+    };
+    let mut new_faces = Vec::with_capacity(solid.faces.len());
+    for &old_fi in &solid.faces {
+        let mut face = src.faces[old_fi].clone();
+        face.solid = Some(new_solid_idx);
+        for lp in &mut face.loops {
+            for (e, _) in &mut lp.edges {
+                let new_e = *edge_map.entry(*e).or_insert_with(|| {
+                    let mut ed = src.edges[*e].clone();
+                    ed.vertices = (map_v(ed.vertices.0), map_v(ed.vertices.1));
+                    let id = dst_edges.len();
+                    dst_edges.push(ed);
+                    id
+                });
+                *e = new_e;
+            }
+        }
+        face.pcurves.retain_mut(|(e, _)| {
+            if let Some(&ne) = edge_map.get(e) {
+                *e = ne;
+                true
+            } else {
+                false
+            }
+        });
+        let new_fi = dst_faces.len();
+        dst_faces.push(face);
+        new_faces.push(new_fi);
+    }
+    let void_counts: Vec<usize> = src
+        .declared_void_faces(solid_idx)
+        .into_iter()
+        .map(<[usize]>::len)
+        .collect();
+    dst_solids.push(Solid::new(new_faces));
+    dst_voids.push(void_counts);
 }
 
 /// Convert raw outward-oriented triangles into an analytic B-rep [`Part`].
@@ -498,27 +723,77 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
         );
     }
 
-    // 2. Weld vertices on a shifted quantisation grid (avoids landing clean decimals on cell boundaries).
-    let q = (diag * 1e-6).clamp(1e-7, 1e-5);
-    let mut weld_map: HashMap<[i64; 3], u32> = HashMap::with_capacity(triangles.len());
+    // 2. Origin-rebased 8-cell nearest-octant O(1) vertex welding (prevents grid-boundary
+    //    straddling on rounded ASCII STL or transformed STEP coordinates without i64 overflow).
+    let q = (diag * 1e-6).clamp(1e-7, 1e-4);
+    let merge_dist = 0.4 * q;
+    let merge_dist_sq = merge_dist * merge_dist;
+    let mut weld_map: HashMap<[i64; 3], Vec<u32>> = HashMap::with_capacity(triangles.len());
     let mut accum: Vec<(V3, u32)> = Vec::with_capacity(triangles.len() / 2 + 8);
     let mut raw_tris: Vec<[u32; 3]> = Vec::with_capacity(triangles.len());
     let min_area = 1e-12 * diag * diag;
 
     let mut weld = |p: V3| -> u32 {
-        let key = [
-            (p[0] / q + 0.371_928_3).floor() as i64,
-            (p[1] / q + 0.618_033_9).floor() as i64,
-            (p[2] / q + 0.271_828_1).floor() as i64,
+        let u = [
+            (p[0] - bounds.min[0]) / q,
+            (p[1] - bounds.min[1]) / q,
+            (p[2] - bounds.min[2]) / q,
         ];
-        if let Some(&id) = weld_map.get(&key) {
+        let base = [
+            u[0].floor() as i64,
+            u[1].floor() as i64,
+            u[2].floor() as i64,
+        ];
+        let alt = [
+            if u[0] - (base[0] as f64) < 0.5 {
+                base[0] - 1
+            } else {
+                base[0] + 1
+            },
+            if u[1] - (base[1] as f64) < 0.5 {
+                base[1] - 1
+            } else {
+                base[1] + 1
+            },
+            if u[2] - (base[2] as f64) < 0.5 {
+                base[2] - 1
+            } else {
+                base[2] + 1
+            },
+        ];
+        let xs = [base[0], alt[0]];
+        let ys = [base[1], alt[1]];
+        let zs = [base[2], alt[2]];
+        let mut found: Option<u32> = None;
+        let mut best_sq = merge_dist_sq;
+        for &ix in &xs {
+            for &iy in &ys {
+                for &iz in &zs {
+                    if let Some(bucket) = weld_map.get(&[ix, iy, iz]) {
+                        for &id in bucket {
+                            let (sum, cnt) = accum[id as usize];
+                            let inv = 1.0 / f64::from(cnt);
+                            let dx = p[0] - sum[0] * inv;
+                            let dy = p[1] - sum[1] * inv;
+                            let dz = p[2] - sum[2] * inv;
+                            let d2 = dx * dx + dy * dy + dz * dz;
+                            if d2 <= best_sq {
+                                best_sq = d2;
+                                found = Some(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(id) = found {
             let slot = &mut accum[id as usize];
             slot.0 = geom::add(slot.0, p);
             slot.1 += 1;
             id
         } else {
             let id = accum.len() as u32;
-            weld_map.insert(key, id);
+            weld_map.entry(base).or_default().push(id);
             accum.push((p, 1));
             id
         }
@@ -569,40 +844,59 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
         );
     }
 
-    // 4. Connected components (solids) and outward winding check.
+    // 4. Connected components, outward winding repair, and enclosed interior void-shell assignment.
     let components = connected_components(raw_tris.len(), &adj);
     let mut warnings = Vec::new();
     let mut flipped_any = false;
+
+    let mut comp_boxes: Vec<Bounds> = Vec::with_capacity(components.len());
+    let mut comp_vol6: Vec<f64> = Vec::with_capacity(components.len());
+    for comp in &components {
+        let mut b = Bounds::empty();
+        for &t in comp {
+            for &v in &raw_tris[t] {
+                b.add(verts[v as usize]);
+            }
+        }
+        comp_boxes.push(b);
+        comp_vol6.push(signed_volume6(comp, &raw_tris, &verts));
+    }
+
+    // Map each negative-volume component that truly lies inside a positive exterior component
+    // to its smallest-volume enclosing exterior component; flip non-enclosed negative shells.
+    let mut void_parent: Vec<Option<usize>> = vec![None; components.len()];
     if components.len() == 1 {
-        let vol6 = signed_volume6(&components[0], &raw_tris, &verts);
-        if vol6 < 0.0 {
+        if comp_vol6[0] < 0.0 {
             flip_component(&components[0], &mut raw_tris, &mut adj);
+            comp_vol6[0] = -comp_vol6[0];
             flipped_any = true;
         }
     } else {
-        // Flip components whose signed volume is negative unless enclosed in a positive shell.
-        let comp_boxes: Vec<(Bounds, f64)> = components
-            .iter()
-            .map(|comp| {
-                let mut b = Bounds::empty();
-                for &t in comp {
-                    for &v in &raw_tris[t] {
-                        b.add(verts[v as usize]);
+        for ci in 0..components.len() {
+            if comp_vol6[ci] >= 0.0 {
+                continue;
+            }
+            let sample_t = components[ci][0];
+            let [a, b, c] = raw_tris[sample_t].map(|i| verts[i as usize]);
+            let p_test = geom::scale(geom::add(geom::add(a, b), c), 1.0 / 3.0);
+            let mut best_parent: Option<(usize, f64)> = None;
+            for oj in 0..components.len() {
+                if oj == ci || comp_vol6[oj] <= 0.0 || !comp_boxes[oj].contains(p_test, 0.0) {
+                    continue;
+                }
+                if point_inside_tri_component(p_test, &components[oj], &raw_tris, &verts) {
+                    let vol = comp_vol6[oj];
+                    if best_parent.is_none_or(|(_, bv)| vol < bv) {
+                        best_parent = Some((oj, vol));
                     }
                 }
-                (b, signed_volume6(comp, &raw_tris, &verts))
-            })
-            .collect();
-        for (ci, comp) in components.iter().enumerate() {
-            if comp_boxes[ci].1 < 0.0 {
-                let centre = comp_boxes[ci].0.centre();
-                let enclosed = comp_boxes.iter().enumerate().any(|(oj, (ob, ov))| {
-                    oj != ci && *ov > 0.0 && ob.contains(centre, 0.0)
-                });
-                if !enclosed {
-                    flip_component(comp, &mut raw_tris, &mut adj);
-                    flipped_any = true;
-                }
+            }
+            if let Some((parent_ci, _)) = best_parent {
+                void_parent[ci] = Some(parent_ci);
+            } else {
+                flip_component(&components[ci], &mut raw_tris, &mut adj);
+                comp_vol6[ci] = -comp_vol6[ci];
+                flipped_any = true;
             }
         }
     }
@@ -632,8 +926,6 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
         } else {
             0.0
         };
-        // Only genuinely degenerate needle slivers (comparable to f32 rounding) have unreliable
-        // normals; finely tessellated curved strips (e.g. 0.004 mm wide) have accurate normals.
         tri_sliver[t] = altitude < (diag * 1e-6).clamp(1e-6, 1e-4);
     }
 
@@ -648,10 +940,14 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
         diag,
     };
 
-    // 5. Segment & fit each connected solid component, then reconstruct exact B-rep topology.
+    // 5. Segment & fit exterior solids first, then attach enclosed interior void shells onto
+    //    their enclosing exterior `Solid` (recording `declared_voids` so `InteriorVoid` and
+    //    `BREP_WITH_VOIDS` work seamlessly).
     let mut all_faces: Vec<Face> = Vec::new();
     let mut all_edges: Vec<Edge> = Vec::new();
     let mut all_solids: Vec<Solid> = Vec::new();
+    let mut declared_voids: Vec<Vec<usize>> = Vec::new();
+    let mut comp_to_solid: Vec<Option<usize>> = vec![None; components.len()];
     let mut next_vertex_id = 0usize;
     let mut total_classified = 0usize;
     let mut total_unclassified = 0usize;
@@ -659,7 +955,14 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
     let mut cylinder_count = 0usize;
     let mut cone_count = 0usize;
 
-    for comp in &components {
+    // Exterior components first, then void components.
+    let mut comp_order: Vec<usize> = (0..components.len())
+        .filter(|&ci| void_parent[ci].is_none())
+        .collect();
+    comp_order.extend((0..components.len()).filter(|&ci| void_parent[ci].is_some()));
+
+    for ci in comp_order {
+        let comp = &components[ci];
         let seg = segment_and_fit_component(&mesh_geo, comp);
         total_classified += seg.classified_tris;
         total_unclassified += seg.unclassified_tris;
@@ -678,12 +981,18 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
                 ),
             );
         }
-        let solid_idx = all_solids.len();
+        let target_solid_idx = match void_parent[ci] {
+            Some(parent_ci) => match comp_to_solid[parent_ci] {
+                Some(si) => si,
+                None => all_solids.len(),
+            },
+            None => all_solids.len(),
+        };
         let Some((faces_added, planes, cyls, cones)) = build_solid_brep(
             &mesh_geo,
             comp,
             &seg,
-            solid_idx,
+            target_solid_idx,
             &mut all_faces,
             &mut all_edges,
             &mut next_vertex_id,
@@ -695,13 +1004,24 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
                 "triangle mesh patches could not be assembled into a closed analytic B-rep solid",
             );
         };
-        all_solids.push(Solid::new(faces_added));
+        if void_parent[ci].is_some() && target_solid_idx < all_solids.len() {
+            let void_face_count = faces_added.len();
+            all_solids[target_solid_idx].faces.extend(faces_added);
+            declared_voids[target_solid_idx].push(void_face_count);
+        } else {
+            comp_to_solid[ci] = Some(all_solids.len());
+            all_solids.push(Solid::new(faces_added));
+            declared_voids.push(Vec::new());
+        }
         plane_count += planes;
         cylinder_count += cyls;
         cone_count += cones;
     }
 
-    let part = Part::new(all_faces, all_edges, all_solids);
+    let mut part = Part::new(all_faces, all_edges, all_solids);
+    if declared_voids.iter().any(|v| !v.is_empty()) {
+        part = part.with_declared_voids(declared_voids);
+    }
     let all_valid = !part.solids.is_empty()
         && (0..part.solids.len()).all(|s| part.solid_is_geometrically_valid(s));
     if !all_valid {
@@ -725,6 +1045,38 @@ pub fn triangles_to_part(triangles: &[[V3; 3]]) -> MeshConversion {
         cone_count,
         warnings,
     }
+}
+
+/// Odd-parity Möller-Trumbore ray test against a closed triangulated shell component.
+fn point_inside_tri_component(p: V3, comp: &[usize], tris: &[[u32; 3]], verts: &[V3]) -> bool {
+    let dir = geom::unit([1.0, 0.371_928_3, 0.271_828_1]).unwrap_or([1.0, 0.0, 0.0]);
+    let mut hits = 0usize;
+    for &t in comp {
+        let [v0, v1, v2] = tris[t].map(|i| verts[i as usize]);
+        let e1 = geom::sub(v1, v0);
+        let e2 = geom::sub(v2, v0);
+        let h = geom::cross(dir, e2);
+        let a = geom::dot(e1, h);
+        if a.abs() < 1e-14 {
+            continue;
+        }
+        let f = 1.0 / a;
+        let s = geom::sub(p, v0);
+        let u = f * geom::dot(s, h);
+        if !(0.0..=1.0).contains(&u) {
+            continue;
+        }
+        let q = geom::cross(s, e1);
+        let v = f * geom::dot(dir, q);
+        if v < 0.0 || u + v > 1.0 {
+            continue;
+        }
+        let dist_t = f * geom::dot(e2, q);
+        if dist_t > 1e-9 {
+            hits += 1;
+        }
+    }
+    hits % 2 == 1
 }
 
 struct MeshGeo<'a> {
@@ -831,8 +1183,6 @@ fn signed_volume6(comp: &[usize], tris: &[[u32; 3]], verts: &[V3]) -> f64 {
 fn flip_component(comp: &[usize], tris: &mut [[u32; 3]], adj: &mut [[Option<usize>; 3]]) {
     for &t in comp {
         tris[t].swap(1, 2);
-        // Local edge 0 was (0,1)->now (0,2), local edge 1 was (1,2)->now (2,1), local edge 2 was (2,0)->now (1,0).
-        // Swap local edges 0 and 2 so adjacency stays aligned with (0,1), (1,2), (2,0).
         adj[t].swap(0, 2);
     }
 }
@@ -895,10 +1245,10 @@ struct ComponentSeg {
 }
 
 fn segment_and_fit_component(geo: &MeshGeo<'_>, comp: &[usize]) -> ComponentSeg {
-    let plane_tol = (geo.diag * 2e-5).clamp(1e-4, 5e-3);
+    let plane_tol = (geo.diag * 2e-5).max(1e-5);
     let cos_crease = 35.0_f64.to_radians().cos();
 
-    // Mark component membership and segment at sharp creases (> 30 deg).
+    // Mark component membership and segment at sharp creases (> 35 deg).
     let mut smooth_id = vec![usize::MAX; geo.tris.len()];
     let mut smooth_patches: Vec<Vec<usize>> = Vec::new();
     let mut stack = Vec::new();
@@ -969,20 +1319,13 @@ fn segment_and_fit_component(geo: &MeshGeo<'_>, comp: &[usize]) -> ComponentSeg 
     }
 }
 
-fn is_smooth_pair(
-    geo: &MeshGeo<'_>,
-    a: usize,
-    b: usize,
-    cos_crease: f64,
-    plane_tol: f64,
-) -> bool {
+fn is_smooth_pair(geo: &MeshGeo<'_>, a: usize, b: usize, cos_crease: f64, plane_tol: f64) -> bool {
     if !geo.sliver[a] && !geo.sliver[b] {
         return geom::dot(geo.normals[a], geo.normals[b]) >= cos_crease;
     }
     if geom::dot(geo.normals[a], geo.normals[b]) >= cos_crease {
         return true;
     }
-    // If one triangle is a sliver on a planar face, check vertex-to-plane distance to the other.
     let (host, sliver) = if geo.sliver[b] && !geo.sliver[a] {
         (a, b)
     } else if geo.sliver[a] && !geo.sliver[b] {
@@ -1048,14 +1391,14 @@ fn fit_plane_patch(
     let n_avg = geom::unit(normal_sum)?;
     let c_avg = geom::scale(centroid_sum, 1.0 / area_sum);
 
-    // Refine plane normal from unique vertices via PCA (more accurate than noisy f32 triangles).
     let v_centroid = centroid(unique_verts);
-    let (_, vecs) = eigen(scatter(unique_verts.iter().map(|&p| geom::sub(p, v_centroid))));
+    let (_, vecs) = eigen(scatter(
+        unique_verts.iter().map(|&p| geom::sub(p, v_centroid)),
+    ));
     let mut n = vecs[0];
     if geom::dot(n, n_avg) < 0.0 {
         n = geom::scale(n, -1.0);
     }
-    // Check whether vertex-PCA normal agrees with triangle normals; fall back to n_avg if degenerate.
     if geom::dot(n, n_avg) < 0.99 {
         n = n_avg;
     }
@@ -1065,14 +1408,12 @@ fn fit_plane_patch(
         c_avg
     };
 
-    // Every vertex must lie within plane_tol.
     for &p in unique_verts {
         if geom::dot(geom::sub(p, origin), n).abs() > plane_tol {
             return None;
         }
     }
 
-    // Non-sliver triangles must have normals aligned with the fitted plane normal.
     let mean_area = area_sum / tris.len() as f64;
     let cos_tri = 2.5_f64.to_radians().cos();
     let cos_tight = 1.5_f64.to_radians().cos();
@@ -1122,9 +1463,9 @@ fn fit_cylinder_patch(
         return None;
     }
     let (vals, vecs) = eigen(m);
-    // Cylinder signature: normals lie in a plane perpendicular to the axis (lambda_0 ~ 0,
-    // lambda_1 significant relative to lambda_2).
-    if vals[2] <= 0.0 || vals[1] <= 1e-4 * vals[2] || vals[0] >= 0.01 * vals[1] {
+    // Allow mild normal-eigenvalue tilt (0.08 * vals[1]) so shallow staggered-triangulation
+    // counterbores/spotfaces pass the prefilter and get verified by vertex radial residuals.
+    if vals[2] <= 0.0 || vals[1] <= 1e-4 * vals[2] || vals[0] >= 0.08 * vals[1] {
         return None;
     }
     let axis = canonical_axis(vecs[0]);
@@ -1134,7 +1475,8 @@ fn fit_cylinder_patch(
         patch_bounds.add(p);
     }
     let patch_diag = patch_bounds.diagonal();
-    if patch_diag <= 1e-6 {
+    let min_radius = (geo.diag * 1e-4).min(1e-3);
+    if patch_diag <= min_radius {
         return None;
     }
 
@@ -1148,15 +1490,14 @@ fn fit_cylinder_patch(
         })
         .collect();
     let (cx, cy, radius) = fit_circle(&flat)?;
-    if !radius.is_finite() || radius < 1e-3 || radius > 50.0 * patch_diag {
+    if !radius.is_finite() || radius < min_radius || radius > 50.0 * patch_diag {
         return None;
     }
 
     let origin = geom::add(c, geom::add(geom::scale(f.x, cx), geom::scale(f.y, cy)));
     let cyl_frame = make_frame(origin, axis);
 
-    // Check vertex radial residuals, axial span, and angular coverage.
-    let tol_cyl = (radius * 0.005).clamp(2e-3, 0.05);
+    let tol_cyl = (radius * 0.005).max(geo.diag * 2e-5).max(1e-5);
     let mut v_lo = f64::INFINITY;
     let mut v_hi = f64::NEG_INFINITY;
     let mut sum_sq = 0.0;
@@ -1175,14 +1516,14 @@ fn fit_cylinder_patch(
         angles.push(l[1].atan2(l[0]).rem_euclid(TAU));
     }
     let rms = (sum_sq / unique_verts.len() as f64).sqrt();
-    if rms > 0.5 * tol_cyl || (v_hi - v_lo) < 1e-3 {
+    if rms > 0.5 * tol_cyl || (v_hi - v_lo) < min_radius {
         return None;
     }
     if angular_span(&mut angles) < 20.0_f64.to_radians() {
         return None;
     }
 
-    // Verify triangle normals are perpendicular to axis and agree on inward vs outward sense.
+    // Verify triangle normals align with radial direction and agree on inward vs outward sense.
     let mean_area = area_sum / tris.len() as f64;
     let mut outward_area = 0.0;
     let mut inward_area = 0.0;
@@ -1192,7 +1533,7 @@ fn fit_cylinder_patch(
             continue;
         }
         let n = geo.normals[t];
-        if geom::dot(n, axis).abs() > 0.06 {
+        if geom::dot(n, axis).abs() > 0.25 {
             return None;
         }
         let q = geom::sub(geo.centroids[t], origin);
@@ -1202,9 +1543,9 @@ fn fit_cylinder_patch(
         };
         let s = geom::dot(n, rad_u);
         checked_area += geo.areas[t];
-        if s > 0.85 {
+        if s > 0.80 {
             outward_area += geo.areas[t];
-        } else if s < -0.85 {
+        } else if s < -0.80 {
             inward_area += geo.areas[t];
         } else {
             return None;
@@ -1221,7 +1562,6 @@ fn fit_cylinder_patch(
         return None;
     };
 
-    // Place origin at axial midpoint so local v coordinates are small and centred.
     let mid_origin = geom::add(origin, geom::scale(axis, 0.5 * (v_lo + v_hi)));
     Some(FittedSurface::Cylinder {
         frame: make_frame(mid_origin, axis),
@@ -1230,11 +1570,7 @@ fn fit_cylinder_patch(
     })
 }
 
-fn fit_cone_patch(
-    geo: &MeshGeo<'_>,
-    tris: &[usize],
-    unique_verts: &[V3],
-) -> Option<FittedSurface> {
+fn fit_cone_patch(geo: &MeshGeo<'_>, tris: &[usize], unique_verts: &[V3]) -> Option<FittedSurface> {
     if tris.len() < 4 || unique_verts.len() < 6 {
         return None;
     }
@@ -1253,8 +1589,6 @@ fn fit_cone_patch(
     }
     mean_n = geom::scale(mean_n, 1.0 / area_sum);
 
-    // Cone normals lie on a circle of constant latitude around the axis; centred normals are
-    // perpendicular to the axis.
     let mut m = [[0.0; 3]; 3];
     for &t in tris {
         if geo.sliver[t] {
@@ -1274,7 +1608,6 @@ fn fit_cone_patch(
     }
     let mut axis = vecs[0];
 
-    // Check constant angle between triangle normals and cone axis.
     let mean_dot = geom::dot(mean_n, axis);
     let sin_alpha = mean_dot.abs();
     let alpha0 = sin_alpha.clamp(0.0, 1.0).asin();
@@ -1291,7 +1624,6 @@ fn fit_cone_patch(
         }
     }
 
-    // Initial apex estimate from tangent planes of triangle centroids.
     let c = centroid(unique_verts);
     let mut nt_n = [[0.0; 3]; 3];
     let mut rhs = [0.0; 3];
@@ -1314,8 +1646,7 @@ fn fit_cone_patch(
         axis = geom::scale(axis, -1.0);
     }
 
-    // Refine (apex, semi_angle) directly against unique vertices via Gauss-Newton (eliminates
-    // triangle-centroid chordal sag bias).
+    // Refine (apex, semi_angle) directly against unique vertices via Gauss-Newton.
     let mut semi = alpha0;
     for _ in 0..12 {
         let (sa, ca) = (semi.sin(), semi.cos());
@@ -1331,7 +1662,6 @@ fn fit_cone_patch(
             }
             let r_hat = geom::scale(rad, 1.0 / rho);
             let res = rho * ca - t * sa;
-            // d(res)/d(apex) = -r_hat * cos(alpha) + axis * sin(alpha)
             let d_apex = geom::add(geom::scale(r_hat, -ca), geom::scale(axis, sa));
             let d_alpha = -rho * sa - t * ca;
             let jac = [d_apex[0], d_apex[1], d_apex[2], d_alpha];
@@ -1342,7 +1672,6 @@ fn fit_cone_patch(
                 jtr[i] += jac[i] * res;
             }
         }
-        // Mild damping for numerical safety near apex.
         for i in 0..4 {
             jtj[i][i] += 1e-12;
         }
@@ -1365,13 +1694,13 @@ fn fit_cone_patch(
         }
     }
 
-    // Verify all vertices lie on the positive nappe within tolerance.
     let (sa, ca) = (semi.sin(), semi.cos());
     let mut t_lo = f64::INFINITY;
     let mut t_hi = f64::NEG_INFINITY;
     let mut r_max = 0.0_f64;
     let f_apex = make_frame(apex, axis);
     let mut angles = Vec::with_capacity(unique_verts.len());
+    let min_radius = (geo.diag * 1e-4).min(1e-3);
 
     for &p in unique_verts {
         let l = f_apex.to_local(p);
@@ -1383,10 +1712,10 @@ fn fit_cone_patch(
             angles.push(l[1].atan2(l[0]).rem_euclid(TAU));
         }
     }
-    if t_lo < -0.05 || (t_hi - t_lo) < 1e-3 || r_max < 1e-3 {
+    let tol_cone = (r_max * 0.005).max(geo.diag * 2e-5).max(1e-5);
+    if t_lo < -2.0 * tol_cone / sa.max(0.05) || (t_hi - t_lo) < min_radius || r_max < min_radius {
         return None;
     }
-    let tol_cone = (r_max * 0.005).clamp(2e-3, 0.05);
     let mut sum_sq = 0.0;
     for &p in unique_verts {
         let l = f_apex.to_local(p);
@@ -1408,7 +1737,6 @@ fn fit_cone_patch(
     }
     let origin = geom::add(apex, geom::scale(axis, t_mid));
     let radius = t_mid * semi.tan();
-    // Align cone x-axis with the canonical axis direction so coaxial cones and cylinders share u = 0.
     let cx = geom::default_x_axis(canonical_axis(axis));
     let frame = Frame::new(origin, cx, geom::cross(axis, cx), axis);
     let surf = Surface::Cone {
@@ -1417,7 +1745,6 @@ fn fit_cone_patch(
         semi_angle: semi,
     };
 
-    // Determine reversed sense against Surface::Cone's natural outward normal.
     let mut outward_area = 0.0;
     let mut inward_area = 0.0;
     let mut checked_area = 0.0;
@@ -1433,9 +1760,9 @@ fn fit_cone_patch(
         };
         let s = geom::dot(geo.normals[t], sn);
         checked_area += geo.areas[t];
-        if s > 0.85 {
+        if s > 0.80 {
             outward_area += geo.areas[t];
-        } else if s < -0.85 {
+        } else if s < -0.80 {
             inward_area += geo.areas[t];
         } else {
             return None;
@@ -1460,38 +1787,48 @@ fn fit_cone_patch(
     })
 }
 
+/// Sub-segment a composite smooth patch (e.g. an obround slot wall, a corner-filleted plate
+/// perimeter, a tangent boss, or a shallow crease < 35 deg) in O(|group|) time:
+///
+/// 1. Partition into maximal coplanar components (`<= 0.25 deg`) and build component adjacency.
+/// 2. Grow curved `Cylinder`/`Cone` patches across chains of `>= 3` narrow strip components FIRST
+///    (stopping cleanly at tangent flat walls whose far vertices lie off the circle/cone, and
+///    aborting early on freeform meshes that shatter into `> 12` curved sub-patches).
+/// 3. Commit surviving unabsorbed coplanar components as `Plane`s (refusing freeform meshes
+///    that fragment into many tiny planar quads).
 fn sub_segment_composite_patch(
     geo: &MeshGeo<'_>,
     group: &[usize],
     plane_tol: f64,
 ) -> (Vec<Patch>, usize) {
-    // Map global tri -> local index within `group` for O(|group|) membership checks.
+    struct CoplanarComp {
+        tris: Vec<usize>,
+        normal: V3,
+        adj: Vec<usize>,
+    }
+
+    // 1. Partition `group` once in O(|group|) time into maximal coplanar components.
     let mut in_group: HashMap<usize, usize> = HashMap::with_capacity(group.len());
     for (idx, &t) in group.iter().enumerate() {
         in_group.insert(t, idx);
     }
 
-    // Partition `group` ONCE in O(|group|) time into strict coplanar connected components
-    // (pairwise dihedral <= 0.25 deg). Every triangle is visited at most once, so freeform
-    // meshes never trigger quadratic retries.
     let cos_coplanar = 0.25_f64.to_radians().cos();
-    let mut visited = vec![false; group.len()];
-    let mut planar_assigned = vec![false; group.len()];
-    let mut planar_candidates: Vec<(FittedSurface, Vec<usize>)> = Vec::new();
+    let mut local_comp = vec![usize::MAX; group.len()];
+    let mut comps: Vec<CoplanarComp> = Vec::new();
     let mut stack = Vec::new();
 
     for start_local in 0..group.len() {
-        if visited[start_local] {
+        if local_comp[start_local] != usize::MAX {
             continue;
         }
+        let cid = comps.len();
+        local_comp[start_local] = cid;
         let seed = group[start_local];
-        if geo.sliver[seed] {
-            continue;
-        }
-        visited[start_local] = true;
         let seed_n = geo.normals[seed];
         let seed_c = geo.centroids[seed];
-        let mut region_local = vec![start_local];
+        let mut tris = vec![seed];
+        let mut n_sum = geom::scale(seed_n, geo.areas[seed]);
         stack.push(start_local);
 
         while let Some(cur_local) = stack.pop() {
@@ -1500,7 +1837,7 @@ fn sub_segment_composite_patch(
                 let Some(&nb_local) = in_group.get(&nb) else {
                     continue;
                 };
-                if visited[nb_local] {
+                if local_comp[nb_local] != usize::MAX {
                     continue;
                 }
                 let verts_on_plane = geo.tris[nb].iter().all(|&vi| {
@@ -1510,101 +1847,326 @@ fn sub_segment_composite_patch(
                     || (geom::dot(geo.normals[nb], seed_n) >= cos_coplanar
                         && geom::dot(geo.normals[nb], geo.normals[cur]) >= cos_coplanar);
                 if verts_on_plane && normal_ok {
-                    visited[nb_local] = true;
-                    region_local.push(nb_local);
+                    local_comp[nb_local] = cid;
+                    tris.push(nb);
+                    n_sum = geom::add(n_sum, geom::scale(geo.normals[nb], geo.areas[nb]));
                     stack.push(nb_local);
                 }
             }
         }
-
-        // Only keep multi-triangle flat regions; single curved triangles stay unassigned for
-        // cylinder/cone fitting below.
-        if region_local.len() >= 2 {
-            let tris: Vec<usize> = region_local.iter().map(|&li| group[li]).collect();
-            let uverts = collect_unique_vertices(geo, &tris);
-            if let Some(plane) = fit_plane_patch(geo, &tris, &uverts, plane_tol) {
-                for &li in &region_local {
-                    planar_assigned[li] = true;
-                }
-                planar_candidates.push((plane, tris));
-            }
-        }
-    }
-
-    // Group remaining unassigned triangles into connected sub-components and try fitting
-    // cylinders, cones, or planes.
-    let mut curved_patches: Vec<Patch> = Vec::new();
-    let mut curved_visited = planar_assigned;
-    let mut unclassified = 0usize;
-
-    for start_local in 0..group.len() {
-        if curved_visited[start_local] {
-            continue;
-        }
-        curved_visited[start_local] = true;
-        stack.push(start_local);
-        let mut comp_tris = Vec::new();
-        while let Some(cur_local) = stack.pop() {
-            let cur = group[cur_local];
-            comp_tris.push(cur);
-            for nb in geo.adj[cur].into_iter().flatten() {
-                let Some(&nb_local) = in_group.get(&nb) else {
-                    continue;
-                };
-                if !curved_visited[nb_local] {
-                    curved_visited[nb_local] = true;
-                    stack.push(nb_local);
-                }
-            }
-        }
-        if let Some(surface) = fit_whole_patch(geo, &comp_tris, plane_tol) {
-            curved_patches.push(Patch {
-                surface,
-                tris: comp_tris,
-            });
-        } else {
-            unclassified += comp_tris.len();
-        }
-    }
-
-    // Freeform guard (O(1) check before any absorption): if a single smooth patch shattered
-    // into many tiny planar quads (e.g. a tessellated sphere or spline surface whose quads are
-    // individually planar) without matching curved patches, refuse immediately.
-    let plane_frags = planar_candidates.len();
-    let plane_tris: usize = planar_candidates.iter().map(|(_, t)| t.len()).sum();
-    if plane_frags >= 12 && plane_tris <= plane_frags * 4 {
-        return (Vec::new(), group.len());
-    }
-
-    // Build `tri_to_curved` ONCE in O(|group|) time so strip absorption is linear, not quadratic.
-    let mut tri_to_curved: HashMap<usize, usize> = HashMap::new();
-    for (ci, p) in curved_patches.iter().enumerate() {
-        for &t in &p.tris {
-            tri_to_curved.insert(t, ci);
-        }
-    }
-
-    let mut result_patches = curved_patches;
-    let mut absorbed_any = false;
-    for (plane, tris) in planar_candidates {
-        if tris.len() <= 4
-            && let Some(target_idx) =
-                find_absorbing_curved_patch(geo, &tris, &result_patches, &tri_to_curved)
-        {
-            for &t in &tris {
-                tri_to_curved.insert(t, target_idx);
-            }
-            result_patches[target_idx].tris.extend(tris);
-            absorbed_any = true;
-            continue;
-        }
-        result_patches.push(Patch {
-            surface: plane,
+        let normal = geom::unit(n_sum).unwrap_or(seed_n);
+        comps.push(CoplanarComp {
             tris,
+            normal,
+            adj: Vec::new(),
         });
     }
 
-    // Re-fit any curved patch that absorbed stray strips.
+    // Build coplanar-component adjacency graph in O(|group|) time.
+    for (local_i, &t) in group.iter().enumerate() {
+        let ca = local_comp[local_i];
+        for nb in geo.adj[t].into_iter().flatten() {
+            if let Some(&nb_local) = in_group.get(&nb) {
+                let cb = local_comp[nb_local];
+                if ca != cb && !comps[ca].adj.contains(&cb) {
+                    comps[ca].adj.push(cb);
+                }
+            }
+        }
+    }
+
+    // 2. Fast O(|comps|) Gauss-map check: on any developable CAD composite (planes + tangent
+    //    cylinders/cones), every component's smooth neighbours bend along a single 1D direction
+    //    in normal space. On doubly-curved freeform surfaces (spheres, tori, wavy lofts), most
+    //    interior quads have neighbours bending in two independent normal directions (K != 0).
+    let mut doubly_curved_comps = 0usize;
+    for comp in &comps {
+        if comp.adj.len() < 3 {
+            continue;
+        }
+        let mut dirs: Vec<V3> = Vec::with_capacity(comp.adj.len());
+        for &nb in &comp.adj {
+            let d = geom::sub(comps[nb].normal, comp.normal);
+            let len = geom::norm(d);
+            if len > 1e-3 {
+                dirs.push(geom::scale(d, 1.0 / len));
+            }
+        }
+        let mut has_orthogonal = false;
+        'orth: for i in 0..dirs.len() {
+            for j in i + 1..dirs.len() {
+                if geom::dot(dirs[i], dirs[j]).abs() < 0.7 {
+                    has_orthogonal = true;
+                    break 'orth;
+                }
+            }
+        }
+        if has_orthogonal {
+            doubly_curved_comps += 1;
+        }
+    }
+    if doubly_curved_comps >= 12 && doubly_curved_comps * 4 >= comps.len() {
+        return (Vec::new(), group.len());
+    }
+
+    // 3. Grow curved Cylinder/Cone patches across constant-axis chains of coplanar strips FIRST
+    //    in O(|group|) time so tangent cylindrical fillets and obround slot ends are never
+    //    shattered into tiny 2-triangle planar quads, regardless of segment count.
+    const MAX_CURVED_SUBPATCHES: usize = 12;
+    let mut comp_claimed = vec![false; comps.len()];
+    let mut comp_visited_chain = vec![false; comps.len()];
+    let mut curved_patches: Vec<(FittedSurface, Vec<usize>)> = Vec::new();
+    let mut comp_owner_curved: Vec<Option<usize>> = vec![None; comps.len()];
+    let mut bfs_queue = Vec::new();
+
+    for ci in 0..comps.len() {
+        if comp_claimed[ci] || comp_visited_chain[ci] {
+            continue;
+        }
+        // Estimate a local curvature axis `ax` from `ci` and two neighbours `(a, ci, b)` whose
+        // normals rotate monotonically around `ax` and whose strip widths perpendicular to `ax`
+        // are comparable (preventing wide tangent flat walls from joining a curved seed).
+        let strip_width = |cid: usize, axis: V3| -> f64 {
+            let Some(tang) = geom::unit(geom::cross(axis, comps[cid].normal)) else {
+                return 0.0;
+            };
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for &t in &comps[cid].tris {
+                for &vi in &geo.tris[t] {
+                    let s = geom::dot(geo.verts[vi as usize], tang);
+                    lo = lo.min(s);
+                    hi = hi.max(s);
+                }
+            }
+            (hi - lo).max(0.0)
+        };
+
+        let mut seed_axis: Option<(V3, [usize; 3], f64)> = None;
+        let nbrs = &comps[ci].adj;
+        'axis_search: for ia in 0..nbrs.len() {
+            let a = nbrs[ia];
+            if comp_claimed[a] {
+                continue;
+            }
+            for &b in &nbrs[ia + 1..] {
+                if comp_claimed[b] {
+                    continue;
+                }
+                let d1 = geom::sub(comps[ci].normal, comps[a].normal);
+                let d2 = geom::sub(comps[b].normal, comps[ci].normal);
+                if geom::norm(d1) < 1e-4 || geom::norm(d2) < 1e-4 || geom::dot(d1, d2) <= 0.0 {
+                    continue;
+                }
+                if let Some(ax) = geom::unit(geom::cross(d1, d2)) {
+                    let wa = strip_width(a, ax);
+                    let wc = strip_width(ci, ax);
+                    let wb = strip_width(b, ax);
+                    let w_min = wa.min(wc).min(wb);
+                    let w_max = wa.max(wc).max(wb);
+                    if w_min > 1e-6 && w_max <= 2.5 * w_min {
+                        seed_axis = Some((ax, [a, ci, b], (wa + wc + wb) / 3.0));
+                        break 'axis_search;
+                    }
+                }
+            }
+        }
+        let Some((ax, seed_ids, seed_w)) = seed_axis else {
+            continue;
+        };
+
+        // Flood-fill the constant-axis strip chain, stopping cleanly at wide tangent flat walls
+        // (`w_nb > 2.5 * seed_w`) and verifying exact cylinder/cone membership once fitted so
+        // adjacent arcs with different centres/radii never merge.
+        let mut chain_comps: Vec<usize> = seed_ids.to_vec();
+        let mut in_chain = vec![false; comps.len()];
+        for &id in &seed_ids {
+            in_chain[id] = true;
+            bfs_queue.push(id);
+        }
+        let mut live_surf: Option<FittedSurface> = {
+            let t0: Vec<usize> = seed_ids
+                .iter()
+                .flat_map(|&k| comps[k].tris.iter().copied())
+                .collect();
+            let uv0 = collect_unique_vertices(geo, &t0);
+            fit_cylinder_patch(geo, &t0, &uv0).or_else(|| fit_cone_patch(geo, &t0, &uv0))
+        };
+        let mut refined_at_6 = false;
+        while let Some(cur_c) = bfs_queue.pop() {
+            for &nb_c in &comps[cur_c].adj {
+                if comp_claimed[nb_c] || in_chain[nb_c] {
+                    continue;
+                }
+                let d = geom::sub(comps[nb_c].normal, comps[cur_c].normal);
+                let len = geom::norm(d);
+                if len <= 1e-4 || geom::dot(d, ax).abs() > 0.15 * len {
+                    continue;
+                }
+                let fits = if let Some(ref surf) = live_surf {
+                    comp_fits_curved(geo, &comps[nb_c].tris, surf)
+                } else {
+                    strip_width(nb_c, ax) <= 2.5 * seed_w
+                };
+                if !fits {
+                    continue;
+                }
+                in_chain[nb_c] = true;
+                chain_comps.push(nb_c);
+                bfs_queue.push(nb_c);
+                if live_surf.is_none() || (!refined_at_6 && chain_comps.len() >= 6) {
+                    let all_t: Vec<usize> = chain_comps
+                        .iter()
+                        .flat_map(|&k| comps[k].tris.iter().copied())
+                        .collect();
+                    let uverts = collect_unique_vertices(geo, &all_t);
+                    if let Some(s) = fit_cylinder_patch(geo, &all_t, &uverts)
+                        .or_else(|| fit_cone_patch(geo, &all_t, &uverts))
+                    {
+                        if live_surf.is_some() {
+                            refined_at_6 = true;
+                        }
+                        live_surf = Some(s);
+                    }
+                }
+            }
+        }
+        for &id in &chain_comps {
+            comp_visited_chain[id] = true;
+        }
+        if chain_comps.len() < 3 {
+            continue;
+        }
+
+        let Some(init_surf) = live_surf.or_else(|| {
+            let fit_tris: Vec<usize> = chain_comps
+                .iter()
+                .flat_map(|&k| comps[k].tris.iter().copied())
+                .collect();
+            let fit_uverts = collect_unique_vertices(geo, &fit_tris);
+            fit_cylinder_patch(geo, &fit_tris, &fit_uverts)
+                .or_else(|| fit_cone_patch(geo, &fit_tris, &fit_uverts))
+        }) else {
+            continue;
+        };
+
+        // Keep only components in `chain_comps` whose vertices and normals fit `init_surf`;
+        // tangent flat walls fail and remain unclaimed for Plane fitting below.
+        let mut kept_comps: Vec<usize> = chain_comps
+            .iter()
+            .copied()
+            .filter(|&k| comp_fits_curved(geo, &comps[k].tris, &init_surf))
+            .collect();
+        if kept_comps.len() < 3 {
+            continue;
+        }
+        let all_tris: Vec<usize> = kept_comps
+            .iter()
+            .flat_map(|&k| comps[k].tris.iter().copied())
+            .collect();
+        let uverts = collect_unique_vertices(geo, &all_tris);
+        let final_surf = match init_surf {
+            FittedSurface::Cylinder { .. } => fit_cylinder_patch(geo, &all_tris, &uverts),
+            FittedSurface::Cone { .. } => fit_cone_patch(geo, &all_tris, &uverts),
+            FittedSurface::Plane { .. } => None,
+        };
+        let Some(final_surf) = final_surf else {
+            continue;
+        };
+
+        // Final membership check against the refined surface so no stray tangent strip leaks in.
+        kept_comps.retain(|&k| comp_fits_curved(geo, &comps[k].tris, &final_surf));
+        if kept_comps.len() < 3 {
+            continue;
+        }
+
+        let curved_idx = curved_patches.len();
+        for &id in &kept_comps {
+            comp_claimed[id] = true;
+            comp_owner_curved[id] = Some(curved_idx);
+        }
+        curved_patches.push((final_surf, kept_comps));
+
+        if curved_patches.len() > MAX_CURVED_SUBPATCHES {
+            return (Vec::new(), group.len());
+        }
+    }
+
+    // Freeform doubly-curved stack guard: if >= 4 curved sub-patches inside one smooth patch are
+    // all directly adjacent to other curved sub-patches with no separating planar walls (e.g. a
+    // coarse UV sphere or wavy barrel), reject as freeform.
+    if curved_patches.len() >= 4 {
+        let mut curved_with_curved_nbr = 0usize;
+        for (ci_idx, (_, members)) in curved_patches.iter().enumerate() {
+            let touches_other_curved = members.iter().any(|&c| {
+                comps[c]
+                    .adj
+                    .iter()
+                    .any(|&nb| comp_owner_curved[nb].is_some_and(|o| o != ci_idx))
+            });
+            if touches_other_curved {
+                curved_with_curved_nbr += 1;
+            }
+        }
+        if curved_with_curved_nbr == curved_patches.len() {
+            return (Vec::new(), group.len());
+        }
+    }
+
+    // 3. Commit surviving unabsorbed coplanar components as Planes (checking first whether a
+    //    tiny 1-4 triangle leftover actually belongs to an adjacent curved patch).
+    let mut result_patches: Vec<Patch> = curved_patches
+        .into_iter()
+        .map(|(surface, members)| Patch {
+            surface,
+            tris: members
+                .into_iter()
+                .flat_map(|k| comps[k].tris.iter().copied())
+                .collect(),
+        })
+        .collect();
+
+    let mut planar_frags = 0usize;
+    let mut planar_tris = 0usize;
+    let mut unclassified = 0usize;
+    let mut absorbed_any = false;
+
+    for (cid, comp) in comps.iter().enumerate() {
+        if comp_claimed[cid] {
+            continue;
+        }
+        // Check if this leftover strip belongs to an adjacent curved patch.
+        if comp.tris.len() <= 4 {
+            let mut absorbed_into: Option<usize> = None;
+            for &nb in &comp.adj {
+                if let Some(ci_idx) = comp_owner_curved[nb]
+                    && comp_fits_curved(geo, &comp.tris, &result_patches[ci_idx].surface)
+                {
+                    absorbed_into = Some(ci_idx);
+                    break;
+                }
+            }
+            if let Some(ci_idx) = absorbed_into {
+                result_patches[ci_idx].tris.extend_from_slice(&comp.tris);
+                absorbed_any = true;
+                continue;
+            }
+        }
+        let uverts = collect_unique_vertices(geo, &comp.tris);
+        if comp.tris.len() >= 2
+            && let Some(plane) = fit_plane_patch(geo, &comp.tris, &uverts, plane_tol)
+        {
+            planar_frags += 1;
+            planar_tris += comp.tris.len();
+            result_patches.push(Patch {
+                surface: plane,
+                tris: comp.tris.clone(),
+            });
+        } else {
+            unclassified += comp.tris.len();
+        }
+    }
+
     if absorbed_any {
         for p in &mut result_patches {
             if !matches!(p.surface, FittedSurface::Plane { .. }) {
@@ -1620,85 +2182,74 @@ fn sub_segment_composite_patch(
         }
     }
 
+    // Freeform fragmentation guard: reject if a smooth patch shattered into >= 12 tiny planar
+    // fragments.
+    if planar_frags >= 12 && planar_tris <= planar_frags * 4 {
+        return (Vec::new(), group.len());
+    }
+
     (result_patches, unclassified)
 }
 
-fn find_absorbing_curved_patch(
-    geo: &MeshGeo<'_>,
-    tris: &[usize],
-    curved: &[Patch],
-    tri_to_curved: &HashMap<usize, usize>,
-) -> Option<usize> {
-    if tri_to_curved.is_empty() {
-        return None;
-    }
-    let mut candidate_indices = BTreeSet::new();
-    for &t in tris {
-        for nb in geo.adj[t].into_iter().flatten() {
-            if let Some(&ci) = tri_to_curved.get(&nb) {
-                candidate_indices.insert(ci);
-            }
-        }
-    }
+fn comp_fits_curved(geo: &MeshGeo<'_>, tris: &[usize], surface: &FittedSurface) -> bool {
     let uverts = collect_unique_vertices(geo, tris);
-    for ci in candidate_indices {
-        match curved[ci].surface {
-            FittedSurface::Cylinder {
-                frame,
-                radius,
-                reversed,
-            } => {
-                let tol = (radius * 0.005).clamp(2e-3, 0.05);
-                let verts_ok = uverts.iter().all(|&p| {
-                    let l = frame.to_local(p);
-                    (l[0].hypot(l[1]) - radius).abs() <= tol
-                });
-                let sense = if reversed { -1.0 } else { 1.0 };
-                let normals_ok = tris.iter().all(|&t| {
-                    if geo.sliver[t] {
-                        return true;
-                    }
-                    let q = geom::sub(geo.centroids[t], frame.origin);
-                    let rad = geom::sub(q, geom::scale(frame.z, geom::dot(q, frame.z)));
-                    geom::unit(rad)
-                        .is_some_and(|ru| geom::dot(geo.normals[t], ru) * sense > 0.85)
-                });
-                if verts_ok && normals_ok {
-                    return Some(ci);
-                }
+    match *surface {
+        FittedSurface::Cylinder {
+            frame,
+            radius,
+            reversed,
+        } => {
+            let tol = (radius * 0.005).max(geo.diag * 2e-5).max(1e-5);
+            let verts_ok = uverts.iter().all(|&p| {
+                let l = frame.to_local(p);
+                (l[0].hypot(l[1]) - radius).abs() <= tol
+            });
+            if !verts_ok {
+                return false;
             }
-            FittedSurface::Cone {
+            let sense = if reversed { -1.0 } else { 1.0 };
+            tris.iter().all(|&t| {
+                if geo.sliver[t] {
+                    return true;
+                }
+                if geom::dot(geo.normals[t], frame.z).abs() > 0.25 {
+                    return false;
+                }
+                let q = geom::sub(geo.centroids[t], frame.origin);
+                let rad = geom::sub(q, geom::scale(frame.z, geom::dot(q, frame.z)));
+                geom::unit(rad).is_some_and(|ru| geom::dot(geo.normals[t], ru) * sense > 0.80)
+            })
+        }
+        FittedSurface::Cone {
+            frame,
+            radius,
+            semi_angle,
+            reversed,
+        } => {
+            let tol = (radius * 0.005).max(geo.diag * 2e-5).max(1e-5);
+            let surf = Surface::Cone {
                 frame,
                 radius,
                 semi_angle,
-                reversed,
-            } => {
-                let tol = (radius * 0.005).clamp(2e-3, 0.05);
-                let surf = Surface::Cone {
-                    frame,
-                    radius,
-                    semi_angle,
-                };
-                let sense = if reversed { -1.0 } else { 1.0 };
-                let verts_ok = uverts
-                    .iter()
-                    .all(|&p| surf.foot(p).is_some_and(|f| geom::dist(p, f) <= tol));
-                let normals_ok = tris.iter().all(|&t| {
-                    if geo.sliver[t] {
-                        return true;
-                    }
-                    surf.parameters(geo.centroids[t], None)
-                        .and_then(|(u, v)| surf.normal(u, v))
-                        .is_some_and(|sn| geom::dot(geo.normals[t], sn) * sense > 0.85)
-                });
-                if verts_ok && normals_ok {
-                    return Some(ci);
-                }
+            };
+            let verts_ok = uverts
+                .iter()
+                .all(|&p| surf.foot(p).is_some_and(|f| geom::dist(p, f) <= tol));
+            if !verts_ok {
+                return false;
             }
-            FittedSurface::Plane { .. } => {}
+            let sense = if reversed { -1.0 } else { 1.0 };
+            tris.iter().all(|&t| {
+                if geo.sliver[t] {
+                    return true;
+                }
+                surf.parameters(geo.centroids[t], None)
+                    .and_then(|(u, v)| surf.normal(u, v))
+                    .is_some_and(|sn| geom::dot(geo.normals[t], sn) * sense > 0.80)
+            })
         }
+        FittedSurface::Plane { .. } => false,
     }
-    None
 }
 
 fn merge_adjacent_identical_patches(
@@ -1726,7 +2277,12 @@ fn merge_adjacent_identical_patches(
                 let ra = find(&mut parent, pid);
                 let rb = find(&mut parent, other);
                 if ra != rb
-                    && surfaces_same(&patches[ra].surface, &patches[rb].surface, plane_tol)
+                    && surfaces_same(
+                        &patches[ra].surface,
+                        &patches[rb].surface,
+                        plane_tol,
+                        geo.diag,
+                    )
                 {
                     parent[rb] = ra;
                 }
@@ -1777,7 +2333,7 @@ fn merge_adjacent_identical_patches(
     *patches = new_patches;
 }
 
-fn surfaces_same(a: &FittedSurface, b: &FittedSurface, plane_tol: f64) -> bool {
+fn surfaces_same(a: &FittedSurface, b: &FittedSurface, plane_tol: f64, diag: f64) -> bool {
     match (a, b) {
         (FittedSurface::Plane { frame: fa }, FittedSurface::Plane { frame: fb }) => {
             geom::dot(fa.z, fb.z) >= 0.5_f64.to_radians().cos()
@@ -1795,17 +2351,50 @@ fn surfaces_same(a: &FittedSurface, b: &FittedSurface, plane_tol: f64) -> bool {
                 reversed: revb,
             },
         ) => {
-            let tol = (ra.max(*rb) * 0.005).clamp(2e-3, 0.05);
+            let tol = (ra.max(*rb) * 0.005).max(diag * 2e-5).max(1e-5);
             reva == revb
                 && (ra - rb).abs() <= tol
                 && geom::dot(fa.z, fb.z).abs() >= 1.0_f64.to_radians().cos()
                 && point_to_line_dist(fb.origin, fa.origin, fa.z) <= tol
         }
+        (
+            FittedSurface::Cone {
+                frame: fa,
+                radius: ra,
+                semi_angle: sa,
+                reversed: reva,
+            },
+            FittedSurface::Cone {
+                frame: fb,
+                radius: rb,
+                semi_angle: sb,
+                reversed: revb,
+            },
+        ) => {
+            let tol = (ra.max(*rb) * 0.005).max(diag * 2e-5).max(1e-5);
+            let sa_surf = Surface::Cone {
+                frame: *fa,
+                radius: *ra,
+                semi_angle: *sa,
+            };
+            let sb_surf = Surface::Cone {
+                frame: *fb,
+                radius: *rb,
+                semi_angle: *sb,
+            };
+            let (Some(apex_a), Some(apex_b)) = (sa_surf.cone_apex(), sb_surf.cone_apex()) else {
+                return false;
+            };
+            reva == revb
+                && geom::dot(fa.z, fb.z) >= 1.0_f64.to_radians().cos()
+                && (sa - sb).abs() <= 1.0_f64.to_radians()
+                && geom::dist(apex_a, apex_b) <= 4.0 * tol
+        }
         _ => false,
     }
 }
 
-/// Reconstruct exact B-rep faces, loops, edges and vertices for one solid component.
+/// Reconstruct exact B-rep faces, loops, edges and vertices for one solid shell component.
 fn build_solid_brep(
     geo: &MeshGeo<'_>,
     comp: &[usize],
@@ -1820,7 +2409,6 @@ fn build_solid_brep(
         return None;
     }
 
-    // 1. Collect all directed inter-patch boundary half-edges: (u -> v) on patch `p`, bordering `q`.
     #[derive(Clone, Copy)]
     struct BoundStep {
         u: u32,
@@ -1843,7 +2431,6 @@ fn build_solid_brep(
             }
             let u = tri[local];
             let v = tri[(local + 1) % 3];
-            // Record undirected boundary once under the lower patch index `p < q`.
             if p < q {
                 primary_steps.push(BoundStep { u, v, p, q });
                 *vert_degree.entry(u).or_default() += 1;
@@ -1870,7 +2457,7 @@ fn build_solid_brep(
         return None;
     }
 
-    // 2. Identify topological corner vertices (where >= 3 patches meet or boundary degree != 2).
+    // Identify topological corner vertices (where >= 3 patches meet or boundary degree != 2).
     let mut corner_ids: HashMap<u32, usize> = HashMap::new();
     let mut corner_positions: HashMap<u32, V3> = HashMap::new();
     for (&mv, &deg) in &vert_degree {
@@ -1880,18 +2467,18 @@ fn build_solid_brep(
             *next_vertex_id += 1;
             corner_ids.insert(mv, vid);
             let p_list = incident_patches.get(&mv).map(Vec::as_slice).unwrap_or(&[]);
-            let snapped = snap_corner_vertex(geo.verts[mv as usize], p_list, &seg.patches, geo.diag);
+            let snapped =
+                snap_corner_vertex(geo.verts[mv as usize], p_list, &seg.patches, geo.diag);
             corner_positions.insert(mv, snapped);
         }
     }
 
-    // 3. Group primary_steps by unordered pair (p, q) and trace maximal chains (open or closed).
+    // Group primary_steps by unordered pair (p, q) and trace maximal chains (open or closed).
     let mut pair_steps: BTreeMap<(usize, usize), Vec<(u32, u32)>> = BTreeMap::new();
     for s in primary_steps {
         pair_steps.entry((s.p, s.q)).or_default().push((s.u, s.v));
     }
 
-    // Per-patch directed edge uses: (global_edge_idx, forward).
     let mut patch_edge_uses: Vec<Vec<(usize, bool)>> = vec![Vec::new(); num_patches];
     let mut vertex_pos_by_id: HashMap<usize, V3> = HashMap::new();
     for (&mv, &vid) in &corner_ids {
@@ -1909,20 +2496,20 @@ fn build_solid_brep(
                 &chain,
                 &seg.patches,
                 geo.verts,
+                geo.diag,
                 &corner_ids,
                 &corner_positions,
                 next_vertex_id,
                 &mut vertex_pos_by_id,
                 all_edges,
             )?;
-            // `chain` follows patch `p`'s boundary half-edges -> patch `p` uses `forward = true`,
-            // patch `q` uses `forward = false`.
             patch_edge_uses[p].push((edge_idx, true));
             patch_edge_uses[q].push((edge_idx, false));
         }
     }
 
-    // 4. Assemble closed loops on each face (adding seam edges for closed cylinders/cones).
+    // Assemble closed loops on each face (adding seam edges for closed cylinders/cones and
+    // apex VERTEX_LOOPs for pointed cones).
     let mut solid_face_indices = Vec::with_capacity(num_patches);
     let mut plane_count = 0usize;
     let mut cylinder_count = 0usize;
@@ -1930,21 +2517,21 @@ fn build_solid_brep(
 
     for (pid, patch) in seg.patches.iter().enumerate() {
         let mut loops = assemble_face_loops(&patch_edge_uses[pid], all_edges)?;
+        let surface = patch.surface.to_surface();
 
-        // For a full 360-degree cylinder or cone bounded by two closed circular loops, join the
-        // two loops with a meridian seam edge along u = 0 so the face has one closed UV domain.
         if let FittedSurface::Cylinder { frame, .. } | FittedSurface::Cone { frame, .. } =
             patch.surface
         {
             maybe_join_periodic_seam(&mut loops, frame, all_edges);
         }
-
-        // For a planar face, place the outer loop first (largest |signed_area|).
+        if matches!(patch.surface, FittedSurface::Cone { .. }) {
+            close_cone_at_apex(&surface, &mut loops, all_edges);
+        }
         if let FittedSurface::Plane { frame } = patch.surface {
             order_planar_loops(&mut loops, frame, all_edges);
         }
 
-        let mut face = Face::new(patch.surface.to_surface(), loops);
+        let mut face = Face::new(surface, loops);
         face.reversed = patch.surface.reversed();
         face.solid = Some(solid_idx);
         let fid = all_faces.len();
@@ -1961,13 +2548,68 @@ fn build_solid_brep(
     Some((solid_face_indices, plane_count, cylinder_count, cone_count))
 }
 
+/// Complete a pointed cone face (e.g. a 118-degree drill-point blind hole cone whose apex is an
+/// interior mesh vertex) with its apex `VERTEX_LOOP`, matching `step::close_cone_at_apex`.
+fn close_cone_at_apex(surface: &Surface, loops: &mut Vec<Loop>, edges: &[Edge]) {
+    let (Surface::Cone { frame, .. }, Some(apex)) = (surface, surface.cone_apex()) else {
+        return;
+    };
+    if loops
+        .iter()
+        .any(|lp| lp.vertex.is_some() || lp.edges.is_empty())
+    {
+        return;
+    }
+    let reach = frame.to_local(apex)[2].abs().max(1.0) * 1e-7;
+    if loops.iter().flat_map(|lp| &lp.edges).any(|&(e, _)| {
+        edges[e]
+            .samples
+            .iter()
+            .any(|&p| geom::dist(p, apex) < reach)
+    }) {
+        return;
+    }
+    let turns = |lp: &Loop| {
+        let angles: Vec<f64> = lp
+            .edges
+            .iter()
+            .flat_map(|&(e, forward)| {
+                let samples = &edges[e].samples;
+                let ordered: Box<dyn Iterator<Item = &V3>> = if forward {
+                    Box::new(samples.iter())
+                } else {
+                    Box::new(samples.iter().rev())
+                };
+                ordered.map(|&p| {
+                    let l = frame.to_local(p);
+                    l[1].atan2(l[0])
+                })
+            })
+            .collect();
+        let swept: f64 = angles
+            .iter()
+            .zip(angles.iter().cycle().skip(1))
+            .map(|(a, b)| {
+                let d = b - a;
+                d - TAU * (d / TAU).round()
+            })
+            .sum();
+        (swept / TAU).round() != 0.0
+    };
+    if loops.iter().filter(|lp| turns(lp)).count() == 1 {
+        loops.push(Loop {
+            edges: Vec::new(),
+            vertex: Some(apex),
+        });
+    }
+}
+
 struct Chain {
     verts: Vec<u32>,
     closed: bool,
 }
 
 fn trace_pair_chains(steps: &[(u32, u32)], corners: &HashMap<u32, usize>) -> Option<Vec<Chain>> {
-    // Map start mesh vertex -> indices of outgoing steps.
     let mut out_map: HashMap<u32, Vec<usize>> = HashMap::with_capacity(steps.len());
     let mut in_count: HashMap<u32, usize> = HashMap::with_capacity(steps.len());
     for (idx, &(u, v)) in steps.iter().enumerate() {
@@ -1978,7 +2620,6 @@ fn trace_pair_chains(steps: &[(u32, u32)], corners: &HashMap<u32, usize>) -> Opt
     let mut used = vec![false; steps.len()];
     let mut chains = Vec::new();
 
-    // Helper: trace one chain starting from step `first_step`.
     let trace_from = |first_step: usize, used: &mut [bool]| -> Option<Chain> {
         let (start_v, mut cur_v) = steps[first_step];
         used[first_step] = true;
@@ -1994,7 +2635,6 @@ fn trace_pair_chains(steps: &[(u32, u32)], corners: &HashMap<u32, usize>) -> Opt
         Some(Chain { verts, closed })
     };
 
-    // First trace all chains starting at a corner vertex (or non-balanced start vertex).
     for (idx, &(u, _)) in steps.iter().enumerate() {
         if used[idx] {
             continue;
@@ -2005,7 +2645,6 @@ fn trace_pair_chains(steps: &[(u32, u32)], corners: &HashMap<u32, usize>) -> Opt
         }
     }
 
-    // Remaining unused steps must form pure closed loops with no corner vertices.
     for idx in 0..steps.len() {
         if !used[idx] {
             chains.push(trace_from(idx, &mut used)?);
@@ -2022,6 +2661,7 @@ fn build_topological_edge(
     chain: &Chain,
     patches: &[Patch],
     mesh_verts: &[V3],
+    diag: f64,
     corner_ids: &HashMap<u32, usize>,
     corner_positions: &HashMap<u32, V3>,
     next_vertex_id: &mut usize,
@@ -2034,14 +2674,12 @@ fn build_topological_edge(
         return None;
     }
 
-    // Sample chain midpoint & tangent for exact sense determination.
     let mid_idx = (chain.verts.len() / 2).saturating_sub(1);
     let m0 = mesh_verts[chain.verts[mid_idx] as usize];
     let m1 = mesh_verts[chain.verts[mid_idx + 1] as usize];
     let chain_mid = geom::scale(geom::add(m0, m1), 0.5);
     let chain_tan = geom::sub(m1, m0);
 
-    // Helper for endpoint vertex id & snapped position on open chains.
     let open_endpoints = || -> Option<((usize, usize), V3, V3)> {
         let first_mv = *chain.verts.first()?;
         let last_mv = *chain.verts.last()?;
@@ -2067,10 +2705,18 @@ fn build_topological_edge(
 
     // Case 2: Plane ∩ Cylinder (perpendicular circle, oblique ellipse, or parallel generator line).
     if let Some((plane_frame, cyl_frame, radius)) = match (sp, sq) {
-        (FittedSurface::Plane { frame: pf }, FittedSurface::Cylinder { frame: cf, radius, .. })
-        | (FittedSurface::Cylinder { frame: cf, radius, .. }, FittedSurface::Plane { frame: pf }) => {
-            Some((*pf, *cf, *radius))
-        }
+        (
+            FittedSurface::Plane { frame: pf },
+            FittedSurface::Cylinder {
+                frame: cf, radius, ..
+            },
+        )
+        | (
+            FittedSurface::Cylinder {
+                frame: cf, radius, ..
+            },
+            FittedSurface::Plane { frame: pf },
+        ) => Some((*pf, *cf, *radius)),
         _ => None,
     } {
         let dot_ax = geom::dot(plane_frame.z, cyl_frame.z);
@@ -2089,8 +2735,10 @@ fn build_topological_edge(
             return Some(edge_idx);
         }
 
-        // Intersect cylinder axis with plane.
-        let t = geom::dot(geom::sub(plane_frame.origin, cyl_frame.origin), plane_frame.z) / dot_ax;
+        let t = geom::dot(
+            geom::sub(plane_frame.origin, cyl_frame.origin),
+            plane_frame.z,
+        ) / dot_ax;
         let center = geom::add(cyl_frame.origin, geom::scale(cyl_frame.z, t));
 
         // 2b. Perpendicular plane & cylinder -> exact Circle.
@@ -2104,7 +2752,6 @@ fn build_topological_edge(
             let same_sense = geom::dot(chain_tan, tang_ccw) >= 0.0;
 
             let (verts_id, start, end, closed) = if chain.closed {
-                // Canonical seam vertex at u = 0 on the cylinder frame.
                 let v_seam = cframe.to_world([radius, 0.0, 0.0]);
                 let vid = *next_vertex_id;
                 *next_vertex_id += 1;
@@ -2178,8 +2825,10 @@ fn build_topological_edge(
     } {
         let dot_ax = geom::dot(plane_frame.z, cone_frame.z);
         if dot_ax.abs() >= 2.0_f64.to_radians().cos() {
-            let t =
-                geom::dot(geom::sub(plane_frame.origin, cone_frame.origin), plane_frame.z) / dot_ax;
+            let t = geom::dot(
+                geom::sub(plane_frame.origin, cone_frame.origin),
+                plane_frame.z,
+            ) / dot_ax;
             let center = geom::add(cone_frame.origin, geom::scale(cone_frame.z, t));
             let radius = cone_radius + t * semi_angle.tan();
             if radius > 1e-5 {
@@ -2208,7 +2857,7 @@ fn build_topological_edge(
         }
     }
 
-    // Case 4: Coaxial Cylinder ∩ Cone (e.g. countersink meeting bore -> exact Circle).
+    // Case 4: Coaxial Cylinder ∩ Cone (e.g. countersink or drill-point meeting bore -> Circle).
     if let Some((cyl_frame, cyl_r, cone_frame, cone_r, semi_angle)) = match (sp, sq) {
         (
             FittedSurface::Cylinder {
@@ -2239,7 +2888,7 @@ fn build_topological_edge(
         _ => None,
     } && geom::dot(cyl_frame.z, cone_frame.z).abs() >= 2.0_f64.to_radians().cos()
         && point_to_line_dist(cone_frame.origin, cyl_frame.origin, cyl_frame.z)
-            <= (cyl_r * 0.02).clamp(0.01, 0.2)
+            <= (cyl_r * 0.02).max(diag * 2e-4).max(1e-4)
     {
         let z_cone = (cyl_r - cone_r) / semi_angle.tan();
         let center_cone = geom::add(cone_frame.origin, geom::scale(cone_frame.z, z_cone));
@@ -2268,7 +2917,66 @@ fn build_topological_edge(
         return Some(edge_idx);
     }
 
-    // Case 5: General intersection curve (e.g. cylinder ∩ cylinder, oblique cone): snap polyline
+    // Case 5: Coaxial Cone ∩ Cone -> exact Circle.
+    if let (
+        FittedSurface::Cone {
+            frame: fa,
+            radius: ra,
+            semi_angle: sa,
+            ..
+        },
+        FittedSurface::Cone {
+            frame: fb,
+            radius: rb,
+            semi_angle: sb,
+            ..
+        },
+    ) = (sp, sq)
+        && geom::dot(fa.z, fb.z).abs() >= 2.0_f64.to_radians().cos()
+        && point_to_line_dist(fb.origin, fa.origin, fa.z)
+            <= (ra.max(*rb) * 0.02).max(diag * 2e-4).max(1e-4)
+    {
+        let sign = if geom::dot(fa.z, fb.z) >= 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        let dz0 = geom::dot(geom::sub(fb.origin, fa.origin), fa.z);
+        // Solve ra + z * tan(sa) = rb + sign * (z - dz0) * tan(sb).
+        let ta = sa.tan();
+        let tb = sign * sb.tan();
+        let denom = ta - tb;
+        if denom.abs() > 1e-6 {
+            let z = (rb - ra - tb * dz0) / denom;
+            let radius = ra + z * ta;
+            if radius > 1e-5 {
+                let center = geom::add(fa.origin, geom::scale(fa.z, z));
+                let cframe = Frame::new(center, fa.x, fa.y, fa.z);
+                let curve = Curve::Circle {
+                    frame: cframe,
+                    radius,
+                };
+                let tang_ccw = geom::cross(cframe.z, geom::sub(chain_mid, center));
+                let same_sense = geom::dot(chain_tan, tang_ccw) >= 0.0;
+                let (verts_id, start, end, closed) = if chain.closed {
+                    let v_seam = cframe.to_world([radius, 0.0, 0.0]);
+                    let vid = *next_vertex_id;
+                    *next_vertex_id += 1;
+                    vertex_pos_by_id.insert(vid, v_seam);
+                    ((vid, vid), v_seam, v_seam, true)
+                } else {
+                    let (verts_id, p0, p1) = open_endpoints()?;
+                    (verts_id, p0, p1, verts_id.0 == verts_id.1)
+                };
+                let samples = sample_edge(&curve, start, end, same_sense, closed);
+                let edge_idx = all_edges.len();
+                all_edges.push(Edge::new(curve, start, end, verts_id, same_sense, samples));
+                return Some(edge_idx);
+            }
+        }
+    }
+
+    // Case 6: General intersection curve (e.g. cylinder ∩ cylinder, oblique cone): snap polyline
     // onto both surfaces and wrap as a degree-1 NURBS curve.
     let s1 = sp.to_surface();
     let s2 = sq.to_surface();
@@ -2279,7 +2987,7 @@ fn build_topological_edge(
             if let Some(&pos) = corner_positions.get(&mv) {
                 pos
             } else {
-                snap_to_two_surfaces(mesh_verts[mv as usize], &s1, &s2)
+                snap_to_two_surfaces(mesh_verts[mv as usize], &s1, &s2, diag)
             }
         })
         .collect();
@@ -2321,7 +3029,14 @@ fn build_topological_edge(
     let weights = vec![1.0; n_pts];
     let nurbs = NurbsCurve::new(1, pts.clone(), weights, knots)?;
     let edge_idx = all_edges.len();
-    all_edges.push(Edge::new(Curve::Nurbs(nurbs), start, end, verts_id, true, pts));
+    all_edges.push(Edge::new(
+        Curve::Nurbs(nurbs),
+        start,
+        end,
+        verts_id,
+        true,
+        pts,
+    ));
     Some(edge_idx)
 }
 
@@ -2347,7 +3062,6 @@ fn assemble_face_loops(uses: &[(usize, bool)], edges: &[Edge]) -> Option<Vec<Loo
     let mut used = vec![false; uses.len()];
     let mut loops = Vec::new();
 
-    // Closed edges form 1-edge loops directly.
     for (i, &(e, fwd)) in uses.iter().enumerate() {
         if edges[e].is_closed() {
             used[i] = true;
@@ -2355,7 +3069,6 @@ fn assemble_face_loops(uses: &[(usize, bool)], edges: &[Edge]) -> Option<Vec<Loo
         }
     }
 
-    // Chain open edges head-to-tail by vertex identity.
     for start_i in 0..uses.len() {
         if used[start_i] {
             continue;
@@ -2367,9 +3080,8 @@ fn assemble_face_loops(uses: &[(usize, bool)], edges: &[Edge]) -> Option<Vec<Loo
         let mut chain = vec![(e0, fwd0)];
 
         while cur_end != loop_start {
-            let next_i = (0..uses.len()).find(|&j| {
-                !used[j] && start_vid(uses[j].0, uses[j].1) == cur_end
-            })?;
+            let next_i = (0..uses.len())
+                .find(|&j| !used[j] && start_vid(uses[j].0, uses[j].1) == cur_end)?;
             used[next_i] = true;
             let (en, fwdn) = uses[next_i];
             chain.push((en, fwdn));
@@ -2382,7 +3094,6 @@ fn assemble_face_loops(uses: &[(usize, bool)], edges: &[Edge]) -> Option<Vec<Loo
 }
 
 fn maybe_join_periodic_seam(loops: &mut Vec<Loop>, frame: Frame, edges: &mut Vec<Edge>) {
-    // Find two 1-edge closed circular loops at distinct axial positions along `frame.z`.
     let mut closed_circles: Vec<(usize, f64)> = Vec::new();
     for (li, lp) in loops.iter().enumerate() {
         if lp.edges.len() == 1 {
@@ -2408,8 +3119,6 @@ fn maybe_join_periodic_seam(loops: &mut Vec<Loop>, frame: Frame, edges: &mut Vec
     let (e_bot, d_bot) = loops[li_bot].edges[0];
     let (e_top, d_top) = loops[li_top].edges[0];
 
-    // Both closed circles must align at the same meridian angle u so the seam is a straight
-    // generator line along the cylinder/cone.
     let p_bot = edges[e_bot].start;
     let p_top = edges[e_top].start;
     let lb = frame.to_local(p_bot);
@@ -2504,7 +3213,7 @@ fn snap_corner_vertex(p0: V3, patch_indices: &[usize], patches: &[Patch], diag: 
         return p0;
     }
     let mut p = p0;
-    let max_move = (0.05 * diag).clamp(0.05, 0.5);
+    let max_move = (0.02 * diag).max(1e-4);
     let init_err = max_surface_err(p0, &surfaces);
     for _ in 0..10 {
         let mut jtj = [[0.0; 3]; 3];
@@ -2547,8 +3256,9 @@ fn snap_corner_vertex(p0: V3, patch_indices: &[usize], patches: &[Patch], diag: 
     }
 }
 
-fn snap_to_two_surfaces(p0: V3, s1: &Surface, s2: &Surface) -> V3 {
+fn snap_to_two_surfaces(p0: V3, s1: &Surface, s2: &Surface, diag: f64) -> V3 {
     let mut p = p0;
+    let max_move = (0.02 * diag).max(1e-4);
     for _ in 0..8 {
         let mut jtj = [[0.0; 3]; 3];
         let mut jtr = [0.0; 3];
@@ -2575,7 +3285,7 @@ fn snap_to_two_surfaces(p0: V3, s1: &Surface, s2: &Surface) -> V3 {
             break;
         };
         let next = geom::add(p, dp);
-        if !next.iter().all(|c| c.is_finite()) || geom::dist(next, p0) > 0.5 {
+        if !next.iter().all(|c| c.is_finite()) || geom::dist(next, p0) > max_move {
             break;
         }
         p = next;
@@ -2688,8 +3398,7 @@ fn eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [V3; 3]) {
     let mut order = [0, 1, 2];
     order.sort_by(|&i, &j| a[i][i].total_cmp(&a[j][j]));
     let values = order.map(|i| a[i][i]);
-    let vectors =
-        order.map(|i| geom::unit([v[0][i], v[1][i], v[2][i]]).unwrap_or([0.0, 0.0, 1.0]));
+    let vectors = order.map(|i| geom::unit([v[0][i], v[1][i], v[2][i]]).unwrap_or([0.0, 0.0, 1.0]));
     (values, vectors)
 }
 
@@ -2781,26 +3490,17 @@ mod tests {
 
     /// Build a watertight triangulated 60 x 40 x 10 mm plate with two Ø8 mm through-holes.
     fn plate_with_two_holes_tris(circle_segs: usize) -> Vec<[V3; 3]> {
-        let (hx, hy, z0, z1) = (30.0_f64, 20.0_f64, 0.0_f64, 10.0_f64);
+        let (hy, z0, z1) = (20.0_f64, 0.0_f64, 10.0_f64);
         let r = 4.0_f64;
         let q = circle_segs / 4;
         assert!(q >= 3 && circle_segs == q * 4);
-
-        // Two symmetric 30 x 40 halves meeting along x = 0, each with one centred Ø8 hole.
-        // Every radial ray from the half's hole centre hits the half's outer rectangle cleanly,
-        // producing strictly non-overlapping, outward-oriented quads on top/bottom and matching
-        // vertices along the shared x = 0 seam and outer side walls.
-        let half_w = 15.0_f64; // half-width of one 30 x 40 half
-        let half_h = hy;
+        let half_w = 15.0_f64;
         let corner_ang = [
-            f64::atan2(-half_h, -half_w),
-            f64::atan2(-half_h, half_w),
-            f64::atan2(half_h, half_w),
-            f64::atan2(half_h, -half_w),
+            f64::atan2(-hy, -half_w),
+            f64::atan2(-hy, half_w),
+            f64::atan2(hy, half_w),
+            f64::atan2(hy, -half_w),
         ];
-
-        // Symmetric angle samples around a half-rectangle centre so left (+x side) and right
-        // (-x side) produce identical y coordinates along x = 0.
         let mut angles = Vec::with_capacity(circle_segs);
         for quad in 0..4 {
             let a0 = corner_ang[quad];
@@ -2812,7 +3512,6 @@ mod tests {
                 angles.push(a0 + (a1 - a0) * s as f64 / q as f64);
             }
         }
-
         let ray_to_box = |ang: f64| -> [f64; 2] {
             let (c, s) = (ang.cos(), ang.sin());
             let tx = if c.abs() > 1e-12 {
@@ -2821,14 +3520,13 @@ mod tests {
                 f64::INFINITY
             };
             let ty = if s.abs() > 1e-12 {
-                half_h / s.abs()
+                hy / s.abs()
             } else {
                 f64::INFINITY
             };
             let t = tx.min(ty);
             [c * t, s * t]
         };
-
         let mut tris = Vec::with_capacity(circle_segs * 12);
         for &cx in &[-15.0_f64, 15.0_f64] {
             let ring: Vec<[f64; 2]> = angles
@@ -2842,31 +3540,19 @@ mod tests {
                     [cx + b[0], b[1]]
                 })
                 .collect();
-
             for k in 0..circle_segs {
                 let k1 = (k + 1) % circle_segs;
-                let i0 = ring[k];
-                let i1 = ring[k1];
-                let o0 = outer[k];
-                let o1 = outer[k1];
-
-                // Top face (z1, normal +z): quad (i0, o0, o1, i1) is CCW.
+                let (i0, i1, o0, o1) = (ring[k], ring[k1], outer[k], outer[k1]);
                 tris.push([[i0[0], i0[1], z1], [o0[0], o0[1], z1], [o1[0], o1[1], z1]]);
                 tris.push([[i0[0], i0[1], z1], [o1[0], o1[1], z1], [i1[0], i1[1], z1]]);
-
-                // Bottom face (z0, normal -z): opposite winding.
                 tris.push([[i0[0], i0[1], z0], [o1[0], o1[1], z0], [o0[0], o0[1], z0]]);
                 tris.push([[i0[0], i0[1], z0], [i1[0], i1[1], z0], [o1[0], o1[1], z0]]);
-
-                // Bore wall (inward normal toward hole axis).
                 let bi0 = [i0[0], i0[1], z0];
                 let bi1 = [i1[0], i1[1], z0];
                 let ti1 = [i1[0], i1[1], z1];
                 let ti0 = [i0[0], i0[1], z1];
                 tris.push([bi0, ti1, bi1]);
                 tris.push([bi0, ti0, ti1]);
-
-                // Outer perimeter walls (skip the interior seam at x = 0 between the two halves).
                 let on_seam = o0[0].abs() < 1e-9 && o1[0].abs() < 1e-9;
                 if !on_seam {
                     let bo0 = [o0[0], o0[1], z0];
@@ -2878,7 +3564,74 @@ mod tests {
                 }
             }
         }
-        let _ = hx;
+        tris
+    }
+
+    /// Extrude a 2D closed CCW polygon `outer` (optional single CCW `inner` hole loop) along z0..z1.
+    /// When `inner` is `None`, caps are fans from `[0, 0]` (suitable for star-shaped profiles);
+    /// when `inner` is `Some`, `outer` and `inner` must have matching length and radial correspondence.
+    fn extrude_ring(
+        outer: &[[f64; 2]],
+        inner: Option<&[[f64; 2]]>,
+        z0: f64,
+        z1: f64,
+    ) -> Vec<[V3; 3]> {
+        let n = outer.len();
+        let mut tris = Vec::new();
+        for k in 0..n {
+            let k1 = (k + 1) % n;
+            let (o0, o1) = (outer[k], outer[k1]);
+            // Outer wall (outward)
+            tris.push([[o0[0], o0[1], z0], [o1[0], o1[1], z0], [o1[0], o1[1], z1]]);
+            tris.push([[o0[0], o0[1], z0], [o1[0], o1[1], z1], [o0[0], o0[1], z1]]);
+            if let Some(inn) = inner {
+                let (i0, i1) = (inn[k], inn[k1]);
+                // Top (+z)
+                tris.push([[i0[0], i0[1], z1], [o0[0], o0[1], z1], [o1[0], o1[1], z1]]);
+                tris.push([[i0[0], i0[1], z1], [o1[0], o1[1], z1], [i1[0], i1[1], z1]]);
+                // Bottom (-z)
+                tris.push([[i0[0], i0[1], z0], [o1[0], o1[1], z0], [o0[0], o0[1], z0]]);
+                tris.push([[i0[0], i0[1], z0], [i1[0], i1[1], z0], [o1[0], o1[1], z0]]);
+                // Inner bore wall (pointing inward)
+                tris.push([[i0[0], i0[1], z0], [i1[0], i1[1], z1], [i1[0], i1[1], z0]]);
+                tris.push([[i0[0], i0[1], z0], [i0[0], i0[1], z1], [i1[0], i1[1], z1]]);
+            } else {
+                tris.push([[0.0, 0.0, z1], [o0[0], o0[1], z1], [o1[0], o1[1], z1]]);
+                tris.push([[0.0, 0.0, z0], [o1[0], o1[1], z0], [o0[0], o0[1], z0]]);
+            }
+        }
+        tris
+    }
+
+    fn box_tris(lo: V3, hi: V3, inward: bool) -> Vec<[V3; 3]> {
+        let p = [
+            [lo[0], lo[1], lo[2]],
+            [hi[0], lo[1], lo[2]],
+            [hi[0], hi[1], lo[2]],
+            [lo[0], hi[1], lo[2]],
+            [lo[0], lo[1], hi[2]],
+            [hi[0], lo[1], hi[2]],
+            [hi[0], hi[1], hi[2]],
+            [lo[0], hi[1], hi[2]],
+        ];
+        let quads = [
+            [0, 3, 2, 1], // -z
+            [4, 5, 6, 7], // +z
+            [0, 1, 5, 4], // -y
+            [2, 3, 7, 6], // +y
+            [0, 4, 7, 3], // -x
+            [1, 2, 6, 5], // +x
+        ];
+        let mut tris = Vec::with_capacity(12);
+        for [a, b, c, d] in quads {
+            if inward {
+                tris.push([p[a], p[c], p[b]]);
+                tris.push([p[a], p[d], p[c]]);
+            } else {
+                tris.push([p[a], p[b], p[c]]);
+                tris.push([p[a], p[c], p[d]]);
+            }
+        }
         tris
     }
 
@@ -2921,7 +3674,6 @@ mod tests {
         assert_eq!(conv.part.faces.len(), 8);
         assert_eq!(conv.part.solids.len(), 1);
         assert!(conv.part.solid_is_geometrically_valid(0));
-        // Volume = 60*40*10 - 2 * pi * 4^2 * 10 = 24000 - 1005.3096 = 22994.6904 mm^3
         let (vol, _) = conv.part.solid_mass(0).unwrap();
         let expected = 60.0 * 40.0 * 10.0 - 2.0 * PI * 16.0 * 10.0;
         assert!(
@@ -2931,8 +3683,191 @@ mod tests {
     }
 
     #[test]
+    fn converts_corner_filleted_plate_and_obround_slot_with_tangent_transitions() {
+        // 1) Corner-filleted rectangular plate (60 x 40 x 10, R = 6 corner fillets).
+        let (hx, hy, rf, segs) = (30.0_f64, 20.0_f64, 6.0_f64, 12usize);
+        let centers = [
+            (hx - rf, -hy + rf, -FRAC_PI_2, 0.0),
+            (hx - rf, hy - rf, 0.0, FRAC_PI_2),
+            (-hx + rf, hy - rf, FRAC_PI_2, PI),
+            (-hx + rf, -hy + rf, PI, 1.5 * PI),
+        ];
+        let mut poly = Vec::new();
+        for (cx, cy, a0, a1) in centers {
+            for s in 0..=segs {
+                let a = a0 + (a1 - a0) * s as f64 / segs as f64;
+                poly.push([cx + rf * a.cos(), cy + rf * a.sin()]);
+            }
+        }
+        let tris = extrude_ring(&poly, None, 0.0, 10.0);
+        let conv = triangles_to_part(&tris);
+        assert!(
+            conv.converted,
+            "filleted plate warnings: {:?}",
+            conv.warnings
+        );
+        assert_eq!(conv.plane_count, 6, "top, bottom + 4 flat outer walls");
+        assert_eq!(conv.cylinder_count, 4, "4 tangent corner fillet cylinders");
+        assert!(conv.part.solid_is_geometrically_valid(0));
+
+        // 2) Rectangular plate with a centred obround through-slot (length 24, width 8 -> R = 4).
+        let (sr, sh) = (4.0_f64, 8.0_f64); // slot centres at x = ±8
+        let mut slot = Vec::new();
+        // Right semicircle (-pi/2 .. +pi/2)
+        for s in 0..=16 {
+            let a = -FRAC_PI_2 + PI * s as f64 / 16.0;
+            slot.push([sh + sr * a.cos(), sr * a.sin()]);
+        }
+        // Left semicircle (+pi/2 .. 3pi/2)
+        for s in 0..=16 {
+            let a = FRAC_PI_2 + PI * s as f64 / 16.0;
+            slot.push([-sh + sr * a.cos(), sr * a.sin()]);
+        }
+        // Project each slot point radially onto outer 60 x 40 rectangle.
+        let outer: Vec<[f64; 2]> = slot
+            .iter()
+            .map(|&[x, y]| {
+                let tx = if x.abs() > 1e-12 {
+                    hx / x.abs()
+                } else {
+                    f64::INFINITY
+                };
+                let ty = if y.abs() > 1e-12 {
+                    hy / y.abs()
+                } else {
+                    f64::INFINITY
+                };
+                let t = tx.min(ty);
+                [x * t, y * t]
+            })
+            .collect();
+        let slot_tris = extrude_ring(&outer, Some(&slot), 0.0, 10.0);
+        let conv_slot = triangles_to_part(&slot_tris);
+        assert!(
+            conv_slot.converted,
+            "obround slot warnings: {:?}",
+            conv_slot.warnings
+        );
+        assert_eq!(conv_slot.plane_count, 8, "6 box planes + 2 flat slot walls");
+        assert_eq!(
+            conv_slot.cylinder_count, 2,
+            "2 tangent semicircular slot ends"
+        );
+        assert!(conv_slot.part.solid_is_geometrically_valid(0));
+    }
+
+    #[test]
+    fn converts_pointed_drill_cone_with_apex_vertex_loop_and_enclosed_void_on_parent_solid() {
+        // 1) Cylinder with a 118-degree pointed cone bottom (drill-point blind hole cavity).
+        let (r, segs, z_top, z_cyl_bot) = (4.0_f64, 32usize, 10.0_f64, 4.0_f64);
+        let half_angle = 59.0_f64.to_radians();
+        let z_apex = z_cyl_bot - r / half_angle.tan();
+        let (hx, hy, z0) = (15.0_f64, 15.0_f64, 0.0_f64);
+        let mut tris = Vec::new();
+        let angles: Vec<f64> = (0..segs).map(|k| TAU * k as f64 / segs as f64).collect();
+        let ring: Vec<[f64; 2]> = angles.iter().map(|&a| [r * a.cos(), r * a.sin()]).collect();
+        let outer: Vec<[f64; 2]> = angles
+            .iter()
+            .map(|&a| {
+                let (c, s) = (a.cos(), a.sin());
+                let t = (if c.abs() > 1e-12 {
+                    hx / c.abs()
+                } else {
+                    f64::INFINITY
+                })
+                .min(if s.abs() > 1e-12 {
+                    hy / s.abs()
+                } else {
+                    f64::INFINITY
+                });
+                [c * t, s * t]
+            })
+            .collect();
+        for k in 0..segs {
+            let k1 = (k + 1) % segs;
+            let (i0, i1, o0, o1) = (ring[k], ring[k1], outer[k], outer[k1]);
+            // Top with hole
+            tris.push([
+                [i0[0], i0[1], z_top],
+                [o0[0], o0[1], z_top],
+                [o1[0], o1[1], z_top],
+            ]);
+            tris.push([
+                [i0[0], i0[1], z_top],
+                [o1[0], o1[1], z_top],
+                [i1[0], i1[1], z_top],
+            ]);
+            // Solid flat bottom at z0
+            tris.push([[0.0, 0.0, z0], [o1[0], o1[1], z0], [o0[0], o0[1], z0]]);
+            // Outer side wall
+            tris.push([
+                [o0[0], o0[1], z0],
+                [o1[0], o1[1], z0],
+                [o1[0], o1[1], z_top],
+            ]);
+            tris.push([
+                [o0[0], o0[1], z0],
+                [o1[0], o1[1], z_top],
+                [o0[0], o0[1], z_top],
+            ]);
+            // Bore wall (inward)
+            tris.push([
+                [i0[0], i0[1], z_cyl_bot],
+                [i1[0], i1[1], z_top],
+                [i1[0], i1[1], z_cyl_bot],
+            ]);
+            tris.push([
+                [i0[0], i0[1], z_cyl_bot],
+                [i0[0], i0[1], z_top],
+                [i1[0], i1[1], z_top],
+            ]);
+            // 118-degree pointed cone bottom (outward of solid points UP into hole, matching
+            // opposite directed edge i0 -> i1 against the bore's i1 -> i0).
+            tris.push([
+                [0.0, 0.0, z_apex],
+                [i0[0], i0[1], z_cyl_bot],
+                [i1[0], i1[1], z_cyl_bot],
+            ]);
+        }
+        let conv = triangles_to_part(&tris);
+        assert!(conv.converted, "drill-point warnings: {:?}", conv.warnings);
+        assert_eq!(conv.cone_count, 1);
+        assert_eq!(conv.cylinder_count, 1);
+        assert!(conv.part.solid_is_geometrically_valid(0));
+        let cone_face = conv
+            .part
+            .faces
+            .iter()
+            .find(|f| matches!(f.surface, Surface::Cone { .. }))
+            .expect("cone face");
+        assert!(
+            cone_face.loops.iter().any(|lp| lp.vertex.is_some()),
+            "pointed cone must carry apex VERTEX_LOOP"
+        );
+
+        // 2) Hollow box with enclosed interior void cavity -> 1 solid with 1 declared void shell.
+        let mut hollow = box_tris([-20.0, -20.0, 0.0], [20.0, 20.0, 20.0], false);
+        hollow.extend(box_tris([-8.0, -8.0, 5.0], [8.0, 8.0, 15.0], true));
+        let conv_void = triangles_to_part(&hollow);
+        assert!(
+            conv_void.converted,
+            "hollow void warnings: {:?}",
+            conv_void.warnings
+        );
+        assert_eq!(conv_void.part.solids.len(), 1);
+        assert_eq!(conv_void.part.declared_void_shells(0), 1);
+        assert_eq!(conv_void.part.shell_count(0), 2);
+        assert!(conv_void.part.solid_is_geometrically_valid(0));
+        let (vol, _) = conv_void.part.solid_mass(0).unwrap();
+        let expected_vol = 40.0 * 40.0 * 20.0 - 16.0 * 16.0 * 10.0;
+        assert!(
+            (vol - expected_vol).abs() < 1.0,
+            "vol={vol} vs {expected_vol}"
+        );
+    }
+
+    #[test]
     fn converts_50k_triangle_plate_with_holes_fast() {
-        // 6400 segments/hole * 4 tris/seg * 2 holes = 51,200+ triangles.
         let tris = plate_with_two_holes_tris(6400);
         assert!(tris.len() >= 50_000, "got {} tris", tris.len());
         let start = std::time::Instant::now();
@@ -2950,7 +3885,6 @@ mod tests {
 
     #[test]
     fn refuses_freeform_uv_sphere_cleanly_and_fast_at_50k_triangles() {
-        // 160 * 160 * 2 ≈ 50,880 triangles.
         let tris = uv_sphere_tris(160, 160, 20.0);
         assert!(tris.len() >= 50_000, "got {} tris", tris.len());
         let start = std::time::Instant::now();
@@ -2968,7 +3902,6 @@ mod tests {
     #[test]
     fn stl_binary_and_ascii_roundtrip_and_limit_enforcement() {
         let tris = plate_with_two_holes_tris(32);
-        // Encode binary STL.
         let mut bin = vec![0u8; 84 + tris.len() * 50];
         bin[..10].copy_from_slice(b"binary stl");
         bin[80..84].copy_from_slice(&(tris.len() as u32).to_le_bytes());
@@ -2984,7 +3917,6 @@ mod tests {
         let parsed_bin = read_stl(&bin).unwrap();
         assert_eq!(parsed_bin.len(), tris.len());
 
-        // Enforce triangle limit cleanly with actual count & limit.
         let err = read_stl_with_limit(&bin, 10).unwrap_err();
         assert_eq!(
             err,
@@ -2994,7 +3926,6 @@ mod tests {
             }
         );
 
-        // Encode ASCII STL.
         let mut ascii = String::from("solid plate\n");
         for tri in &tris {
             ascii.push_str("  facet normal 0 0 1\n    outer loop\n");
