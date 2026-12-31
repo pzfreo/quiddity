@@ -1535,13 +1535,20 @@ fn contour(
     // one of them. What lies beyond the edges is searched as well, round the whole turn (#999).
     if let Surface::Sphere { radius, .. } = part.faces[face].surface {
         let pole = 0.5 * PI;
+        // The whole turn starts at no particular angle: an outline along the meridian it starts at
+        // would be found at its end again.
+        let start = u0 + 0.734_5;
+        // An edge this close to a pole is led along the pole ([`Surface::singular_v`]), and the
+        // region between them says nothing about the face.
+        let near = 0.02;
         let beyond: Vec<_> = [
-            (u0, u0 + TAU, -pole, v0),
-            (u0, u0 + TAU, v1, pole),
-            (u1, u0 + TAU, v0, v1),
+            (start, start + TAU, -pole, v0, near),
+            (start, start + TAU, v1, pole, near),
+            (u1, u0 + TAU, v0, v1, 1e-9),
         ]
         .into_iter()
-        .filter(|&(a, b, c, d)| b - a > 1e-9 && d - c > 1e-9)
+        .filter(|&(a, b, c, d, least)| b - a > 1e-9 && d - c > least)
+        .map(|(a, b, c, d, _)| (a, b, c, d))
         .collect();
         if !beyond.is_empty() && ball_has_its_area(part, face, radius) {
             for range in beyond {

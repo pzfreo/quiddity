@@ -33,7 +33,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Not covered:** only one nearest place is still sought. Where a curved spline face has several, such as on both sides of a hollow, its distance can still be far too large, without a warning (#876). So can it beside a point where the surface closes up, on an offset face far from the origin, and where a face reaches less than 1% of a turn past its surface's end. A face that is read in the wrong place gives wrong distances as before.
 
 - **haecceity: a side of a ball's outline could be missing in drawings (For #999).** If you draw a ball knob, or a ball with a flat, that Open CASCADE or a program built on it wrote, a part of the ball's outline could be missing, without a warning: up to more than a third of it. It happened where the ball's own axis lies across the stem or flat or askew to it, and the file has no edge from pole to pole. Now the outline is looked for on the whole ball. Pins, cones, rings and whole balls had their full width before.
-  - **Not covered:** a ball with a flat, more than half a ball, that is bounded by one circle alone can still be read in the wrong place (#933). Its drawing stays as it was.
+  - **Not covered:** a ball's face without a full edge from pole to pole can still be read as the piece that was cut away (#933): one bounded by circles alone, such as a bead with a bore, and some balls with a flat and a bore as Open CASCADE writes them. Their drawings stay as they were, with false lines. Small gaps in a ball's outline can remain, up to a few hundredths of its radius.
 
 ## 0.7.7 (2026-12-30)
 
