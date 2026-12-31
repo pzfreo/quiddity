@@ -7,6 +7,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 ## Unreleased
 
 - **A square notch cut in from an edge is found whatever its proportions (For #970).** Cut down from a face and open to one side, it was found only if it was at least as long as it is wide, one way or the other. A shorter one gave step levels and no cut, so a drawing couldn't size or place it.
+  - **Also found now:** such a notch of any length that opens in a face lying further in than the part's outermost one, such as in the floor of a step. The blind slot rule only takes one in the outermost face.
   - **What you get:** one record in `edge_open_prismatic_recesses`, and one in `section_recesses`. Such a notch can be read from two sides; it is given with the smaller depth, at equal depths as open in the larger face. A notch that was a `rectangular_blind_slots` record before still is.
   - **Dimension plan:** the same dimensions as before, under the same names. The notch's own depth, width and length aren't planned yet; it is listed as deferred, as slots are.
   - **Step levels:** one or more of the notch's `step_levels` are no longer published. Its floor stays one. So does a wall that lies across the part's own main direction, because levels along that direction always stay. In a 60 x 40 x 20 block with the notch in its long side, both side walls stay and the back wall goes.
