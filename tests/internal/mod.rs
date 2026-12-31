@@ -40,6 +40,8 @@ mod mfinstseg;
 mod modelled_threads;
 #[path = "multi_axis_levels.rs"]
 mod multi_axis_levels;
+#[path = "open_notches.rs"]
+mod open_notches;
 #[path = "outer_profiles.rs"]
 mod outer_profiles;
 #[path = "pads.rs"]
