@@ -6,19 +6,26 @@
 //! opening). The walls rise from the floor to one common mouth face, carry no holes or branches,
 //! and the first and last are not parallel. The floor is proved by volume probes. The section is
 //! the walls' chain of corners on the floor, with the opening between its loose ends.
+//!
+//! A square notch, three walls at right angles along the principal axes, has parallel end walls and
+//! is taken too (#970). It is open on two sides and can be read from either. It is published once:
+//! with the smaller depth, at equal depths from the larger face. One that is a rectangular blind slot
+//! or a pocket is left to that family.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 
 use super::Context;
 use super::edge_open::{SPAN_EPS, dist2, floor_proof, mouths, principal_plane};
 use super::evidence::{self, EvidenceError, Occurrence, common_valid_solid};
-use super::graph::{is_planar, normal, ordered_chain, shared_occurrences, span};
+use super::graph::{common_neighbours, is_planar, normal, ordered_chain, shared_occurrences, span};
 use super::placed::{Grid, Placed};
 use super::policy::AXIS_ZERO_COS;
+use super::rectangular_blind_slots;
 use crate::kernel::brep::{Arc, Part};
-use crate::kernel::geom::Curve;
+use crate::kernel::geom::{Curve, V3};
 use crate::kernel::py;
 
 const AXES: [char; 3] = ['x', 'y', 'z'];
@@ -40,6 +47,9 @@ pub struct OpenSectionOpening {
 pub struct OpenPolygonalSection {
     pub wall_chain: Vec<Placed<Point>>,
     pub opening: OpenSectionOpening,
+    /// Whether it is a square notch: three walls, each at a right angle to the next (#970).
+    #[serde(skip)]
+    pub(crate) square: bool,
 }
 
 impl OpenPolygonalSection {
@@ -267,6 +277,7 @@ fn section_from_walls(
     Some(OpenPolygonalSection {
         wall_chain: placed,
         opening,
+        square: false,
     })
 }
 
@@ -292,9 +303,77 @@ pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<EdgeOpenPrismaticRecess>> {
     let mut found: Vec<Occurrence<EdgeOpenPrismaticRecess>> = (0..ctx.part.faces.len())
         .filter_map(|floor| one_floor(ctx, floor))
         .collect();
+    if found.iter().any(|o| o.record.section.square) {
+        let faces = |defining: &[usize], context: &[usize]| -> BTreeSet<usize> {
+            defining.iter().chain(context).copied().collect()
+        };
+        let slots: Vec<_> = rectangular_blind_slots::discover(ctx)
+            .iter()
+            .map(|o| faces(&o.defining, &o.context))
+            .collect();
+        found.retain(|o| {
+            let own = faces(&o.defining, &o.context);
+            !o.record.section.square || !slots.iter().any(|slot| own.is_subset(slot))
+        });
+    }
     found.sort_by(|a, b| a.record.order(&b.record));
     found
 }
+}
+
+/// [`discover`] without the square notches that one of the pockets has already: the *walls* that define
+/// it are the notch's too.
+pub(super) fn beside_pockets(
+    ctx: &Context<'_>,
+    walls: &[Vec<usize>],
+) -> Vec<Occurrence<EdgeOpenPrismaticRecess>> {
+    let mut found = discover(ctx);
+    found.retain(|o| {
+        let own = |f: &usize| o.defining.contains(f) || o.context.contains(f);
+        !o.record.section.square
+            || !walls
+                .iter()
+                .any(|pocket| !pocket.is_empty() && pocket.iter().all(own))
+    });
+    found
+}
+
+/// Two depths of a notch this close are one: half the resolution of a drawing. A file's few decimals
+/// must not choose between them. Not a round number: at one that is drawn, the two readings of a notch
+/// could part over their last digits.
+const SAME_DEPTH: f64 = 0.005_000_3;
+
+/// Whether a square notch is to be read from this *mouth*, not from its other open side. It is as
+/// long as its side walls run on the *floor*; read from there, that is its depth. Judged on the notch
+/// itself, whether or not the other reading would pass every check.
+fn read_from_the_right_side(
+    part: &Part,
+    [first, back, last]: [usize; 3],
+    floor: usize,
+    (axis, mouth, depth): (usize, usize, f64),
+) -> bool {
+    let run = |side: usize| shared_segment(part, floor, side, axis).map(|(a, b)| dist2(a, b));
+    let (Some(a), Some(b)) = (run(first), run(last)) else {
+        return true;
+    };
+    // The face at the other open side meets both side walls and the floor.
+    let others: Vec<usize> = common_neighbours(part, &[first, floor, last])
+        .into_iter()
+        .filter(|&f| f != back && f != mouth && is_planar(part, f))
+        .collect();
+    let &[other] = others.as_slice() else {
+        return true;
+    };
+    if (a - b).abs() > SAME_DEPTH || (a.min(b) - depth).abs() > SAME_DEPTH {
+        return (a - b).abs() > SAME_DEPTH || depth < a.min(b);
+    }
+    let area = |f: usize| part.face_mass(f).map_or(0.0, |m| m[0].abs());
+    let (here, there) = (area(mouth), area(other));
+    if (here - there).abs() > 1e-3 * here.max(there) {
+        return here > there;
+    }
+    // The two can't be told apart by the part: the first axis.
+    normal(part, back).is_none_or(|n| (0..axis).all(|k| n[k].abs() < 0.5))
 }
 
 fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenPrismaticRecess>> {
@@ -356,16 +435,30 @@ fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenPrism
         normal(part, ordered[0])?,
         normal(part, *ordered.last().expect("three walls"))?,
     );
-    let alignment = py::sum((0..3).map(|i| first_normal[i] * last_normal[i])).abs();
-    if py::isclose(alignment, 1.0, 0.0, 1e-9)
-        || !complete_wall_boundaries(part, floor, &ordered, mouth, &exterior)
-    {
+    let along = |a: V3, b: V3| py::sum((0..3).map(|i| a[i] * b[i])).abs();
+    let parallel = py::isclose(along(first_normal, last_normal), 1.0, 0.0, 1e-9);
+    let square = parallel
+        && ordered.len() == 3
+        && along(first_normal, normal(part, ordered[1])?) <= AXIS_ZERO_COS
+        && first_normal.iter().any(|c| c.abs() >= 1.0 - AXIS_ZERO_COS);
+    if (parallel && !square) || !complete_wall_boundaries(part, floor, &ordered, mouth, &exterior) {
         return None;
     }
     let mut members = ordered.clone();
     members.push(floor);
     let owner = common_valid_solid(part, &members)?;
-    let section = section_from_walls(part, floor, &ordered, axis)?;
+    let mut section = section_from_walls(part, floor, &ordered, axis)?;
+    section.square = square;
+    if let (true, &[first, back, last]) = (square, ordered.as_slice())
+        && !read_from_the_right_side(
+            part,
+            [first, back, last],
+            floor,
+            (axis, mouth, (mouth_at - floor_at).abs()),
+        )
+    {
+        return None;
+    }
     if !floor_proof(ctx, owner, floor, axis, floor_at, mouth_at) {
         return None;
     }
