@@ -26,6 +26,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **haecceity: a box could be too small beside the seam of a closed surface (For #951).** The search for a face's furthest point stopped at the end of its surface's parameters, also where the surface closes on itself and the face goes on. `Part::bounds`, `solid_bounds` and `face_bounds` could then be short on that side, without a warning: by 0.047 mm on one side of half a lemon-shaped body. Only turned and spline faces can be affected.
 
+- **haecceity: distances to a closed spline face could be too large beside its seam (For #994).** The search for the nearest place stopped where the surface's parameters end, also where the surface closes on itself and goes on. `FaceProbe::distance` was then too large in a strip beside that line, without a warning, also for points on the face itself.
+  - **How much:** it grows with the part. On two made-up shapes up to 0.05 mm at a radius of about 1 mm, 0.3 mm at 10 mm and 3 mm at 100 mm. In our own test files up to 6.6 mm.
+  - **Now** the search goes on across the seam. On 766,332 places that lie on closed faces of our test files the distance was too large at 61,176 and is at 2,670 now, on 19 faces. The seven of them we looked at have other causes. Of 690,576 distances to points round curved faces 16 changed, all to smaller ones.
+  - **What else it changes:** a PMI target point beside a seam, which was on no face, is found on its face. Patterns of curved faces and the comparison of congruent parts measure with it too.
+  - **Not covered:** only one nearest place is still sought. Where a curved spline face has several, such as on both sides of a hollow, its distance can still be far too large, without a warning (#876). So can it beside a point where the surface closes up, on an offset face far from the origin, and where a face reaches less than 1% of a turn past its surface's end. A face that is read in the wrong place gives wrong distances as before.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

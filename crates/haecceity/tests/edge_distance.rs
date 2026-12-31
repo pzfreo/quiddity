@@ -186,3 +186,32 @@ fn a_face_is_measured_to_its_nearest_edge_beside_a_corner() {
     }
     assert!(probed >= 36, "{probed}");
 }
+
+/// Beside the line where a closed surface's parameters end and begin again, a place on the face is
+/// 0 from it. The search for the nearest place stopped at that line (#994).
+#[test]
+fn a_closed_face_is_measured_across_the_end_of_its_parameters() {
+    for name in ["closed_tube.step", "turned_bulb.step"] {
+        let file = Path::new("tests/fixtures").join(name);
+        let part = read_step_file(&file).unwrap();
+        let closed =
+            |face: &haecceity::brep::Face| matches!(face.surface, Surface::Freeform { .. });
+        let face = part.faces.iter().position(closed).unwrap();
+        let Surface::Freeform { surface, .. } = &part.faces[face].surface else {
+            unreachable!();
+        };
+        let (u0, u1, v0, v1) = surface.domain();
+        assert!(geom::dist(surface.value(u0, v0), surface.value(u1, v0)) < 1e-9);
+        let probe = FaceProbe::new(&part, face);
+        for k in 0..40 {
+            let v = v0 + (v1 - v0) * (f64::from(k) + 0.5) / 40.0;
+            for beside in [0.0005, 0.002, 0.004, 0.006, 0.008, 0.02] {
+                for u in [beside, 1.0 - beside] {
+                    let on = surface.value(u0 + (u1 - u0) * u, v);
+                    let found = probe.distance(on);
+                    assert!(found < 1e-9, "{name}: {found} at {u}, {v}");
+                }
+            }
+        }
+    }
+}
