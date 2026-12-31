@@ -690,16 +690,20 @@ impl Part {
         };
         let edges = || f.loops.iter().flat_map(|lp| &lp.edges);
         if edges().next().is_none()
+            || loops.len() != f.loops.len()
             || edges().any(|&(e, _)| edges().filter(|&&(other, _)| other == e).count() > 1)
         {
             return false;
         }
         let inside = share_of_ball(loops);
         let other = |right: f64| (inside - right).abs() > (1.0 - inside - right).abs();
-        // First without the area, which costs far more: the outline's own, with its direction.
+        // First without the area, which costs far more: the outline's own, with its direction. A
+        // point at a pole, a loop without an edge, has none.
         let round: f64 = loops
             .iter()
-            .flat_map(|lp| lp.points.windows(2))
+            .zip(&f.loops)
+            .filter(|(_, own)| !own.edges.is_empty())
+            .flat_map(|(lp, _)| lp.points.windows(2))
             .map(|w| (w[1].0 - w[0].0) * 0.5 * (w[0].1.sin() + w[1].1.sin()))
             .sum();
         let left = -round / (2.0 * TAU);
