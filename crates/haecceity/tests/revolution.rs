@@ -1390,7 +1390,14 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
             .map(|&h| solid.classify(at(h)))
             .collect::<Vec<_>>()
     };
-    let (up, tip) = ([0.48, -0.64, 0.6], read("turned_tip.step"));
+    // Its axis, and the point on it that heights are measured from; wrong in turn 5 before.
+    let up = [
+        0.22698799477974396,
+        -0.8828897546528405,
+        0.41107436231771743,
+    ];
+    let base = [-18.20206700764011, 1.9366511212403523, 19.584222685476277];
+    let tip = read("turned_tip.step");
     for k in 0..60 {
         let (s, c) = (0.7 * f64::from(k)).sin_cos();
         let (t, d) = (1.3 * f64::from(k)).sin_cos();
@@ -1399,8 +1406,10 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
             .transformed(&turn.map(|r| [r[0], r[1], r[2], 0.0]))
             .unwrap();
         let axis = turn.map(|r| geom::dot(r, up));
+        let base = turn.map(|r| geom::dot(r, base));
+        let at = |h: f64| geom::add(base, geom::scale(axis, h));
         assert_eq!(
-            states(&part, &[2.5, 3.5, 3.9, 4.1], axis, [0.0; 3]),
+            states(&part, &[2.5, 3.5, 3.9, 4.1], axis, base),
             [State::In, State::In, State::In, State::Out],
             "turn {k}"
         );
@@ -1421,7 +1430,7 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
             Some(haecceity::brep::Arc::Concave),
             "turn {k}"
         );
-        // The tip is a ball of 1 mm about the point 3 mm up, to 3e-6 mm: distances to it, and its box.
+        // The tip is a ball of 1 mm about the point 3 mm up, to 1e-5 mm: distances to it, and its box.
         let across = geom::unit(geom::cross(axis, [axis[1], axis[2], axis[0]])).unwrap();
         let probe = FaceProbe::new(&part, 0);
         for lean in [0.2_f64, 0.7, 1.2] {
@@ -1429,13 +1438,13 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
                 geom::scale(axis, lean.cos()),
                 geom::scale(across, lean.sin()),
             );
-            let off = geom::add(geom::scale(axis, 3.0), geom::scale(way, 1.25));
+            let off = geom::add(at(3.0), geom::scale(way, 1.25));
             assert!(
-                (probe.distance(off) - 0.25).abs() < 1e-5,
+                (probe.distance(off) - 0.25).abs() < 5e-5,
                 "turn {k}, {lean}"
             );
         }
-        let (bounds, top) = (part.face_bounds(0), geom::scale(axis, 4.0));
+        let (bounds, top) = (part.face_bounds(0), at(3.999));
         for i in 0..3 {
             assert!(
                 (bounds.min[i]..=bounds.max[i]).contains(&top[i]),

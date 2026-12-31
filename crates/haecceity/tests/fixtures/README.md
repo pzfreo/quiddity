@@ -757,6 +757,6 @@ turned round an axis it doesn't meet, about 25 mm high.
 `turned_tip.step`, `turned_tip_six_decimals.step`, `turned_lens_six_decimals.step`,
 `turned_lobe_six_decimals.step` and `drilled_lens.step.gz`: original STEP fixtures under Apache-2.0,
 made by scripts for #983, the last one with Open CASCADE. Their profile runs from its axis back to it.
-The tips are cones with a rounded end whose arc is centred 0.000003 and 0.00001 mm off the axis; the
+The tips are cones with a rounded end whose arc is centred 0.00001 mm off the axis; the
 lens is that arc alone; the lobe is one of the two parts of a profile that touches its axis in between;
 the drilled lens has a hole through its seam.
