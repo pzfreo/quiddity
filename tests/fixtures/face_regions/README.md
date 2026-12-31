@@ -9,5 +9,9 @@ connected; some systems still write faces that share a plane as one.
   through. The block's rim and the post's rim are one face with four loops.
 - `open_pocket_with_post_apart` is the same shape with the two rims as two faces.
 - `comb_three_teeth_as_one_face` is the comb with the ends of three teeth at one side as one face.
+- `blind_hole_level_with_step` is a 70 x 34 x 22 mm block with a step at 12 mm and a flat blind hole,
+  9 mm across, from the top down to the step's level. The step and the hole's floor are one face, with
+  datum A on it; datum B is on the hole's wall. `blind_hole_level_with_step_apart` has them as two
+  faces, with datum A on the step alone.
 
 The tests are in `src/regions.rs`.

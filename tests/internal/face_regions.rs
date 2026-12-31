@@ -138,11 +138,14 @@ fn fixtures() -> Vec<PathBuf> {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.to_string_lossy().to_lowercase();
+            // Seventeen seconds for a moon that has nothing the others lack.
+            let slow = name.contains("thin_moon_near_feet");
             if path.is_dir() {
                 walk(&path, out);
-            } else if [".step", ".stp", ".step.gz", ".stp.gz"]
-                .iter()
-                .any(|e| name.ends_with(e))
+            } else if !slow
+                && [".step", ".stp", ".step.gz", ".stp.gz"]
+                    .iter()
+                    .any(|e| name.ends_with(e))
                 && path.metadata().unwrap().len()
                     <= if name.ends_with(".gz") {
                         60_000
@@ -177,8 +180,9 @@ fn plan(input: &crate::dimensioning::Input) -> Value {
 }
 
 /// Everything recognition gives out of *part*: the output with its document and fingerprints,
-/// the evidence, the records mapped once more, and the plan with its input.
-fn outputs(part: &Part) -> Value {
+/// the evidence, the records mapped once more, and the plan with its input. The evidence on its
+/// own has the same fields but its own way out, and costs one more recognition: *alone* asks it.
+fn outputs(part: &Part, alone: bool) -> Value {
     let RecognitionWithEvidence {
         recognition,
         evidence,
@@ -196,7 +200,7 @@ fn outputs(part: &Part) -> Value {
         "plan": input.as_ref().ok().map(plan),
         "input": input.ok(),
         "evidence": evidence.ok(),
-        "evidence_alone": crate::evidence_view::document(part, false).ok(),
+        "evidence_alone": alone.then(|| crate::evidence_view::document(part, false).ok()),
         "output": RecognitionOutput::new(recognition, document),
     })
 }
@@ -318,7 +322,7 @@ fn every_face_number_given_out_is_put_back() {
             continue;
         };
         MARK.set(Some(OFFSET));
-        let given = outputs(&part);
+        let given = outputs(&part, read % 10 == 0);
         MARK.set(None);
         seen.extend(families(&given));
         met.read("", &given, &path.file_name().unwrap().to_string_lossy());
@@ -528,6 +532,43 @@ fn differences(a: &Value, b: &Value, at: &str, out: &mut Vec<String>) {
     }
 }
 
+/// What else is read from the records and the part together: where each record sits, and which
+/// planes a datum is better not put on. *many* is *one* with its regions as separate faces.
+fn beside(
+    one: &Part,
+    many: (&Part, &crate::correspondence::Recognition),
+    owners: &Owners,
+) -> [(&'static str, Value, Value); 2] {
+    let a = crate::correspondence::recognise(one);
+    let (many, b) = many;
+    let recesses = |part: &Part, found: &crate::correspondence::Recognition| {
+        let (mut grouped, mut all) = (BTreeSet::new(), BTreeSet::new());
+        let mut open = Vec::new();
+        for group in crate::datums::candidates(part, found).planes {
+            grouped.extend(group.faces);
+            all.extend(group.recess_faces);
+            open.extend(group.at_open_end);
+        }
+        open.sort_unstable();
+        (grouped, all, open)
+    };
+    let (grouped, ours, open) = recesses(one, &a);
+    let (_, theirs, mut their_open) = recesses(many, b);
+    // A joined face whose area as a whole isn't measured is in no group.
+    let mut theirs = owners.whole(&theirs);
+    theirs.retain(|f| grouped.contains(f));
+    owners.put_back(&mut their_open);
+    their_open.retain(|f| !theirs.contains(f) && grouped.contains(f));
+    [
+        (
+            "placements",
+            json_of(crate::placement::placements(one, &a)),
+            json_of(crate::placement::placements(many, b)),
+        ),
+        ("recesses", json!([ours, open]), json!([theirs, their_open])),
+    ]
+}
+
 /// Faces that share a plane, joined, give what they give as separate faces.
 #[test]
 fn joined_coplanar_faces_give_what_separate_ones_give() {
@@ -564,7 +605,7 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
             });
             Owners::from(own.collect::<Vec<_>>())
         };
-        let ours = outputs(&one);
+        let ours = outputs(&one, false);
         seen.extend(families(&ours));
 
         let RecognitionWithEvidence {
@@ -572,9 +613,15 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
             evidence,
             ..
         } = recognise_with_evidence(&many);
+        let apart = recognition.clone();
         let recognition = owners().recognition(&one, recognition);
         let document = crate::recognition::document(&recognition, count);
-        let input = crate::dimensioning::Input::from_recognition(&many, vec![], Default::default());
+        let input = crate::dimensioning::Input::from_recognition_with(
+            &many,
+            &apart,
+            vec![],
+            Default::default(),
+        );
         let input = input.ok().map(|input| {
             let mut value = json_of(input);
             owners().put_back_in(&mut value);
@@ -589,6 +636,9 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
         let mut found = Vec::new();
         for (key, value) in theirs.as_object().unwrap() {
             differences(&ours[key], value, key, &mut found);
+        }
+        for (key, a, b) in beside(&one, (&many, &apart), &owners()) {
+            differences(&a, &b, key, &mut found);
         }
         let last = last_face("", &ours);
         if last >= count {

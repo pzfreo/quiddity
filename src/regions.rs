@@ -4,7 +4,7 @@
 //! on the copy, and everything it gives out is put back to the file's own face numbers here,
 //! each once in its list. The part as read is not changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -137,6 +137,15 @@ impl Owners {
         self.0.get(face).copied().unwrap_or(face)
     }
 
+    /// The file's faces whose every region is in *faces*.
+    pub fn whole(&self, faces: &BTreeSet<usize>) -> BTreeSet<usize> {
+        let mut own: BTreeSet<usize> = faces.iter().map(|&f| self.of(f)).collect();
+        for region in (0..self.len()).filter(|f| !faces.contains(f)) {
+            own.remove(&self.of(region));
+        }
+        own
+    }
+
     /// The file's numbers for *faces*, each once; an ascending list stays ascending.
     pub fn put_back(&self, faces: &mut Vec<usize>) {
         let ascending = faces.is_sorted();
@@ -146,7 +155,7 @@ impl Owners {
         if ascending {
             faces.sort_unstable();
         }
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
         faces.retain(|&f| seen.insert(f));
     }
 
@@ -553,6 +562,37 @@ mod tests {
             assert!((area - exact).abs() < 1e-9, "{area} for {exact}");
         }
         assert!(cut.solid_is_geometrically_valid(0) && !one.solid_is_geometrically_valid(0));
+    }
+
+    /// The step and the blind hole's floor are one face, and datum A is on it: that says nothing
+    /// of the hole. Datum B on its wall does.
+    #[test]
+    fn pmi_on_a_face_is_not_on_each_of_its_regions() {
+        let located = |name: &str| {
+            let text = step(name);
+            let part = crate::read_step(text.as_bytes()).unwrap();
+            let defs = crate::kernel::step::read_part_definitions(text.as_bytes()).unwrap();
+            let doc = crate::kernel::p21::Document::parse(text.into_bytes()).unwrap();
+            let pmi = crate::kernel::pmi::read(&doc, &defs)
+                .unwrap()
+                .parts
+                .remove(0);
+            assert_eq!(pmi.datums.len(), 2);
+            let found = crate::correspondence::recognise(&part);
+            assert_eq!(found.features.working().holes.len(), 1);
+            let found = crate::dimensioning::located(&part, &found, &pmi);
+            found
+                .into_iter()
+                .map(|l| (l.direction, l.by))
+                .collect::<Vec<_>>()
+        };
+        let one = located("face_regions/blind_hole_level_with_step.step.gz");
+        let apart = located("face_regions/blind_hole_level_with_step_apart.step.gz");
+        assert_eq!(
+            one,
+            [(None, vec![crate::dimensioning::LocatedBy::Datum(1)])]
+        );
+        assert_eq!(one, apart);
     }
 
     #[test]

@@ -128,7 +128,10 @@ pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
             .into_iter()
             .filter(|r| !r.is_refusal())
             .collect();
-    let ends = Recesses::of(part, &records, &flats, &rounds);
+    let ends = match &recognition.features.owners {
+        None => Recesses::of(part, &records, &flats, &rounds),
+        Some(owners) => Recesses::of_regions(part, owners),
+    };
     let axes = axis_groups(&rounds, |_| true);
     let turned = turned(&records, &flats, &rounds).map(|(axis, ids)| Turned {
         origin: axis.foot(),
@@ -341,6 +344,27 @@ struct Recesses {
 }
 
 impl Recesses {
+    /// [`Recesses::of`] where a face bounds several regions: read on the copy that was
+    /// recognised, by its own numbers, since only one of them may be the recess's. The face is a
+    /// recess face when all of its regions are. Such a part is recognised a second time.
+    fn of_regions(part: &Part, owners: &crate::regions::Owners) -> Self {
+        let Some((copy, _)) = crate::regions::Regions::of(part).cut else {
+            return Recesses::default();
+        };
+        let recognition = crate::correspondence::recognise(&copy);
+        let mut records = crate::recognition::document(&recognition, copy.faces.len()).records;
+        records.retain(|r| !r.is_refusal());
+        let read = Recesses::of(&copy, &records, &flats(&copy), &rounds(&copy));
+        let recess = owners.whole(&read.recess);
+        let mut open_ends: Vec<usize> = read.open_ends.into_iter().collect();
+        owners.put_back(&mut open_ends);
+        open_ends.retain(|f| !recess.contains(f));
+        Recesses {
+            recess,
+            open_ends: open_ends.into_iter().collect(),
+        }
+    }
+
     /// Specify's `recess_planes`, from exact geometry: the planes of slots, channels, pockets,
     /// section recesses (with their constituent faces) and holes; the planes on a slot's or
     /// channel's end planes; and a flat blind hole's bottom. An end plane is where the record's

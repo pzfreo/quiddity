@@ -66,6 +66,33 @@ def on_top(text, z):
     return out
 
 
+def loop_edges(text, face):
+    """How many edges the first loop of face *face* has."""
+    bound = next(m[2] for m in FACE.finditer(text) if int(m[1]) == face).split(",")[0]
+    loop = re.search(rf"{bound} = FACE_\w*BOUND\('',#(\d+)", text)[1]
+    return re.search(rf"#{loop} = EDGE_LOOP\('',\(([^)]*)\)", text)[1].count("#")
+
+
+def with_datums(text, faces):
+    """A datum feature and its datum on each face: *faces* maps the letters to #numbers."""
+    shape = re.search(r"#(\d+) = PRODUCT_DEFINITION_SHAPE", text)[1]
+    model = re.search(r"#(\d+) = ADVANCED_BREP_SHAPE_REPRESENTATION", text)[1]
+    n = max(int(i) for i in re.findall(r"^#(\d+) =", text, re.M))
+    lines = []
+    for letter, face in faces.items():
+        lines += [
+            f"#{n + 1} = DATUM_FEATURE('','',#{shape},.T.);",
+            f"#{n + 2} = GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#{n + 1},#{model},#{face});",
+            f"#{n + 3} = DATUM('','',#{shape},.F.,'{letter}');",
+            f"#{n + 4} = SHAPE_ASPECT_RELATIONSHIP('','',#{n + 1},#{n + 3});",
+        ]
+        n += 4
+    # Datums on faces need AP242.
+    text = re.sub(r"FILE_SCHEMA\(\('[^']*'\)\)", "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }'))", text)
+    at = text.rindex("ENDSEC;")
+    return text[:at] + "\n".join(lines) + "\n" + text[at:]
+
+
 # A 36 x 28 x 14 mm block with an open pocket, 2 mm walls and floor, and in it a round post,
 # 12 mm across, up to the top, with a 7 mm hole down its axis right through.
 low = (Align.CENTER, Align.CENTER, Align.MIN)
@@ -80,6 +107,25 @@ top = on_top(apart, 14.0)
 assert len(top) == 2, top
 write("open_pocket_with_post_apart", named(apart, "open_pocket_with_post_apart"))
 write("open_pocket_with_post", named(group(apart, top), "open_pocket_with_post"))
+
+# A 70 x 34 mm block, 22 mm high, with a step at 12 mm, and a flat blind hole, 9 mm across, from the
+# top down to the step's level. Datum A is on the step, datum B on the hole's wall.
+corner = (Align.MIN, Align.MIN, Align.MIN)
+block = Box(70, 34, 22, align=corner) - Location((45, 0, 12)) * Box(25, 34, 10, align=corner)
+block = block - Location((20, 15, 12)) * Cylinder(4.5, 10, align=low)
+with tempfile.TemporaryDirectory() as tmp:
+    step = Path(tmp) / "block.step"
+    export_step(block, str(step))
+    apart = step.read_text()
+# The step's face first: it has one bound, and so has the floor, but the floor's is a circle.
+edges = {f: loop_edges(apart, f) for f in on_top(apart, 12.0)}
+stepped, floor = sorted(edges, key=lambda f: -edges[f])
+assert edges[stepped] == 4 and edges[floor] == 1, edges
+wall = next(int(m[1]) for m in FACE.finditer(apart) if f"#{m[3]} = CYLINDRICAL" in apart)
+apart = with_datums(apart, {"A": stepped, "B": wall})
+write("blind_hole_level_with_step_apart", named(apart, "blind_hole_level_with_step_apart"))
+one = group(apart, [stepped, floor])
+write("blind_hole_level_with_step", named(one, "blind_hole_level_with_step"))
 
 comb = gzip.decompress((FIXTURES / "fine_pitch_comb.step.gz").read_bytes()).decode()
 # The ends of the three teeth at one side.

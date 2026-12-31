@@ -76,6 +76,13 @@ pub struct Line {
 
 /// Where every record of `part`'s `recognition` sits, in document order (refusals left out).
 pub fn placements(part: &Part, recognition: &Recognition) -> Vec<Placement> {
+    // A face of several regions reaches further than the one that is the record's: measure on the
+    // copy with them apart, recognised a second time. No face number is given out.
+    if recognition.features.owners.is_some()
+        && let Some((copy, _)) = crate::regions::Regions::of(part).cut
+    {
+        return placements(&copy, &crate::correspondence::recognise(&copy));
+    }
     let records: Vec<Record> = crate::recognition::document(recognition, part.faces.len())
         .records
         .into_iter()
