@@ -3095,7 +3095,7 @@ impl Part {
 
     /// [`Part::face_terms`] as integrated, before the side net: for the integrations and the
     /// net itself.
-    fn raw_face_terms(&self, face: usize) -> Option<[f64; 5]> {
+    pub(crate) fn raw_face_terms(&self, face: usize) -> Option<[f64; 5]> {
         if self.integration_refused(face) {
             return None;
         }
@@ -7751,6 +7751,7 @@ mod tests {
                 loops: Vec::new(),
                 solid: None,
                 pcurves: Vec::new(),
+                rest_of_ball: [false; 2],
             }],
             Vec::new(),
             Vec::new(),

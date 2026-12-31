@@ -760,3 +760,12 @@ STEP fixtures under Apache-2.0, made by a script with Open CASCADE for #999: a b
 a stem of radius 2 mm, with a flat 3 mm below its centre, and with a stem on either side. The ball's
 axis lies across the stem or flat. Only the one with a seam has an edge from pole to pole. `dome_beside_a_pole.step`
 is such a ball cut off 0.09 mm above its centre: the rim passes a degree beside the ball's poles.
+
+`bead_of_circles.step`, `flat_of_a_circle.step` and `half_ball_of_a_circle.step`: original STEP
+fixtures under Apache-2.0, written by a script for #933: a ball of radius 5 mm with a bore of radius
+2 mm, with a flat 3 mm above its centre, and half of it. The ball's face is bounded by circles alone,
+and its axis lies across the bore or flat. `flat_and_bore.step`, made by a script with Open CASCADE,
+has that flat and bore together, and a point at one pole of the ball instead of an edge between them.
+`half_a_ball_between_flats.step` lies between two flats 2.5 mm above and below the centre, which leave
+exactly half the ball's surface. `ball_with_a_pit.step`, made by a script with Open CASCADE, has a
+rounded pit, a turned spline, from the top to 0.5 mm above the centre, and a flat 3 mm below it.
