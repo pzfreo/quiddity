@@ -632,20 +632,14 @@ impl Part {
     /// The region of a turned spline face that its own seam tells ([`crate::turned`]).
     fn turned_domain(&self, face: usize) -> Option<FaceDomain> {
         let turned = self.turned_face(face)?;
-        let (u0, u1, v0, v1) = self.uv_bounds(face)?;
-        // Beside a seam the face goes all the way round.
         let Surface::Freeform { surface, .. } = &self.faces[face].surface else {
             return None;
         };
-        let whole = surface.domain();
-        let (u_range, v_range) = if turned.turns_in_v() {
-            ((u0, u1), (whole.2, whole.3))
-        } else {
-            ((whole.0, whole.1), (v0, v1))
-        };
+        // The whole surface: the range its edges give can miss a part of the face, or be a rim alone.
+        let (u0, u1, v0, v1) = surface.domain();
         Some(FaceDomain {
-            u_range,
-            v_range,
+            u_range: (u0, u1),
+            v_range: (v0, v1),
             turned: Some(turned),
             ..FaceDomain::new(self.uv_loops(face)?, (false, false))
         })

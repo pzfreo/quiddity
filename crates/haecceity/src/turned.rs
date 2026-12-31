@@ -62,10 +62,6 @@ impl TurnedFace {
         self.known[self.part(p.1)].is_some_and(|known| !self.parted(p, known))
     }
 
-    pub(crate) fn turns_in_v(&self) -> bool {
-        self.swap
-    }
-
     /// The part of the surface that the profile's parameter lies in.
     fn part(&self, along: f64) -> usize {
         let past = self.poles.iter().filter(|&&pole| pole < along).count();
