@@ -714,6 +714,14 @@ the library.
 Two rectangular tubes with rounded corners are mitred and overlap at the corner. The volume they share,
 472.599284 mm³, was found by integration outside the library.
 
+`ball_bored_askew.step`, `bar_into_the_bored_ball.step`: original STEP fixtures under Apache-2.0, written by
+scripts for #954 (the bar with Open CASCADE). A ball of radius 10 mm with a bore of radius 1.8 mm,
+written with two circles and no seam, and a bar that reaches into it. They share about 46.6 mm³.
+
+`wire_grid_dipping_into_a_frame.step.gz`: an original STEP fixture under Apache-2.0, written by a script
+with Open CASCADE for #954. Seven crossed wires of radius 1.5 mm, one body, dip 0.1 mm into a flat frame
+2 mm thick. They share 15.181944383824 mm³: a circle segment 0.1 mm high along 210 mm in all.
+
 `touching/`: original STEP fixtures under Apache-2.0, made by a script with Open CASCADE for #954. Each
 has two solids that touch in many places and share nothing: an equal pipe tee in a block shaped
 round it, a tab with shoulders in a slot with round ends, and a block that fills another's cavity.
@@ -721,8 +729,12 @@ In `wire_under_a_face.step.gz` a wire 0.0008 mm thick lies just under the top of
 In `thin_rod_under_a_face.step.gz` it is a rod 0.003 mm thick.
 The rod of `rod_with_round_cut_ends.step.gz`, of radius 5 mm, lies 2e-5 mm deep in a block; its ends are
 cut round, and no sample point of its edges lies as low.
-In `small_tee.step.gz` and `split_rod.step.gz` two small solids only touch, but that can't be shown.
+In `small_tee.step.gz` and `split_rod.step.gz`, a rod on a block with its side split into three faces, two
+small solids only touch. For the tee, turned out of the axes, that can't be shown.
 The rods of `crossed_rods.step.gz`, of radius 5 and 3 mm at a right angle, are 1e-5 mm into each other.
+In `chamfered_nut_on_a_rod.step.gz` a rod with a round head fills the bore of a hexagon nut whose corners
+and bore are cut by cones. In `grooved_ring_clear_of_a_plate.step.gz` a ring of radius 16.8 mm with a round
+groove stands in the middle of a plate's hole of radius 26 mm. Neither pair shares anything.
 
 `second_meeting/`: pairs of original STEP fixtures under Apache-2.0, written by scripts for #861. The
 two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two

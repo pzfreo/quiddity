@@ -1,6 +1,6 @@
 //! Proof that two solids share nothing, though they touch in many places: a tab in a slot, a
-//! tube end on a tube. Only what lies near both counts, and there only flat and cylindrical
-//! faces are covered. The argument is written out in `docs/touching-solids.md`, with the marks used
+//! tube end on a tube. Only what lies near both counts, told box by box, and there only flat and
+//! cylindrical faces are covered. The argument is written out in `docs/touching-solids.md`, with the marks used
 //! here (S1, R3, C9, section 4).
 //!
 //! **What is shown.** Beside every examined piece of every wall of either solid near the other,
@@ -27,9 +27,9 @@
 //! edges no more than [`HIDDEN`].
 //!
 //! **Sides.** Which side of a solid a point is on is read from the first near face on a segment to
-//! one of them. It stays in a box around both, where all faces are flat or cylindrical, so faces
-//! elsewhere are never asked. ([`Classifier`] must agree on both sides of each near face: that
-//! tells a cavity turned the wrong way.)
+//! one of them. It stays in a box where all faces are flat or cylindrical, so faces elsewhere are
+//! never asked. ([`Classifier`] must agree on both sides of each near face: that tells a cavity
+//! turned the wrong way. It alone tells that a solid is absent from a box no face of it reaches.)
 use super::*;
 use geom::{add, cross, dot, norm, scale, sub, unit};
 use std::f64::consts::{PI, TAU};
@@ -54,6 +54,8 @@ const MAX_CELLS: usize = 60_000;
 const HIDDEN: (f64, f64) = (1e-8, 1e-3);
 /// Near faces of each solid.
 const MAX_NEAR: usize = 64;
+/// Cores one question may look at (K4).
+const MAX_BOXES: usize = 4_000;
 
 /// How deep a surface must be to be clear, and half the width of its strip, for this much lying
 /// on (S3, C1).
@@ -619,7 +621,7 @@ fn stray(part: &crate::Part, edge: usize, shape: &Shape) -> f64 {
 /// is the box of all its control points. Points of an edge that strays from a surface were moved
 /// onto it, and an edge can end beside its curve: the box is widened by as much (C19 B, C).
 /// `None` where nothing is known, also where the face has no domain to tell its inside by (D).
-fn outer(rays: &RayCaster<'_>, face: usize) -> Option<Bounds> {
+fn outer(rays: &RayCaster<'_>, face: usize) -> Option<Held> {
     let part = rays.part;
     part.classification_domain(face)?;
     let mut b = rays.face_boxes[face];
@@ -652,10 +654,15 @@ fn outer(rays: &RayCaster<'_>, face: usize) -> Option<Bounds> {
         Surface::Offset(_) | Surface::Other { .. } => return None,
         _ => {}
     }
-    Some(Bounds {
-        min: b.min.map(|x| x - pad),
-        max: b.max.map(|x| x + pad),
-    })
+    let bounds = widened(&b, pad);
+    Some(Held { face, bounds, pad })
+}
+
+fn widened(b: &Bounds, by: f64) -> Bounds {
+    Bounds {
+        min: b.min.map(|x| x - by),
+        max: b.max.map(|x| x + by),
+    }
 }
 
 /// How far the ends of an edge lie from its curve there.
@@ -674,16 +681,135 @@ fn followed(part: &crate::Part, edge: usize) -> bool {
     crate::sampling::sample_proved(&e.curve, e.start, e.end, e.same_sense, closed).1
 }
 
-/// A box that surely holds the solid.
-fn outer_all(rays: &RayCaster<'_>) -> Option<Bounds> {
-    (rays.faces.iter()).try_fold(Bounds::empty(), |mut all, &f| {
-        all.merge(&outer(rays, f)?);
-        Some(all)
-    })
+/// A face in its box.
+#[derive(Clone, Copy)]
+struct Held {
+    face: usize,
+    bounds: Bounds,
+    /// How far the face may reach past the points on its edges.
+    pad: f64,
+}
+
+impl Held {
+    /// Whether the face can have a part in a box: its own box does, and its surface comes as near
+    /// to the middle as the corners are (K1).
+    fn reaches(&self, part: &crate::Part, region: &Bounds) -> bool {
+        let b = &self.bounds;
+        (0..3).all(|k| b.min[k] <= region.max[k] && region.min[k] <= b.max[k])
+            && least_gap(&part.faces[self.face].surface, region.centre())
+                <= 0.5 * region.diagonal() + self.pad + SLACK
+    }
+}
+
+/// A solid with its faces in their boxes.
+struct Whole<'a> {
+    solid: &'a Classifier<'a>,
+    faces: Vec<Held>,
+    /// Surely holds the solid.
+    outer: Bounds,
+    /// Whether the solid may be told to be absent from a box at all: every face is flat, round or
+    /// conical. Which part of another surface a face is can be read wrongly (#933, #992). Then so can
+    /// the side of a point far from it, and the solid's own box can be too small.
+    plain: bool,
+}
+
+impl<'a> Whole<'a> {
+    fn of(solid: &'a Classifier<'a>) -> Option<Self> {
+        let rays = solid.rays();
+        let faces: Vec<Held> = (rays.faces.iter())
+            .map(|&f| outer(rays, f))
+            .collect::<Option<_>>()?;
+        let mut all = Bounds::empty();
+        faces.iter().for_each(|f| all.merge(&f.bounds));
+        let plain = faces.iter().all(|f| {
+            let surface = &rays.part.faces[f.face].surface;
+            Shape::of(surface).is_some() || matches!(surface, Surface::Cone { .. })
+        });
+        Some(Self {
+            solid,
+            faces,
+            outer: all,
+            plain,
+        })
+    }
+
+    /// The volume of one whole, valid solid with no coordinate too large (R4): else nothing told
+    /// of it counts.
+    fn volume(&self) -> Option<f64> {
+        let rays = self.solid.rays();
+        let part = rays.part;
+        let id = part.faces[*rays.faces.first()?].solid?;
+        if rays.faces != part.solids.get(id)?.faces || !part.solid_is_valid(id) {
+            return None;
+        }
+        let mut ends = self.outer.min.iter().chain(&self.outer.max);
+        if ends.any(|x| x.abs() > LARGEST) {
+            return None;
+        }
+        part.solid_mass(id).map(|m| m.0).filter(|&v| v > 0.)
+    }
+
+    fn near<'b>(&'b self, region: &'b Bounds) -> impl Iterator<Item = &'b Held> {
+        (self.faces.iter()).filter(|f| f.reaches(self.solid.rays().part, region))
+    }
+
+    /// Whether the solid has nothing in a box that no face of it reaches: then all of the box is
+    /// on one side. That is only told of a solid whose faces are all of a plain kind: by a part past
+    /// its own box, or by two places (K2).
+    fn leaves(&self, region: &Bounds) -> bool {
+        let own = &self.outer;
+        let beyond = |k: usize| region.min[k] < own.min[k] || region.max[k] > own.max[k];
+        let c = region.centre();
+        let other =
+            [0, 1, 2].map(|k| c[k] + [0.31, -0.23, 0.17][k] * (region.max[k] - region.min[k]));
+        self.plain
+            && ((0..3).any(beyond)
+                || [c, other]
+                    .iter()
+                    .all(|&p| self.solid.classify(p) == State::Out))
+    }
+}
+
+/// A point's distance from a surface at least; 0 where nothing is known.
+fn least_gap(surface: &Surface, p: V3) -> f64 {
+    let round = |f: &Frame| {
+        let l = f.to_local(p);
+        (l[0].hypot(l[1]), l[2])
+    };
+    // What is turned about an axis is measured in the half plane through the point. What lies in
+    // the other half counts too: a cone past its tip, a torus that cuts itself.
+    let either = |gap: &dyn Fn(f64) -> f64, r: f64| gap(r).abs().min(gap(-r).abs());
+    match surface {
+        Surface::Plane { frame } => round(frame).1.abs(),
+        Surface::Cylinder { frame, radius } => (round(frame).0 - radius).abs(),
+        Surface::Cone {
+            frame,
+            radius,
+            semi_angle,
+        } => {
+            let (r, z) = round(frame);
+            let (sin, cos) = semi_angle.sin_cos();
+            either(&|r| (r - radius) * cos - z * sin, r)
+        }
+        Surface::Sphere { frame, radius } => {
+            let (r, z) = round(frame);
+            (r.hypot(z) - radius).abs()
+        }
+        Surface::Torus {
+            frame,
+            major,
+            minor,
+        } => {
+            let (r, z) = round(frame);
+            either(&|r| (r - major).hypot(z) - minor, r)
+        }
+        Surface::Freeform { .. } | Surface::Offset(_) | Surface::Other { .. } => 0.,
+    }
 }
 
 struct Near {
     face: usize,
+    bounds: Bounds,
     shape: Shape,
     /// 1 where the shape's normal leaves the solid, else -1.
     sense: f64,
@@ -695,7 +821,6 @@ struct Body<'a> {
     rays: &'a RayCaster<'a>,
     /// Nothing of the solid lies outside.
     outer: Bounds,
-    volume: f64,
     /// All its faces that reach here are near ones: a point is asked nowhere else.
     region: Bounds,
     near: Vec<Near>,
@@ -709,18 +834,13 @@ struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    fn of(solid: &'a Classifier<'a>, region: &Bounds) -> Option<Self> {
+    fn of(whole: &'a Whole<'a>, region: &Bounds) -> Option<Self> {
+        let solid = whole.solid;
         let rays = solid.rays();
         let part = rays.part;
-        let id = part.faces[*rays.faces.first()?].solid?;
-        if rays.faces != part.solids.get(id)?.faces || !part.solid_is_valid(id) {
-            return None;
-        }
-        let (volume, _) = part.solid_mass(id).filter(|m| m.0 > 0.)?;
         let mut body = Self {
             rays,
-            outer: outer_all(rays)?,
-            volume,
+            outer: whole.outer,
             region: *region,
             near: Vec::new(),
             points: Vec::new(),
@@ -728,26 +848,25 @@ impl<'a> Body<'a> {
             edges: 0.,
             corners: 0,
         };
-        let meets = |&f: &usize| {
-            outer(rays, f).is_none_or(|b| {
-                (0..3).all(|k| b.min[k] <= region.max[k] && region.min[k] <= b.max[k])
-            })
-        };
-        let faces: Vec<usize> = rays.faces.iter().copied().filter(meets).collect();
+        let faces: Vec<&Held> = whole.near(region).collect();
         if faces.len() > MAX_NEAR {
             return None;
         }
-        for f in faces {
+        for &Held {
+            face: f, bounds, ..
+        } in faces
+        {
             let face = &part.faces[f];
             let shape = Shape::of(&face.surface).filter(Shape::fits)?;
             let sense = if face.reversed { -1. } else { 1. };
             let mut near = Near {
                 face: f,
+                bounds,
                 shape,
                 sense,
                 points: Vec::new(),
             };
-            let whole = body.extent(f, &shape, region);
+            let whole = body.extent(&near, &shape, region);
             if whole.iter().any(|r| r.0 > r.1) {
                 continue;
             }
@@ -773,13 +892,16 @@ impl<'a> Body<'a> {
 
     /// Whether an edge has a part in the region.
     fn reaches(&self, edge: usize) -> bool {
-        let mut b = Bounds::empty();
-        self.rays.part.edges[edge]
-            .samples
-            .iter()
-            .for_each(|&p| b.add(p));
+        let samples = &self.rays.part.edges[edge].samples;
         let (region, pad) = (&self.region, self.clear);
-        (0..3).all(|k| b.min[k] - pad <= region.max[k] && b.max[k] + pad >= region.min[k])
+        // Stretch by stretch: a circle's box holds all it runs round.
+        let near = |w: &[V3]| {
+            (0..3).all(|k| {
+                let (lo, hi) = (w[0][k].min(w[1][k]), w[0][k].max(w[1][k]));
+                lo - pad <= region.max[k] && hi + pad >= region.min[k]
+            })
+        };
+        samples.len() < 2 || samples.windows(2).any(near)
     }
 
     /// Counts the near corners (section 4 d), and the length of near edges that aren't shown to
@@ -899,12 +1021,25 @@ impl<'a> Body<'a> {
             .all(|t| runs_back(t) == Some(true))
     }
 
-    /// Whether the solid has nothing in the region: no face reaches it, and a part of it is
-    /// outside the solid's box.
-    fn absent(&self) -> bool {
-        let (own, region) = (&self.outer, &self.region);
-        let beyond = |k: usize| region.min[k] < own.min[k] || region.max[k] > own.max[k];
-        self.near.is_empty() && (0..3).any(beyond)
+    /// Whether no face comes into the core, though the surface of one does: next to its place
+    /// there no edge runs, and that place isn't on the face (K3).
+    fn misses(&self, core: &Bounds) -> bool {
+        let (c, half) = (core.centre(), 0.5 * core.diagonal());
+        self.near.iter().all(|n| {
+            if least_gap(&self.rays.part.faces[n.face].surface, c) > half + SLACK {
+                return true;
+            }
+            // All of the surface in the core lies this near the place, in one part.
+            let round = 2. * half + SLACK;
+            let place = n.shape.at(n.shape.place(c));
+            let mut edges = self.rays.part.face_edges(n.face).into_iter();
+            4. * round <= n.shape.radius()
+                && !edges.any(|e| {
+                    self.rays
+                        .polyline_within(e, place, 1.1 * round + self.clear)
+                })
+                && !self.rays.claims(n.face, place)
+        })
     }
 
     /// Points of a face in the region, found by halving: the region can be as thin as a contact.
@@ -944,9 +1079,9 @@ impl<'a> Body<'a> {
     }
 
     /// The range of a face's parameters within the region.
-    fn extent(&self, face: usize, shape: &Shape, region: &Bounds) -> Patch {
+    fn extent(&self, near: &Near, shape: &Shape, region: &Bounds) -> Patch {
         let along = |n: V3, o: V3| {
-            let (a, b) = span(&[outer(self.rays, face).unwrap_or(self.outer)], n);
+            let (a, b) = span(&[near.bounds], n);
             let (c, d) = span(&[*region], n);
             let base = dot(o, n);
             Range(a.max(c) - base, b.min(d) - base)
@@ -1262,7 +1397,7 @@ impl<'a> Cut<'a> {
     /// Whether just inside every piece of the face that reaches the core the other solid is absent.
     /// *fits*: whether the area booked here so far isn't too much.
     fn proved(&self, core: &Bounds, cells: &mut usize, fits: &dyn Fn(f64) -> bool) -> bool {
-        let mut whole = self.body.extent(self.near.face, &self.on, core);
+        let mut whole = self.body.extent(self.near, &self.on, core);
         if whole.iter().any(|r| r.0 > r.1) {
             return true;
         }
@@ -1872,8 +2007,17 @@ impl<'a> Cut<'a> {
     /// Whether a short way stays out of every line's strip: shown by bounds over boxes along it.
     /// A surface that lies on the wall must do so all the way.
     fn joined(&self, a: [f64; 2], b: [f64; 2], way: &Way) -> bool {
+        // It stays in the region (S2): beyond it faces that aren't known may cross the wall. The
+        // search goes far along a line, and on a round wall a way can bulge out between two places.
+        let region = &self.body.region;
+        let inside = |path: Patch, _: [f64; 2]| {
+            let p = self.on.position(path)[0];
+            (0..3).all(|k| {
+                p[k].0 >= region.min[k] + COORD_FLOOR && p[k].1 <= region.max[k] - COORD_FLOOR
+            })
+        };
         // At the least limit, or at the greatest, for all lines alike.
-        [way.eta, LYING.1].into_iter().any(|eta| {
+        let clear = [way.eta, LYING.1].into_iter().any(|eta| {
             (self.lines.iter().enumerate()).all(|(i, l)| {
                 self.along(a, b, &|path, step| {
                     let over = l.over(&self.on, path);
@@ -1896,7 +2040,8 @@ impl<'a> Cut<'a> {
                     over.f.0 > level || over.f.1 < -level || over.mid.abs() > by + level + SLACK
                 })
             })
-        })
+        });
+        clear && self.along(a, b, &inside)
     }
 
     fn along(&self, a: [f64; 2], b: [f64; 2], holds: &dyn Fn(Patch, [f64; 2]) -> bool) -> bool {
@@ -2043,63 +2188,160 @@ pub(super) fn apart(solid: &Classifier<'_>, probe: &Probe<'_>) -> bool {
         return false;
     }
     let turned = Classifier::for_solid(tool.part, id);
-    let (Some(one), Some(two)) = (outer_all(solid.rays()), outer_all(tool)) else {
+    let (Some(one), Some(two)) = (Whole::of(solid), Whole::of(&turned)) else {
         return false;
     };
-    let both = |pad: f64| Bounds {
-        min: [0, 1, 2].map(|k| one.min[k].max(two.min[k]) - pad),
-        max: [0, 1, 2].map(|k| one.max[k].min(two.max[k]) + pad),
+    let both = Bounds {
+        min: [0, 1, 2].map(|k| one.outer.min[k].max(two.outer.min[k])),
+        max: [0, 1, 2].map(|k| one.outer.max[k].min(two.outer.max[k])),
     };
-    if (0..3).any(|k| both(0.).min[k] > both(0.).max[k]) {
+    if (0..3).any(|k| both.min[k] > both.max[k]) {
         return true;
     }
-    // What they share lies in the core, any box round the overlap. A contact alone is a thin
-    // box, with few points to ask from: a wider one is easier, if no other kind of face comes in
-    // with it.
-    let wide = 0.02 * one.diagonal().min(two.diagonal());
-    [wide.max(4. * BESIDE.0), 4. * BESIDE.0]
-        .into_iter()
-        .any(|pad| apart_in(solid, &turned, &both(0.5 * pad), &both(pad)))
+    let (Some(a), Some(b)) = (one.volume(), two.volume()) else {
+        return false;
+    };
+    let allowed = (HIDDEN.0 * a.min(b)).min(HIDDEN.1);
+    // What they share lies in any box round the overlap. A contact alone is a thin box, with few
+    // points to ask from: a wider one is easier, if no other kind of face comes in with it. Where
+    // that takes many boxes, a thin one takes fewer.
+    let wide = (0.02 * one.outer.diagonal().min(two.outer.diagonal())).max(4. * BESIDE.0);
+    let cover = |pad: f64| cores([&one, &two], widened(&both, pad), pad);
+    let shown = |pad: f64, cores: Vec<Bounds>| apart_in([&one, &two], cores, pad, allowed);
+    let (wide, thin) = (0.5 * wide, 2. * BESIDE.0);
+    let mut first = cover(wide);
+    if let Some(cores) = first.take_if(|c| c.len() == 1)
+        && shown(wide, cores)
+    {
+        return true;
+    }
+    cover(thin).is_some_and(|c| shown(thin, c)) || first.is_some_and(|c| shown(wide, c))
 }
 
-fn apart_in(solid: &Classifier<'_>, tool: &Classifier<'_>, core: &Bounds, region: &Bounds) -> bool {
-    let (Some(a), Some(b)) = (Body::of(solid, region), Body::of(tool, region)) else {
-        return false;
+/// The cores (section 1): boxes that together hold all the two solids can share. One where either
+/// solid has nothing is left out (K2), and one with a face near that is neither flat nor cylindrical
+/// is halved (K4). `None` where such a face stays near.
+fn cores(solids: [&Whole<'_>; 2], all: Bounds, pad: f64) -> Option<Vec<Bounds>> {
+    let (mut cores, mut todo, mut looked) = (Vec::new(), vec![all], 0);
+    while let Some(core) = todo.pop() {
+        looked += 1;
+        let region = widened(&core, pad);
+        if (solids.iter()).any(|s| s.near(&region).next().is_none() && s.leaves(&region)) {
+            continue;
+        }
+        let taken = |s: &&Whole<'_>| {
+            let part = s.solid.rays().part;
+            (s.near(&region)).all(|f| Shape::of(&part.faces[f.face].surface).is_some())
+        };
+        if solids.iter().all(taken) {
+            cores.push(core);
+            continue;
+        }
+        if looked > MAX_BOXES {
+            return None;
+        }
+        todo.extend(halves(&core, pad)?);
+    }
+    Some(cores)
+}
+
+/// Both halves of a box across its longest side, if that isn't shorter than *least*.
+fn halves(core: &Bounds, least: f64) -> Option<[Bounds; 2]> {
+    let k = geom::dominant_axis(sub(core.max, core.min));
+    if core.max[k] - core.min[k] < least {
+        return None;
+    }
+    let (mut a, mut b) = (*core, *core);
+    a.max[k] = core.centre()[k];
+    b.min[k] = a.max[k];
+    Some([a, b])
+}
+
+/// What was booked over all cores (section 7, K6), and how many cells were looked at.
+#[derive(Default)]
+struct Booked {
+    cells: usize,
+    area: f64,
+    length: f64,
+    corners: usize,
+}
+
+impl Booked {
+    /// Whether that, with this much more area, hides no more than is allowed (section 5): of all
+    /// bodies with as much surface a ball holds the most.
+    fn fits(&self, more: f64, allowed: f64) -> bool {
+        let corners = 8. * PI * TOUCH * TOUCH * self.corners as f64;
+        let surface = 1.005 * (self.area + more + PI * TOUCH * self.length) + corners;
+        surface.powf(1.5) / (6. * PI.sqrt()) <= allowed
+    }
+}
+
+fn apart_in(solids: [&Whole<'_>; 2], mut todo: Vec<Bounds>, pad: f64, allowed: f64) -> bool {
+    let (mut booked, mut looked) = (Booked::default(), 0);
+    while let Some(core) = todo.pop() {
+        looked += 1;
+        match apart_near(solids, &core, pad, allowed, &mut booked) {
+            Told::Apart => {}
+            Told::Refuse => return false,
+            Told::Divide => match halves(&core, 0.1 * pad) {
+                Some(two) if looked <= MAX_BOXES => todo.extend(two),
+                _ => return false,
+            },
+        }
+    }
+    true
+}
+
+/// What one core tells.
+enum Told {
+    Apart,
+    /// Nothing is booked yet, and a smaller core may tell.
+    Divide,
+    Refuse,
+}
+
+fn apart_near(
+    solids: [&Whole<'_>; 2],
+    core: &Bounds,
+    pad: f64,
+    allowed: f64,
+    booked: &mut Booked,
+) -> Told {
+    let region = widened(core, pad);
+    let [Some(a), Some(b)] = solids.map(|s| Body::of(s, &region)) else {
+        return Told::Refuse;
     };
-    if a.absent() || b.absent() {
-        return true;
+    for (body, whole) in [&a, &b].into_iter().zip(solids) {
+        if body.near.is_empty() && whole.leaves(&region) {
+            return Told::Apart;
+        }
+        // Walls that come into the region, but not into the core: all of the core is on one side.
+        if body.points.is_empty() && body.misses(core) && whole.leaves(core) {
+            return Told::Apart;
+        }
     }
     if a.points.is_empty() || b.points.is_empty() {
-        return false;
+        return Told::Divide;
     }
-    let largest = |b: &Body<'_>| {
-        let b = &b.outer;
-        (b.min.iter().chain(&b.max)).fold(0f64, |m, x| m.max(x.abs()))
-    };
-    if largest(&a).max(largest(&b)) > LARGEST {
-        return false;
-    }
-    // Section 5: the core's surface, and of all bodies with as much a ball holds the most.
-    let length = PI * TOUCH * (a.edges + b.edges);
-    let corners = 2. * 4. * PI * TOUCH * TOUCH * (a.corners + b.corners) as f64;
-    let allowed = (HIDDEN.0 * a.volume.min(b.volume)).min(HIDDEN.1);
-    let fits = |left_out: f64| {
-        let surface = 1.005 * (left_out + length) + corners;
-        surface.powf(1.5) / (6. * PI.sqrt()) <= allowed
-    };
-    let mut cells = 0;
-    let mut left_out = 0.;
+    booked.length += a.edges + b.edges;
+    booked.corners += a.corners + b.corners;
     let proved = [(&a, &b), (&b, &a)].into_iter().all(|(one, other)| {
         one.near.iter().all(|n| {
-            Cut::of(n, one, other, region).is_some_and(|c| {
+            Cut::of(n, one, other, &region).is_some_and(|c| {
                 // What is booked only grows: once it is too much there is no proof.
-                let proved = c.proved(core, &mut cells, &|here| fits(left_out + here));
-                left_out += c.left_out.get();
+                let mut cells = booked.cells;
+                let proved = c.proved(core, &mut cells, &|here| booked.fits(here, allowed));
+                booked.cells = cells;
+                booked.area += c.left_out.get();
                 proved
             })
         })
     });
-    proved && fits(left_out)
+    if proved && booked.fits(0., allowed) {
+        Told::Apart
+    } else {
+        Told::Refuse
+    }
 }
 
 #[cfg(test)]
@@ -2175,6 +2417,143 @@ mod tests {
         }
     }
 
+    /// Cones or rings near, but not where both solids are: told in several boxes. Pushed into each
+    /// other they are not apart, however little.
+    #[test]
+    fn solids_are_told_apart_box_by_box() {
+        for (name, clear) in [
+            // The rod fills the nut's bore; the nut's edges are cut by cones.
+            ("chamfered_nut_on_a_rod", 0.),
+            // A ring of radius 16.8 with a groove, in the middle of a hole of radius 26.
+            ("grooved_ring_clear_of_a_plate", 9.2),
+        ] {
+            let part = fixture(&format!("touching/{name}.step.gz"));
+            // Turned out of the axes the boxes fit worse, and there is no answer.
+            let told = asked((&part, 0), (&part, 1));
+            assert_eq!(told[..2], [(true, Some(0.)); 2], "{name}");
+            assert!(told[2..].iter().all(|t| t.1.is_none_or(|v| v == 0.)));
+            for (way, by) in [[0.6, 0.8, 0.], [1., 0., 0.], [0., -1., 0.]]
+                .into_iter()
+                .zip([1e-5, 1e-4, 1e-2])
+            {
+                let other = moved(&part, scale(way, clear + by));
+                for (proved, volume) in asked((&part, 0), (&other, 1)) {
+                    assert!(
+                        !proved && volume != Some(0.),
+                        "{name} {way:?} {by}: {volume:?}"
+                    );
+                }
+            }
+            // One with a face missing has no inside: nothing tells that it is absent.
+            let mut open = part.fresh_copy();
+            open.solids[1].faces.pop();
+            for i in [0, 1] {
+                let probe = Probe::Solid(RayCaster::for_solid(&open, i));
+                assert!(!apart(&Classifier::for_solid(&open, 1 - i), &probe));
+            }
+        }
+    }
+
+    /// A ball read as the piece cut away has too small a box and its inside outside (#933): it must not
+    /// be left out of a box, or what lies in it would share nothing with it.
+    #[test]
+    fn a_ball_read_as_the_other_piece_proves_nothing() {
+        let bar = fixture("bar_into_the_bored_ball.step");
+        let mut ball = fixture("ball_bored_askew.step");
+        for (apart, volume) in asked((&ball, 0), (&bar, 0)) {
+            assert!(!apart && volume != Some(0.), "{volume:?}");
+        }
+        let face = ball.faces.iter_mut().find(|f| f.rest_of_ball[0]).unwrap();
+        face.rest_of_ball = [false; 2];
+        let ball = ball.fresh_copy();
+        for (apart, volume) in asked((&ball, 0), (&bar, 0)) {
+            assert!(!apart && volume != Some(0.), "misread: {volume:?}");
+        }
+    }
+
+    /// A way between two places in the region can bulge out of it (S2).
+    #[test]
+    fn a_way_stays_in_the_region() {
+        let part = fixture("touching/crossed_rods.step.gz");
+        let solid = Classifier::for_solid(&part, 1);
+        let (frame, r) = (solid.rays().faces.iter())
+            .find_map(|&f| match part.faces[f].surface {
+                Surface::Cylinder { frame, radius } => Some((frame, radius)),
+                _ => None,
+            })
+            .unwrap();
+        // A slab through the axis: both sides of the rod are in, its top isn't.
+        let k = geom::dominant_axis(frame.y);
+        let mut region = widened(&solid.rays().bounds(), 1.);
+        region.min[k] = frame.origin[k] - 0.1 * r;
+        region.max[k] = frame.origin[k] + 0.1 * r;
+        let whole = Whole::of(&solid).unwrap();
+        let body = Body::of(&whole, &region).unwrap();
+        let round = |n: &&Near| matches!(n.shape, Shape::Round(..));
+        let near = body.near.iter().find(round).unwrap();
+        let mut cut = Cut::of(near, &body, &body, &region).unwrap();
+        cut.lines.clear();
+        let v = cut.on.place(region.centre())[1];
+        let way = Way {
+            loose: Vec::new(),
+            eta: LYING.0,
+        };
+        let (a, b, c) = ([-0.05, v], [0.05, v], [PI - 0.05, v]);
+        assert!(
+            [a, b, c]
+                .iter()
+                .all(|&p| region.contains(cut.on.at(p), -BESIDE.0))
+        );
+        assert!(cut.joined(a, b, &way));
+        assert!(!cut.joined(b, c, &way));
+    }
+
+    /// No place of a surface is nearer than told, also past a cone's tip and where a ring cuts
+    /// itself.
+    #[test]
+    fn a_surface_is_no_nearer_than_its_least_gap() {
+        let frame = Frame::new([1., 2., 3.], [0.6, 0.8, 0.], [-0.8, 0.6, 0.], [0., 0., 1.]);
+        let surfaces = [
+            Surface::Cylinder { frame, radius: 2. },
+            Surface::Cone {
+                frame,
+                radius: 1.,
+                semi_angle: 0.6,
+            },
+            Surface::Sphere { frame, radius: 2. },
+            Surface::Torus {
+                frame,
+                major: 3.,
+                minor: 1.,
+            },
+            Surface::Torus {
+                frame,
+                major: 1.,
+                minor: 2.,
+            },
+        ];
+        for surface in surfaces {
+            for i in 0..200 {
+                let t = f64::from(i);
+                let p = [1., 2., 3.].map(|k: f64| 2. + 4. * (t * k * 1.37 + k).sin());
+                let gap = least_gap(&surface, p);
+                let nearest = (0..4_000).fold(f64::INFINITY, |d, j| {
+                    let (u, v) = (TAU * f64::from(j % 80) / 80., f64::from(j / 80) - 25.);
+                    let v = v * if surface.kind() == crate::geom::SurfaceType::Torus {
+                        TAU / 50.
+                    } else {
+                        0.4
+                    };
+                    d.min(geom::dist(surface.value(u, v), p))
+                });
+                assert!(
+                    gap <= nearest + 1e-9 && nearest < gap + 0.6,
+                    "{surface:?} {p:?}"
+                );
+            }
+        }
+    }
+
     /// Without a wall between them it isn't enough that no wall is crossed.
     #[test]
     fn a_solid_inside_another_shares_all_of_itself() {
@@ -2209,13 +2588,6 @@ mod tests {
         assert!(!apart(&Classifier::for_solid(&part, 0), &probe));
     }
 
-    fn around(b: Bounds, pad: f64) -> Bounds {
-        Bounds {
-            min: b.min.map(|x| x - pad),
-            max: b.max.map(|x| x + pad),
-        }
-    }
-
     /// Past the region there may be faces that nobody collected.
     #[test]
     fn a_point_past_the_known_faces_is_not_told() {
@@ -2225,7 +2597,8 @@ mod tests {
         let mut region = solid.rays().bounds();
         region.min[0] = 5.;
         region.max[0] = 10.;
-        let body = Body::of(&solid, &region).unwrap();
+        let whole = Whole::of(&solid).unwrap();
+        let body = Body::of(&whole, &region).unwrap();
         assert_eq!(body.holds([5.5, 0., 0.]), Some(false));
         assert_eq!(body.holds([9., 0., 0.]), Some(true));
         assert_eq!(body.holds([12., 0., 0.]), None);
@@ -2237,7 +2610,8 @@ mod tests {
     fn an_unchecked_face_tells_no_side() {
         let part = fixture("touching/block_and_its_cavity.step.gz");
         let solid = Classifier::for_solid(&part, 1);
-        let mut body = Body::of(&solid, &around(solid.rays().bounds(), 1.)).unwrap();
+        let whole = Whole::of(&solid).unwrap();
+        let mut body = Body::of(&whole, &widened(&solid.rays().bounds(), 1.)).unwrap();
         let p = [0.5, 0.25, 1.];
         assert_eq!(body.holds(p), Some(true));
         body.near.iter_mut().for_each(|n| n.points.clear());
@@ -2280,7 +2654,7 @@ mod tests {
             let body = Classifier::for_solid(&part, i);
             let probe = Probe::Solid(RayCaster::for_solid(&part, 1 - i));
             assert!(!apart(&body, &probe));
-            assert!(outer_all(body.rays()).unwrap().min[2] < part.solid_bounds(i).min[2]);
+            assert!(Whole::of(&body).unwrap().outer.min[2] < part.solid_bounds(i).min[2]);
         }
         // Clear of each other they are apart.
         let other = moved(&part, [0., 0., 1e-4]);
@@ -2294,7 +2668,7 @@ mod tests {
     #[test]
     fn edges_that_are_not_where_they_should_be_prove_nothing() {
         let part = fixture("touching/block_and_its_cavity.step.gz");
-        let whole = |p: &crate::Part| outer_all(&RayCaster::for_solid(p, 1));
+        let whole = |p: &crate::Part| Some(Whole::of(&Classifier::for_solid(p, 1))?.outer);
         let proved = |p: &crate::Part| {
             let probe = Probe::Solid(RayCaster::for_solid(p, 1));
             apart(&Classifier::for_solid(p, 0), &probe)
@@ -2388,7 +2762,8 @@ mod tests {
     fn two_walls_on_each_other_tell_no_side() {
         let part = fixture("touching/block_and_its_cavity.step.gz");
         let solid = Classifier::for_solid(&part, 1);
-        let mut body = Body::of(&solid, &around(solid.rays().bounds(), 1.)).unwrap();
+        let whole = Whole::of(&solid).unwrap();
+        let mut body = Body::of(&whole, &widened(&solid.rays().bounds(), 1.)).unwrap();
         let top = part.solid_bounds(1).max[2];
         let (p, to) = ([0.5, 0.25, top + 0.5], [0.5, 0.25, top - 0.5]);
         assert_eq!(body.first_met(p, to, 1.), Some(false));
@@ -2397,6 +2772,7 @@ mod tests {
             .unwrap();
         let other = Near {
             face: wall.face,
+            bounds: wall.bounds,
             shape: wall.shape,
             sense: -wall.sense,
             points: wall.points.clone(),
@@ -2408,12 +2784,52 @@ mod tests {
         assert_eq!(body.first_met(p, to, 1.), None);
     }
 
+    /// Two lines that cross twice in a cell close off a piece that no side of it shows: such a cell
+    /// is divided (S1).
+    #[test]
+    fn lines_that_cross_twice_divide_a_cell() {
+        let part = fixture("touching/crossed_rods.step.gz");
+        let solid = Classifier::for_solid(&part, 0);
+        let whole = Whole::of(&solid).unwrap();
+        let region = widened(&solid.rays().bounds(), 1.);
+        let body = Body::of(&whole, &region).unwrap();
+        let flat = |n: &&Near| matches!(n.shape, Shape::Flat(..));
+        let near = body.near.iter().find(flat).unwrap();
+        let mut cut = Cut::of(near, &body, &body, &region).unwrap();
+        let Shape::Flat(wall) = cut.on else {
+            panic!("flat")
+        };
+        let line = |shape| Line {
+            shape,
+            edge: None,
+            smooth: false,
+            other: true,
+        };
+        let straight = Frame {
+            origin: wall.origin,
+            x: wall.z,
+            y: wall.x,
+            z: wall.y,
+        };
+        // A circle of radius 10 mm whose top is so far above the straight line.
+        let arc = |above: f64| {
+            let origin = add(wall.origin, scale(wall.y, above - 10.));
+            Shape::Round(Frame { origin, ..wall }, 10.)
+        };
+        let cell = [Range(-0.1, 0.1), Range(-0.02, 0.02)];
+        for (above, twice) in [(1e-4, true), (0.01, false), (-0.01, false)] {
+            cut.lines = vec![line(Shape::Flat(straight)), line(arc(above))];
+            let divided = matches!(cut.settled(cell), Err(Left::Divide));
+            assert_eq!(divided, twice, "{above}");
+        }
+    }
+
     /// Solids that only touch, but where that isn't shown: what is booked beside their edges may
-    /// hide too much of so small a tee, and lines that could cross twice in a cell tell nothing.
+    /// hide too much of so small a tee. A rod on a block, its side split into faces, is shown to.
     #[test]
     fn what_is_not_shown_is_not_proved() {
         // Straight, and turned out of the axes.
-        for (name, shown) in [("small_tee", [true, false]), ("split_rod", [false, true])] {
+        for (name, shown) in [("small_tee", [true, false]), ("split_rod", [true, true])] {
             let part = fixture(&format!("touching/{name}.step.gz"));
             let told = asked((&part, 0), (&part, 1));
             let proofs: Vec<bool> = told.iter().map(|t| t.0).collect();
