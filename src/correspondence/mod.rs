@@ -67,15 +67,9 @@ pub struct Recognition {
     /// Positive body evidence in the inferred frame; never a feature claim.
     #[serde(skip)]
     pub(crate) body_evidence: BTreeMap<usize, crate::recognition::BodyReason>,
-    /// Whether features were recognised from analytic surfaces fitted to a triangle mesh.
+    /// Which faces were fitted to a triangle mesh ([`crate::mesh`]); empty where none was.
     #[serde(skip)]
-    pub mesh_estimated: bool,
-    /// Warnings produced during pre-recognition mesh-to-surfaces conversion.
-    #[serde(skip)]
-    pub mesh_warnings: Vec<String>,
-    /// Face count of the analytic part recognised when converted from a faceted mesh.
-    #[serde(skip)]
-    pub(crate) effective_face_count: Option<usize>,
+    pub(crate) estimated_faces: Vec<bool>,
 }
 
 /// Caller choices for one recognition ([`recognise_with`], [`fingerprints_with`],
@@ -147,47 +141,6 @@ pub(crate) fn recognise_with_k_factor(part: &Part, k_factor: KFactor) -> Recogni
     #[cfg(test)]
     RECOGNITIONS.with(|n| n.set(n.get() + 1));
     let part = part.recognition_part();
-    if let Some(mut conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
-        if conv.converted
-            && let Some(budget) = part.integration_budget()
-        {
-            conv.part = conv.part.with_integration_budget(budget.limit);
-        }
-        return recognise_converted_mesh(&conv, k_factor);
-    }
-    recognise_brep_with_k_factor(part, k_factor)
-}
-
-pub(crate) fn recognise_converted_mesh(
-    conv: &crate::kernel::mesh_surfaces::MeshConversion,
-    k_factor: KFactor,
-) -> Recognition {
-    if !conv.converted {
-        let features = Features::default();
-        return Recognition {
-            fingerprints: fingerprint(&conv.part, &features),
-            features: features.into(),
-            frame: RecordFrame::Refused {
-                reason: frames::FrameRefusal::NoAnalyticDirection,
-            },
-            source_sha256: None,
-            input_repairs: Vec::new(),
-            bodies: None,
-            budget: None,
-            body_evidence: BTreeMap::new(),
-            mesh_estimated: true,
-            mesh_warnings: conv.warnings.clone(),
-            effective_face_count: Some(0),
-        };
-    }
-    let mut rec = recognise_brep_with_k_factor(&conv.part, k_factor);
-    rec.mesh_estimated = true;
-    rec.mesh_warnings = conv.warnings.clone();
-    rec.effective_face_count = Some(conv.part.faces.len());
-    rec
-}
-
-fn recognise_brep_with_k_factor(part: &Part, k_factor: KFactor) -> Recognition {
     let frame = match frames::infer_part_frame(part) {
         Ok(frame) => frame,
         Err(reason) => {
@@ -225,9 +178,7 @@ fn normalisation_refused(part: &Part) -> Recognition {
         bodies: crate::recognition::Bodies::of(part),
         budget: crate::recognition::Budget::of(part),
         body_evidence: BTreeMap::new(),
-        mesh_estimated: false,
-        mesh_warnings: Vec::new(),
-        effective_face_count: None,
+        estimated_faces: Vec::new(),
     }
 }
 
@@ -260,9 +211,7 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence,
-            mesh_estimated: false,
-            mesh_warnings: Vec::new(),
-            effective_face_count: None,
+            estimated_faces: Vec::new(),
         }
     } else {
         let features: PublishedFeatures = features.into();
@@ -276,9 +225,7 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
-            mesh_estimated: false,
-            mesh_warnings: Vec::new(),
-            effective_face_count: None,
+            estimated_faces: Vec::new(),
         }
     }
 }
@@ -321,37 +268,6 @@ pub struct RecognitionWithEvidence {
 }
 
 fn joint_analysis(
-    part: &Part,
-    k_factor: KFactor,
-) -> (
-    Recognition,
-    Result<crate::evidence_view::EvidenceDocument, crate::evidence_view::EvidenceViewError>,
-) {
-    use crate::evidence_view::EvidenceViewError;
-
-    if let Some(mut conv) = crate::kernel::mesh_surfaces::faceted_part_to_surfaces(part) {
-        if !conv.converted {
-            let reason = conv.warnings.first().cloned().unwrap_or_else(|| {
-                "faceted triangle mesh could not be converted to analytic surfaces".into()
-            });
-            return (
-                recognise_converted_mesh(&conv, k_factor),
-                Err(EvidenceViewError(reason)),
-            );
-        }
-        if let Some(budget) = part.integration_budget() {
-            conv.part = conv.part.with_integration_budget(budget.limit);
-        }
-        let (mut rec, ev) = joint_analysis_brep(&conv.part, k_factor);
-        rec.mesh_estimated = true;
-        rec.mesh_warnings = conv.warnings;
-        rec.effective_face_count = Some(conv.part.faces.len());
-        return (rec, ev);
-    }
-    joint_analysis_brep(part, k_factor)
-}
-
-fn joint_analysis_brep(
     part: &Part,
     k_factor: KFactor,
 ) -> (
@@ -424,9 +340,7 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
-            mesh_estimated: false,
-            mesh_warnings: Vec::new(),
-            effective_face_count: None,
+            estimated_faces: Vec::new(),
         }
     })
 }

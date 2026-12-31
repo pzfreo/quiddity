@@ -35,6 +35,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **haecceity: a side of a ball's outline could be missing in drawings (For #999).** If you draw a ball knob, or a ball with a flat, that Open CASCADE or a program built on it wrote, a part of the ball's outline could be missing, without a warning: up to more than a third of it. It happened where the ball's own axis lies across the stem or flat or askew to it, and the file has no edge from pole to pole. Now the outline is looked for on the whole ball. Pins, cones, rings and whole balls had their full width before.
   - **Not covered:** a ball's face without a full edge from pole to pole can still be read as the piece that was cut away (#933): one bounded by circles alone, such as a bead with a bore, and some balls with a flat and a bore as Open CASCADE writes them. Their drawings stay as they were, with false lines. Small gaps in a ball's outline can remain, in views and sections, up to about a tenth of its radius.
 
+- **New in Rust: features from a triangle mesh (For #985).** An STL, or a STEP file written from one, has a flat face for every triangle, so no holes were found. `quiddity::mesh` turns a clean mesh into planes, cylinders and cones, and recognises that: `recognise_stl_bytes`, `recognise_triangles`, and `recognise_faceted_part` for a part with mesh solids. See [docs/meshes.md](docs/meshes.md).
+  - **Only on request.** `recognise`, the evidence, the plan, the command line and Python read every file as before.
+  - **Sizes are estimated:** records on converted faces have the new status `estimated_from_mesh`, never `verified`, and the document says `mesh_estimated`. Their face numbers are the converted part's; `conversion.sources` leads back to the triangles.
+  - **Not covered:** balls, tori, freeform surfaces, and noisy or open meshes are refused with a warning. A true polygon of up to eighteen sides is read as round, with a warning.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

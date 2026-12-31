@@ -135,8 +135,8 @@ pub struct RecognitionDocument {
     /// ([`crate::RecognitionOptions::integration_budget`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<Budget>,
-    /// True when sizes and positions were estimated from analytic surfaces fitted to a
-    /// triangle mesh rather than an exact B-rep.
+    /// Whether any face was fitted to a triangle mesh ([`crate::mesh`]), so that sizes and
+    /// positions of the records on it are estimated. Never so for a part recognised as read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mesh_estimated: bool,
 }
@@ -639,7 +639,6 @@ pub(crate) fn working_families(features: &Features) -> Vec<(String, Vec<Value>)>
 /// The document of *recognition*, a part of *face_count* faces: each record with its
 /// fingerprint's faces (or source evidence's defining faces for a refusal).
 pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocument {
-    let face_count = recognition.effective_face_count.unwrap_or(face_count);
     let working = recognition.features.working();
     let faces: BTreeMap<&str, &Vec<usize>> = recognition
         .fingerprints
@@ -713,13 +712,15 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
                 all.extend(&faces);
                 sorted(&all)
             };
-            let raw_status = record_status(&recognition.features, family, n, parameters, &families);
-            let evidence_status =
-                if recognition.mesh_estimated && raw_status == EvidenceStatus::Verified {
+            // On fitted faces nothing is proved of the part itself, only of what was fitted.
+            let estimated = |f: &usize| recognition.estimated_faces.get(*f) == Some(&true);
+            let status = record_status(&recognition.features, family, n, parameters, &families);
+            let evidence_status = match status {
+                EvidenceStatus::Verified if faces.iter().any(estimated) => {
                     EvidenceStatus::EstimatedFromMesh
-                } else {
-                    raw_status
-                };
+                }
+                status => status,
+            };
             records.push(Record {
                 record_type: ty.into(),
                 members,
@@ -775,7 +776,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
             );
             budget
         }),
-        mesh_estimated: recognition.mesh_estimated,
+        mesh_estimated: recognition.estimated_faces.contains(&true),
     }
 }
 

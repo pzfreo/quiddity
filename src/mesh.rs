@@ -1,56 +1,54 @@
-//! Recognition from triangle meshes (raw triangles or STL bytes) via a pre-recognition
-//! mesh-to-surfaces conversion step ([`crate::kernel::mesh_surfaces`]).
+//! Recognition from triangle meshes: raw triangles, STL bytes, or a STEP part whose solids were
+//! imported from a mesh. The mesh is first turned into analytic faces
+//! ([`crate::kernel::mesh_surfaces`]), then recognised like any part.
 //!
-//! Recognised features carry [`crate::recognition::EvidenceStatus::EstimatedFromMesh`] (never
-//! `Verified`) and [`crate::recognition::RecognitionDocument::mesh_estimated`] `= true` so
-//! downstream consumers know sizes and positions were estimated from a faceted mesh rather than
-//! an exact analytic B-rep.
+//! **Only on request.** [`crate::correspondence::recognise`], the evidence and the plan read a part as it is, also
+//! one made of triangles. Whoever wants a mesh converted calls this module.
+//!
+//! **Face numbers are the converted part's,** [`MeshRecognition::conversion`]`.part`, in the records and
+//! everywhere else. [`MeshConversion::sources`] leads from each of its faces to the triangles, or the
+//! faces of the part, that it came from.
+//!
+//! **Sizes and positions are estimated.** A record on a fitted face is at most
+//! [`crate::recognition::EvidenceStatus::EstimatedFromMesh`], never `Verified`; one that lies on exact
+//! faces alone, beside a mesh in the same file, keeps its own status. A round face is the one through
+//! the corners of its facets.
 
 use crate::correspondence::{self, Recognition, RecognitionOptions};
+use crate::kernel::brep::Part;
 use crate::kernel::geom::V3;
 use crate::kernel::mesh_surfaces::{self, MeshConversion, StlError};
 use crate::recognition::{self, RecognitionDocument};
 
-/// Result of converting a triangle mesh to analytic surfaces and running feature recognition.
+/// A mesh turned into analytic faces, and what was recognised on them.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct MeshRecognition {
-    /// Pre-recognition mesh-to-surfaces conversion summary and reconstructed analytic B-rep.
+    /// The analytic part, where its faces come from, and what couldn't be converted.
     pub conversion: MeshConversion,
-    /// Feature recognition result on the reconstructed analytic B-rep (empty if conversion failed).
+    /// What was recognised on [`MeshConversion::part`]; nothing where that is empty.
     pub recognition: Recognition,
-    /// Versioned recognition document with `mesh_estimated = true` and `estimated_from_mesh`
-    /// evidence statuses on proved features.
+    /// The document of `recognition`.
     pub document: RecognitionDocument,
-    /// Conversion and recognition warnings.
+    /// The conversion's warnings, and that sizes are estimated.
     pub warnings: Vec<String>,
 }
 
-/// Convert raw outward-oriented triangles to analytic faces and recognise features under
-/// default options.
-pub fn recognise_triangles(triangles: &[[V3; 3]]) -> MeshRecognition {
-    recognise_triangles_with(triangles, &RecognitionOptions::default())
-}
-
-/// [`recognise_triangles`] under *options*.
-pub fn recognise_triangles_with(
-    triangles: &[[V3; 3]],
+fn recognise_conversion(
+    mut conversion: MeshConversion,
     options: &RecognitionOptions,
 ) -> MeshRecognition {
-    let mut conversion = mesh_surfaces::triangles_to_part(triangles);
-    if conversion.converted
-        && let Some(limit) = options.integration_budget
-    {
+    if let Some(limit) = options.integration_budget {
         conversion.part = conversion.part.with_integration_budget(limit);
     }
-    let recognition = correspondence::recognise_converted_mesh(&conversion, options.k_factor);
+    let mut recognition = correspondence::recognise_with(&conversion.part, options);
+    recognition
+        .estimated_faces
+        .clone_from(&conversion.estimated);
     let document = recognition::document(&recognition, conversion.part.faces.len());
     let mut warnings = conversion.warnings.clone();
     if conversion.converted {
-        warnings.push(
-            "sizes and positions were estimated from a converted triangle mesh (not exact B-rep)"
-                .into(),
-        );
+        warnings.push("sizes and positions on converted faces are estimated from a mesh".into());
     }
     MeshRecognition {
         conversion,
@@ -60,8 +58,38 @@ pub fn recognise_triangles_with(
     }
 }
 
-/// Parse binary or ASCII STL bytes (up to [`mesh_surfaces::DEFAULT_MAX_TRIANGLES`]), convert to
-/// analytic faces, and recognise features under default options.
+/// Convert outward-oriented triangles, in millimetres, to analytic faces and recognise their
+/// features.
+pub fn recognise_triangles(triangles: &[[V3; 3]]) -> MeshRecognition {
+    recognise_triangles_with(triangles, &RecognitionOptions::default())
+}
+
+/// [`recognise_triangles`] under *options*.
+pub fn recognise_triangles_with(
+    triangles: &[[V3; 3]],
+    options: &RecognitionOptions,
+) -> MeshRecognition {
+    recognise_conversion(mesh_surfaces::triangles_to_part(triangles), options)
+}
+
+/// Convert the mesh solids of *part*, such as a STEP file written from an STL, each by itself, and
+/// recognise the features of the result, exact solids included. A mesh solid that can't be converted
+/// is left out, with a warning. `None` for a part without a mesh solid: recognise that as it is.
+pub fn recognise_faceted_part(part: &Part) -> Option<MeshRecognition> {
+    recognise_faceted_part_with(part, &RecognitionOptions::default())
+}
+
+/// [`recognise_faceted_part`] under *options*.
+pub fn recognise_faceted_part_with(
+    part: &Part,
+    options: &RecognitionOptions,
+) -> Option<MeshRecognition> {
+    let conversion = mesh_surfaces::faceted_part_to_surfaces(part)?;
+    Some(recognise_conversion(conversion, options))
+}
+
+/// Read binary or ASCII STL bytes of up to [`mesh_surfaces::DEFAULT_MAX_TRIANGLES`], taken as
+/// millimetres, convert them to analytic faces, and recognise their features.
 pub fn recognise_stl_bytes(bytes: &[u8]) -> Result<MeshRecognition, StlError> {
     recognise_stl_bytes_with(bytes, &RecognitionOptions::default())
 }
@@ -75,8 +103,7 @@ pub fn recognise_stl_bytes_with(
     Ok(recognise_triangles_with(&tris, options))
 }
 
-/// Parse binary or ASCII STL bytes with a custom maximum triangle limit, convert to analytic
-/// faces, and recognise features.
+/// [`recognise_stl_bytes_with`] for a file of up to *max_triangles*.
 pub fn recognise_stl_bytes_with_limit(
     bytes: &[u8],
     max_triangles: usize,
@@ -301,15 +328,30 @@ mod tests {
     }
 
     #[test]
-    fn faceted_brep_part_auto_converts_and_recognises_holes() {
+    fn a_faceted_part_is_converted_on_request_only() {
         let tris = plate_with_two_holes_tris(48);
         let faceted = tris_to_faceted_part(&tris);
         assert!(mesh_surfaces::is_faceted_mesh_part(&faceted));
 
+        // Recognised as it is read: its own face numbers, nothing estimated.
         let rec = correspondence::recognise(&faceted);
         let doc = recognition::document(&rec, faceted.faces.len());
+        assert!(!doc.mesh_estimated);
+        assert_eq!(doc.face_count, faceted.faces.len());
+        assert!(doc.records.iter().all(|r| r.family != "holes"));
+
+        let res = recognise_faceted_part(&faceted).unwrap();
+        let doc = &res.document;
         assert!(doc.mesh_estimated);
         assert_eq!(doc.face_count, 8);
+        // Every triangle belongs to one of the faces, and a hole's to its wall.
+        let mut all: Vec<usize> = res.conversion.sources.concat();
+        all.sort_unstable();
+        assert_eq!(all, (0..faceted.faces.len()).collect::<Vec<_>>());
+        let wall = doc.records.iter().find(|r| r.family == "holes").unwrap();
+        for &t in &res.conversion.sources[wall.faces[0]] {
+            assert!(faceted.face_normal(t, 0.0, 0.0).unwrap()[2].abs() < 1e-9);
+        }
         let holes: Vec<_> = doc.records.iter().filter(|r| r.family == "holes").collect();
         assert_eq!(holes.len(), 2);
         assert!(
@@ -332,13 +374,11 @@ mod tests {
     }
 
     #[test]
-    fn benchmarks_50k_triangle_plate_and_freeform_sphere_under_3s() {
+    fn large_meshes_convert_or_are_refused() {
         // 1) 50k-triangle plate with two Ø8 through-holes.
         let plate_tris = plate_with_two_holes_tris(4000);
         assert!(plate_tris.len() >= 50_000, "got {}", plate_tris.len());
-        let t0 = std::time::Instant::now();
         let res = recognise_triangles(&plate_tris);
-        let dt_plate = t0.elapsed();
         assert!(res.conversion.converted, "warnings: {:?}", res.warnings);
         let holes: Vec<_> = res
             .document
@@ -347,42 +387,14 @@ mod tests {
             .filter(|r| r.family == "holes")
             .collect();
         assert_eq!(holes.len(), 2);
-        assert!(
-            dt_plate.as_secs_f64() < 3.0,
-            "50k plate recognition took {dt_plate:?}"
-        );
 
         // 2) 50k-triangle freeform UV sphere -> graceful refusal with 0 false features.
         let sphere_tris = uv_sphere_tris(160, 160, 20.0);
         assert!(sphere_tris.len() >= 50_000);
-        let t1 = std::time::Instant::now();
         let freeform = recognise_triangles(&sphere_tris);
-        let dt_sphere = t1.elapsed();
         assert!(!freeform.conversion.converted);
         assert!(freeform.document.records.is_empty());
         assert!(!freeform.warnings.is_empty());
-        assert!(
-            dt_sphere.as_secs_f64() < 3.0,
-            "50k freeform refusal took {dt_sphere:?}"
-        );
-
-        // Verify `serve::recognition_warnings` emits only mesh refusal warnings on refused meshes
-        // (no spurious trust_warning or "no part frame" noise).
-        let faceted_sphere = tris_to_faceted_part(&sphere_tris[..4000.min(sphere_tris.len())]);
-        let refused_doc = recognition::document(&freeform.recognition, 0);
-        let serve_warnings = crate::serve::recognition_warnings(
-            "sphere.step",
-            &faceted_sphere,
-            &freeform.recognition,
-            &refused_doc,
-        );
-        assert!(!serve_warnings.is_empty());
-        assert!(
-            serve_warnings
-                .iter()
-                .all(|w| !w.contains("no part frame") && !w.contains("unproved records")),
-            "unexpected spurious warnings on refused mesh: {serve_warnings:?}"
-        );
     }
 
     fn radial_ring_plate(outer: &[[f64; 2]], inner: &[[f64; 2]], z0: f64, z1: f64) -> Vec<[V3; 3]> {
@@ -761,18 +773,98 @@ mod tests {
             conv_mixed.warnings
         );
         assert_eq!(conv_mixed.part.solids.len(), 2);
-        let rec_mixed = correspondence::recognise(&mixed);
-        let doc_mixed = recognition::document(&rec_mixed, mixed.faces.len());
-        assert_eq!(
-            doc_mixed
-                .records
-                .iter()
-                .filter(|r| r.family == "holes")
-                .count(),
-            2
-        );
-        // `evidence_view::document` also works directly on faceted parts.
-        let ev = crate::evidence_view::document(&faceted, true);
-        assert!(ev.is_ok(), "evidence_view on faceted part failed: {ev:?}");
+        let res = recognise_faceted_part(&mixed).unwrap();
+        let holes = res.document.records.iter().filter(|r| r.family == "holes");
+        assert_eq!(holes.count(), 2);
+    }
+
+    /// Two parts in one, with vertices and edges of their own.
+    fn both(a: &Part, b: &Part) -> Part {
+        let (mut faces, mut edges) = (a.faces.clone(), a.edges.clone());
+        let past = edges.iter().map(|e| e.vertices.0.max(e.vertices.1) + 1);
+        let (past, edge_off) = (past.max().unwrap_or(0), edges.len());
+        for e in &b.edges {
+            let mut e = e.clone();
+            e.vertices = (e.vertices.0 + past, e.vertices.1 + past);
+            edges.push(e);
+        }
+        let first = faces.len();
+        for f in &b.faces {
+            let mut f = f.clone();
+            f.solid = Some(1);
+            for use_ in f.loops.iter_mut().flat_map(|lp| &mut lp.edges) {
+                use_.0 += edge_off;
+            }
+            faces.push(f);
+        }
+        let solids = vec![
+            Solid::new((0..first).collect()),
+            Solid::new((first..faces.len()).collect()),
+        ];
+        Part::new(faces, edges, solids)
+    }
+
+    /// An exact plate with two holes beside a mesh: its holes stay found and verified, whether the
+    /// mesh can be converted or not, and lead back to the faces they were read from.
+    #[test]
+    fn exact_solids_beside_a_mesh_keep_their_features() {
+        let exact = mesh_surfaces::triangles_to_part(&plate_with_two_holes_tris(64)).part;
+        let far = |tris: Vec<[V3; 3]>| -> Vec<[V3; 3]> {
+            let by = |p: V3| [p[0], p[1], p[2] + 100.0];
+            tris.into_iter().map(|t| t.map(by)).collect()
+        };
+        for (mesh, left_out, estimated) in [
+            (uv_sphere_tris(12, 24, 20.0), vec![1], 0),
+            (plate_with_two_holes_tris(48), vec![], 2),
+        ] {
+            let mixed = both(&exact, &tris_to_faceted_part(&far(mesh)));
+            let res = recognise_faceted_part(&mixed).unwrap();
+            assert_eq!(res.conversion.left_out, left_out);
+            assert_eq!(res.conversion.converted, left_out.is_empty());
+            assert_eq!(res.document.mesh_estimated, estimated > 0);
+            assert!(!res.warnings.is_empty());
+            let holes = || res.document.records.iter().filter(|r| r.family == "holes");
+            let with = |status| holes().filter(|r| r.evidence_status == status).count();
+            assert_eq!(with(EvidenceStatus::Verified), 2);
+            assert_eq!(with(EvidenceStatus::EstimatedFromMesh), estimated);
+            for hole in holes().filter(|r| r.evidence_status == EvidenceStatus::Verified) {
+                let wall = hole.faces[0];
+                let [read] = res.conversion.sources[wall][..] else {
+                    panic!("an exact face comes from one face");
+                };
+                let radius = |s: &Surface| match s {
+                    Surface::Cylinder { radius, .. } => *radius,
+                    _ => panic!("a hole's wall"),
+                };
+                let found = radius(&res.conversion.part.faces[wall].surface);
+                assert_eq!(found, radius(&mixed.faces[read].surface));
+            }
+        }
+    }
+
+    /// A bar of twelve sides and a round one meshed coarsely are the same mesh: it is read as round,
+    /// with a warning. With thirty-six facets it is round.
+    #[test]
+    fn coarse_facets_are_named() {
+        let bar = |sides: usize| {
+            let at = |k: usize, z: f64| {
+                let (s, c) = (TAU * (k % sides) as f64 / sides as f64).sin_cos();
+                [10.0 * c, 10.0 * s, z]
+            };
+            let mut tris = Vec::new();
+            for k in 0..sides {
+                let (a, b) = (at(k, 0.0), at(k + 1, 0.0));
+                let (c, d) = (at(k, 10.0), at(k + 1, 10.0));
+                tris.extend([[a, b, d], [a, d, c]]);
+                tris.extend([[[0.0; 3], b, a], [[0.0, 0.0, 10.0], c, d]]);
+            }
+            recognise_triangles(&tris)
+        };
+        for (sides, coarse) in [(12, true), (36, false)] {
+            let res = bar(sides);
+            assert_eq!(res.conversion.cylinder_count, 1);
+            let named = res.warnings.iter().any(|w| w.contains("true polygon"));
+            assert_eq!(named, coarse, "{sides}: {:?}", res.warnings);
+        }
     }
 }

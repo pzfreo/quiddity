@@ -403,13 +403,6 @@ pub(crate) fn recognition_warnings(
     recognition: &Recognition,
     document: &RecognitionDocument,
 ) -> Vec<String> {
-    if document.mesh_estimated && document.face_count == 0 {
-        return recognition
-            .mesh_warnings
-            .iter()
-            .map(|mw| format!("{path}: warning: {mw}"))
-            .collect();
-    }
     let mut warnings: Vec<String> = trust_warning(path, part, document).into_iter().collect();
     warnings.extend(
         part.input_repairs()
@@ -437,16 +430,6 @@ pub(crate) fn recognition_warnings(
              document.budget)",
             budget.limit, budget.count
         ));
-    }
-    if document.mesh_estimated {
-        for mw in &recognition.mesh_warnings {
-            warnings.push(format!("{path}: warning: {mw}"));
-        }
-        if !document.records.is_empty() {
-            warnings.push(format!(
-                "{path}: warning: sizes and positions were estimated from a converted triangle mesh"
-            ));
-        }
     }
     if let RecordFrame::Refused { reason } = &recognition.frame {
         warnings.push(format!(
