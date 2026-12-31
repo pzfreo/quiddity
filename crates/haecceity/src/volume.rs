@@ -196,6 +196,8 @@ const MAX_BOTH_WAYS_LINES: usize = MAX_CROSSING_LINES;
 thread_local! {
     /// The lines this thread may still use for its question.
     static LINES_LEFT: Cell<usize> = const { Cell::new(usize::MAX) };
+    /// Whether a sum didn't settle since this question was asked (L6).
+    static UNSETTLED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// *ask* with at most *lines* lines, and how many it used.
@@ -367,8 +369,8 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// refusal, if that wasn't too costly: what they share is the same.
 ///
 /// Without an answer either way, 0 is still given where it is proved that nothing is shared, though
-/// the solids touch in many places: a tab in a slot, a tube end on a tube. Near both, all faces
-/// must be flat or cylindrical. Such a 0 means: measured at right angles from their faces, what
+/// the solids touch in many places: a tab in a slot, a tube end on a tube. Wherever both are near,
+/// all faces must be flat or cylindrical. Such a 0 means: measured at right angles from their faces, what
 /// they share is at most 2e-6 mm thick. On 1 dm² of contact that can be 0.02 mm³. Beside edges it
 /// can hide less than 1e-8 of the smaller solid and 1e-3 mm³ more. Faces that lie on each other
 /// must do so to about 1e-7 mm: parts turned out of the axes and written with 6 or 7 decimals may
@@ -419,11 +421,38 @@ pub fn common_volume_despite_unread_faces(
     solid: &Classifier<'_>,
     probe: &Probe<'_>,
 ) -> Option<f64> {
+    UNSETTLED.set(false);
     let first = || volume_one_way(solid, probe, f64::INFINITY);
     let (answer, used) = with_lines(usize::MAX, first);
     answer
         .or_else(|| volume_the_other_way(solid, probe, used))
         .or_else(|| touching::apart(solid, probe).then_some(0.))
+        .or_else(|| volume_but_for_layers(solid, probe))
+}
+
+/// The volume where a sum didn't settle beside a height at which a round wall is only touched: with
+/// thin layers left out there, and what they can hold counted against the agreement of two passes.
+/// The argument is `docs/thin-layers.md`, with the marks used here (L1 to L6).
+fn volume_but_for_layers(solid: &Classifier<'_>, probe: &Probe<'_>) -> Option<f64> {
+    if !UNSETTLED.replace(false) {
+        return None;
+    }
+    // Both are whole solids then (L6).
+    let (other, tool, _) = other_way(solid, probe)?;
+    let mass = |c: &Classifier<'_>| {
+        let part = c.rays().part;
+        part.solid_mass(part.faces[*c.rays().faces.first()?].solid?)
+    };
+    let ((v, a), (w, b)) = (mass(solid)?, mass(&other)?);
+    let (smaller, section) = (v.min(w), 0.5 * a.min(b));
+    let ask = |solid: &Classifier<'_>, probe: &Probe<'_>| {
+        past_curved_in(solid, probe, (f64::INFINITY, smaller), Some(section))
+    };
+    let (answer, used) = with_lines(MAX_BOTH_WAYS_LINES, || ask(solid, probe));
+    answer.or_else(|| {
+        let left = MAX_BOTH_WAYS_LINES.checked_sub(used).filter(|&n| n > 0)?;
+        with_lines(left, || ask(&other, &tool)).0
+    })
 }
 
 fn volume_the_other_way(solid: &Classifier<'_>, probe: &Probe<'_>, used: usize) -> Option<f64> {
@@ -525,6 +554,7 @@ pub fn fills_at_most_despite_unread_faces(
 }
 
 fn fills(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
+    UNSETTLED.set(false);
     if limit == 0.0
         && let Some(members) = solid.members.as_deref().filter(|m| !m.is_empty())
         && (0..solid.rays().part.solids.len()).all(|s| solid.rays().part.solid_is_valid(s))
@@ -591,7 +621,10 @@ fn fills(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64) -> bool {
             match answer {
                 Some(_) => at_most(answer),
                 // (With *limit* 0 the passes give no answer where they find material.)
-                None => limit >= 0. && touching::apart(solid, probe),
+                None => {
+                    limit >= 0. && touching::apart(solid, probe)
+                        || limit > 0. && at_most(volume_but_for_layers(solid, probe))
+                }
             }
         }
     })
@@ -1513,7 +1546,15 @@ struct Free<'a> {
     /// The Bézier points of each spline piece near the probe. Both passes break at every
     /// piece's ends, so that none lies between their lines: a rib or a spike has its own knots.
     pieces: &'a [Vec<V3>],
+    /// Set where thin layers are left out beside turning heights: the largest section what is
+    /// shared can have, and what all layers so far can hold (L2).
+    layers: Option<(f64, &'a Cell<f64>)>,
 }
+
+/// How near a layer a slice must fail to settle for the layers to be tried (L6).
+const NARROW: f64 = 1e-4;
+/// How thick a layer is on the side of the axis, and on the other (L1).
+const LAYER: (f64, f64) = (1e-8, 1e-9);
 
 /// Two passes at right angles agree when they differ by no more than this share of the probe,
 /// and a volume this near none or all of it is settled only by proof.
@@ -1599,6 +1640,16 @@ fn sliced_whole(a: &RayCaster<'_>, b: &RayCaster<'_>, region: &Bounds) -> bool {
 /// two passes along different axes to agree. A volume past *limit* of the probe is returned as
 /// soon as one pass finds it: it can only refuse the caller's question.
 fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f64) -> Option<f64> {
+    past_curved_in(solid, probe, (limit, smaller), None)
+}
+
+/// [`past_curved`]; with *section* thin layers are left out (L1), and no answer is none or all.
+fn past_curved_in(
+    solid: &Classifier<'_>,
+    probe: &Probe<'_>,
+    (limit, smaller): (f64, f64),
+    section: Option<f64>,
+) -> Option<f64> {
     let rays = solid.rays();
     if !solid.members.as_deref()?.is_empty() {
         return None;
@@ -1636,7 +1687,7 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f
             && (u.is_finite() || v.is_finite());
         plain || (!closed && rays.part.trims_read(f))
     };
-    if doubtful.is_empty() || !rays.faces.iter().all(trims) {
+    if doubtful.is_empty() && section.is_none() || !rays.faces.iter().all(trims) {
         return None;
     }
     let whole = probe_volume(probe).filter(|&v| v > 0.)?;
@@ -1664,13 +1715,16 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f
             );
         }
     }
+    // A pass's volumes, and what its layers can hold.
     let pass = |inset: f64, turn: u8| {
+        let booked = Cell::new(0.);
         let free = Free {
             clear: &clear,
             crossing,
             compared: clear.len() < doubtful.len(),
             turn,
             pieces: &pieces,
+            layers: section.map(|s| (s, &booked)),
         };
         let (pair, _) = measured_in_frame(
             solid,
@@ -1681,11 +1735,16 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f
             None,
             (None, Some(free)),
         )?;
-        Some(pair)
+        Some((pair, booked.get()))
     };
+    // Neither none nor all of the probe, by more than may be missed (L5).
+    let inner = |v: f64| v > agreement && whole - v > agreement;
     if clear.len() == doubtful.len() {
         // With no face inside, the probe is all material or all air.
         if plain.iter().all(proved) {
+            if section.is_some() {
+                return None;
+            }
             return match solid.classify(probe.inner_point()?) {
                 State::In => Some(whole),
                 State::Out => Some(0.),
@@ -1694,24 +1753,34 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f
         }
         let within = (0..3)
             .all(|k| pb.min[k] >= sb.min[k] - COORD_FLOOR && pb.max[k] <= sb.max[k] + COORD_FLOOR);
-        let measured = |turn| match pass(inset, turn)? {
-            [0., _] => Some(0.),
-            [_, 0.] if within => Some(whole),
-            _ => Some(pass(0., turn)?[0]),
+        let volume = |turn| pass(0., turn).map(|(pair, booked)| (pair[0], booked));
+        let measured = |turn| {
+            if section.is_some() {
+                return volume(turn);
+            }
+            match pass(inset, turn)?.0 {
+                [0., _] => Some((0., 0.)),
+                [_, 0.] if within => Some((whole, 0.)),
+                _ => volume(turn),
+            }
         };
         // Every turning height is known here, so a pass would do, but for edges that lie off
         // their faces: lines at the height of such a crack miss a wall. So two passes along
         // different axes must agree. None and all of the probe count only if both find exactly
         // that.
         let end = |v: f64| v == 0. || v == whole;
-        let mut seen: Vec<f64> = Vec::new();
-        for v in (0..3).filter_map(measured) {
-            let agrees = |&&w: &&f64| v == w || !end(v) && !end(w) && (v - w).abs() <= agreement;
-            if let Some(&w) = seen.iter().find(agrees) {
+        let mut seen: Vec<(f64, f64)> = Vec::new();
+        for (v, b) in (0..3).filter_map(measured) {
+            // (L4.)
+            let agrees = |&&(w, c): &&(f64, f64)| {
+                v == w && b + c == 0. || !end(v) && !end(w) && (v - w).abs() + b + c <= agreement
+            };
+            if let Some(&(w, _)) = seen.iter().find(agrees) {
                 // Where cylinders cross, none and all are never read off the lines.
-                return (!crossing || !end(w)).then_some(w);
+                let allowed = section.map_or(!crossing || !end(w), |_| inner(w));
+                return allowed.then_some(w);
             }
-            seen.push(v);
+            seen.push((v, b));
         }
         return None;
     }
@@ -1742,9 +1811,9 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f
             .count();
         reach::volume(&spot) <= spare && across < 2 && plain.iter().all(proved)
     };
-    let mut seen: Vec<f64> = Vec::new();
+    let mut seen: Vec<(f64, f64)> = Vec::new();
     for turn in if crossing { [1, 2, 0] } else { [0, 2, 1] } {
-        let Some([m, _]) = pass(0., turn) else {
+        let Some(([m, _], b)) = pass(0., turn) else {
             // Only the slices along the common normal miss nothing (`sliced_whole`).
             if crossing && turn == 1 {
                 return None;
@@ -1759,12 +1828,13 @@ fn past_curved(solid: &Classifier<'_>, probe: &Probe<'_>, limit: f64, smaller: f
         } else {
             &seen[..]
         };
-        if let Some(&v) = trusted.iter().find(|&&v| (v - m).abs() <= agreement) {
-            let spare = agreement;
-            let near = v <= spare || whole - v <= spare;
-            return (0. < v && v < whole && (!near || beside_one_spot(spare))).then_some(v);
+        // (L4.)
+        let agrees = |&&(v, c): &&(f64, f64)| (v - m).abs() + b + c <= agreement;
+        if let Some(&(v, _)) = trusted.iter().find(agrees) {
+            let beside = || section.is_none() && beside_one_spot(agreement);
+            return (0. < v && v < whole && (inner(v) || beside())).then_some(v);
         }
-        seen.push(m);
+        seen.push((m, b));
     }
     None
 }
@@ -2058,7 +2128,7 @@ fn measured_in_frame(
     let bad = || unres.get() || active.is_some_and(|s| s.doubt.get());
     let lines = Cell::new(0);
     let bounded = internal || curved;
-    let budget = if crossing.is_some() {
+    let budget = if crossing.is_some() || free.is_some_and(|f| f.layers.is_some()) {
         MAX_CROSSING_LINES
     } else if internal || curved_union || free.is_some() {
         MAX_UNION_LINES
@@ -2386,10 +2456,12 @@ fn measured_in_frame(
     if support.is_some() {
         tests::SUPPORTS.set(tests::SUPPORTS.get() + 1);
     }
+    let asked = Cell::new(f64::NAN);
     let area = |h: f64| {
         if bad() || support.is_some_and(|(lo, hi)| h < lo || h > hi) {
             return [0.0, 0.0];
         }
+        asked.set(h);
         let mut ss = widths.clone();
         if linear {
             curved::line_breaks(&mine, &theirs, frame, h, &mut ss);
@@ -2479,7 +2551,27 @@ fn measured_in_frame(
     }
     let h_rule = fc.as_ref().map_or(rule, |c| Rule::Cut(c, None));
     let panel_count = hs.len() + 1;
-    let total = if witness {
+    // The parts of the range between the layers (L1, L3), and what the layers can hold (L2).
+    let parts = free.and_then(|f| f.layers).filter(|_| inset == 0.);
+    let parts = parts.map(|(section, booked)| {
+        let mut layers = curved::turns(&mine, &region, frame.z);
+        layers.extend(curved::turns(&theirs, &region, frame.z));
+        let parts = gaps_between((h0, h1), layers);
+        let kept: f64 = parts.iter().map(|&(a, b)| b - a).sum();
+        booked.set(booked.get() + section * (h1 - h0 - kept).max(0.));
+        parts
+    });
+    let total = if let Some(parts) = parts {
+        let rule = h_rule.per(parts.len().max(1) as f64);
+        let mut total = [0.; 2];
+        for part in parts {
+            total = add(
+                total,
+                integrate_until(&area, part, hs.clone(), rule, &|_| unres.get()).0,
+            );
+        }
+        Some((total, false))
+    } else if witness {
         let slab = |lo, hi| {
             let value = h_rule.interval(&area, lo, hi, panel_count);
             (!bad()).then_some(value)
@@ -2494,6 +2586,18 @@ fn measured_in_frame(
     // What was left out may be all there is: an answer of nothing at all needs the uncut pass.
     let nothing = active.is_some_and(|s| s.thin.iter().any(|w| w.get() > 0.0))
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
+    if unres.get() && inset == 0. {
+        // The last slice asked is the one that didn't settle (L6).
+        let mut layers = curved::turns(&mine, &region, frame.z);
+        layers.extend(curved::turns(&theirs, &region, frame.z));
+        let h = asked.get();
+        if layers
+            .iter()
+            .any(|&(a, b)| a - NARROW < h && h < b + NARROW)
+        {
+            UNSETTLED.set(true);
+        }
+    }
     let uncertain = splines.unresolved_contact && matches!(total, Some(([0., _], false)));
     if !supported || bad() || total.is_none() || nothing || uncertain {
         // A trimmed barrel can have an unresolved ray through an end
@@ -2526,6 +2630,23 @@ fn measured_in_frame(
         return None;
     }
     total
+}
+
+/// What is left of a range without these stretches.
+fn gaps_between((lo, hi): Span, mut out: Vec<Span>) -> Vec<Span> {
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut parts, mut from) = (Vec::new(), lo);
+    for (a, b) in out {
+        if a > from {
+            parts.push((from, a.min(hi)));
+        }
+        from = from.max(b);
+        if from >= hi {
+            return parts;
+        }
+    }
+    parts.push((from, hi));
+    parts
 }
 
 /// A cylinder's silhouette may have no edge, e.g. a seamless band between
@@ -4439,6 +4560,7 @@ pub(crate) mod tests {
                         compared: true,
                         turn,
                         pieces: &[],
+                        layers: None,
                     };
                     let (pair, _) = measured_in_frame(
                         &body,
@@ -4504,6 +4626,38 @@ pub(crate) mod tests {
             let probe = Probe::Solid(RayCaster::for_solid(&part, other));
             let v = common_volume(&body, &probe).unwrap();
             assert!((v / 472.59928426 - 1.).abs() < 1e-9, "{v}");
+        }
+    }
+
+    /// Seven wires dip 0.1 mm into a frame, over 210 mm in all: beside their lowest line the sum
+    /// of the slices doesn't settle (#954).
+    #[test]
+    fn a_wire_grid_is_measured_but_for_a_thin_layer() {
+        let part = fixture("wire_grid_dipping_into_a_frame.step.gz");
+        let (r, d) = (1.5_f64, 0.1);
+        let segment = r * r * (1. - d / r).acos() - (r - d) * (2. * r * d - d * d).sqrt();
+        for (one, other) in [(0, 1), (1, 0)] {
+            let body = Classifier::for_solid(&part, one);
+            let probe = Probe::Solid(RayCaster::for_solid(&part, other));
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / (210. * segment) - 1.).abs() < 1e-9, "{v}");
+            let share = v / probe_volume(&probe).unwrap();
+            assert!(fills_at_most(&body, &probe, 1.01 * share));
+            assert!(!fills_at_most(&body, &probe, 0.99 * share));
+        }
+    }
+
+    /// Where solids only touch, a measurement that leaves something out must not say 0.
+    #[test]
+    fn nothing_is_never_told_with_layers_left_out() {
+        for name in ["tab_in_a_slot", "tee_in_its_mould", "block_and_its_cavity"] {
+            let part = fixture(&format!("touching/{name}.step.gz"));
+            for (one, other) in [(0, 1), (1, 0)] {
+                let body = Classifier::for_solid(&part, one);
+                let probe = Probe::Solid(RayCaster::for_solid(&part, other));
+                UNSETTLED.set(true);
+                assert_eq!(volume_but_for_layers(&body, &probe), None, "{name}");
+            }
         }
     }
 

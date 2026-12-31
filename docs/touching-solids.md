@@ -17,24 +17,47 @@ A and B are solids, C is what they share. T = 2e-6 mm. If every check passes, `c
 The public docs promise 2e-6 mm of thickness, more than the argument needs.
 
 What is taken for granted: a solid's faces meet only at their edges. Checked: each is one whole,
-valid solid with a known positive volume, and has at most 64 faces near.
+valid solid with a known positive volume, before anything else is told of it, and has at most 64
+faces near a box.
 
 ## 1. Which walls
 
-- The **core** is a box that holds the overlap of both solids' boxes. C lies in it, so only walls
-  that miss it are left out. All others are examined, of both solids, also where a wall runs deep
-  inside the other solid: the point asked is inside there, and there is no proof.
-- The **region** is a wider box round the core. Every face that reaches it must be flat or
+- The **cores** are boxes that together hold all of C. First there is one, round the overlap of both
+  solids' boxes; it is halved where it must be. Walls that miss all cores are left out. All others
+  are examined in each core they reach, of both solids, also where a wall runs deep inside the
+  other solid: the point asked is inside there, and there is no proof. The first box takes both
+  solids' boxes as true. The box of a solid with a face read as the other piece (#976, #992) can be
+  too small, and then so can this one; `common_volume` says so in its docs.
+- The **region** of a core is a wider box round it. Every face that reaches it must be flat or
   cylindrical.
+- **K1.** A face reaches a region if its box does (C19) and its surface comes as near to the
+  region's middle as the corners are. That distance is a lower bound, for a cone with both its
+  halves and for a torus that cuts itself with both its circles. It is widened by as much as the
+  face's box.
+- **K2.** A core is left out where one solid has no face that reaches its region and is outside
+  there: C has nothing in it. No wall runs through the region, so all of it is on one side. That it
+  is the outside is told by a part of it past the solid's box, or by the `Classifier` at two places.
+  But only for a solid whose faces are all flat, round or conical: which part of another surface a
+  face is can be read wrongly, and with it the solid's box (C19) and the side of a point far away.
+- **K3.** A core is also done where the surfaces of one solid's faces reach it, but not the faces,
+  and the solid is outside there. The part of a surface in the core lies round the place nearest to
+  the core's middle, within the core's diagonal, and is one part if that is at most a quarter of
+  the radius. If no edge runs there and the place isn't on the face, none of that part is.
+- **K4.** A core is halved where a face of another kind reaches its region, or where a solid that
+  isn't shown to be absent has no point to ask from. Both halves are kept, with their common side,
+  so nothing gets lost between them. There is no proof where a core gets too small (as the region is
+  wider, or a tenth of it) or after 4,000 cores.
 - **S2.** Every cell lies in the region made smaller on all sides by the greatest depth asked, and
-  every point asked lies there too. So no unknown surface can matter.
+  every point asked lies there too. A way along a wall (C4) stays in the region as well, all
+  along and not only at its ends. So no unknown surface can matter.
 - **C19.** A box must be a true bound. Points on an edge follow it to a quarter of `edge_tol`, by
   the hull of its control points. A face's box is widened by `edge_tol`, by twice what its edges
   stray from their faces (C), and by how far edge ends lie off their curves (B). A free-form face
   counts with all its control points. No proof: where the sampler stopped before it had shown that
   an edge near, one that sticks out of its face's box, or one of a cone, sphere or torus follows
   its curve (A); where a near edge ends more than 1e-6 mm off it (B); where a face has no parameter
-  domain (D), or its surface is an offset or wasn't read.
+  domain (D), or its surface is an offset or wasn't read. A ball, torus or free-form face read as the
+  other piece (#933, #992) can have too small a box as well; so such solids are never left out by K2.
 
 ## 2. Cells and pieces
 
@@ -92,6 +115,11 @@ touches the boundary of C at a point p of, say, a wall of B.
 
 So p lies on what is booked.
 
+**K5. Several cores.** p lies in C, so in a core that isn't left out: next to p both solids have
+something. It may be any core that holds p. Only the wall round p is spoken of in a) and b), so what
+the ball holds beyond that core doesn't matter. In c) the points beside p may lie in the next core.
+There they are examined or booked too, as that one holds p as well and so wasn't left out.
+
 **L**, the booked length, counts every near edge that isn't shown to be convex (C2). Convex is
 shown where the sine between the walls stays above 0.02 all along, and at four places both walls
 are seen to run back from the edge. The sine is taken at 257 places and changes by at most `h (1/R1
@@ -106,13 +134,15 @@ of C. They are the booked walls moved in by T, with fans at edges and corners:
 
 `a = 1.005 (M + π T L) + 8 π T² N`
 
-M is the booked area of both solids' walls, N the number of near corners. Moving a wall by T
-changes its area by less than 0.5 %, as no radius is below 1e-3 mm. A line bends at most `(1/R1 +
-1/R2) / sine` (C14). Where that isn't shown to stay below 1 / 1e-3 mm, the length counts three
-times and one more corner: the points at distance T from a connected curve of length l have at most
-`3 π T l + 4 π T²` of surface, by Kneser's inequality for parallel sets (C18). Of all bodies with a
-surface a ball holds the most: that is V. How the rest of C's boundary came to be doesn't matter,
-nor do several parts or cavities.
+M is the booked area of both solids' walls, N the number of near corners. Both, and L, are sums over
+all cores: what is near two of them counts twice, which only makes `a` larger. The cores aren't
+judged one by one, for one part of C can touch what is booked in several, and V grows faster than
+`a` (K6). Moving a wall by T changes its area by less than 0.5 %, as no radius is below 1e-3 mm. A
+line bends at most `(1/R1 + 1/R2) / sine` (C14). Where that isn't shown to stay below 1 / 1e-3 mm,
+the length counts three times and one more corner: the points at distance T from a connected curve
+of length l have at most `3 π T l + 4 π T²` of surface, by Kneser's inequality for parallel sets
+(C18). Of all bodies with a surface a ball holds the most: that is V. How the rest of C's boundary
+came to be doesn't matter, nor do several parts or cavities.
 
 ## 6. Edges off their surfaces
 
@@ -130,8 +160,8 @@ booked.
 
 Cells no wider than T across their lines (C8); strips round lines; pieces narrower than T, by the
 greatest distance between their two lines (C7); L; corners. At most 60,000 cells and search steps
-(C17) are looked at. The search ends as soon as more is booked than section 0 allows: what is
-booked only grows.
+(C17) are looked at, over all cores. The search ends as soon as more is booked than section 0
+allows: what is booked only grows.
 
 ## 8. Which side a point is on
 
@@ -160,7 +190,9 @@ No answer, though the solids only touch:
   mm, but they come from springrep, Open CASCADE and one NX file. Other commercial programs weren't
   measured. Turned parts written with 6 or 7 decimals will probably get no answer: that is
   reasoning, not measured;
-- cones, spheres, tori or free-form faces near both.
+- cones, spheres, tori or free-form faces where both solids are near;
+- such faces elsewhere, if the solids are turned out of the axes: the cores follow the axes, so they
+  fit worse, and there can be too many.
 
 The promise doesn't cover the older answer of `common_volume` where the solids' boxes don't meet.
 That goes by points on the edges alone and can miss an overlap up to about 2e-4 mm deep for each
