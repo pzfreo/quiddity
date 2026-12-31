@@ -67,6 +67,9 @@ pub struct Recognition {
     /// Positive body evidence in the inferred frame; never a feature claim.
     #[serde(skip)]
     pub(crate) body_evidence: BTreeMap<usize, crate::recognition::BodyReason>,
+    /// Which faces were fitted to a triangle mesh ([`crate::mesh`]); empty where none was.
+    #[serde(skip)]
+    pub(crate) estimated_faces: Vec<bool>,
 }
 
 /// Caller choices for one recognition ([`recognise_with`], [`fingerprints_with`],
@@ -175,6 +178,7 @@ fn normalisation_refused(part: &Part) -> Recognition {
         bodies: crate::recognition::Bodies::of(part),
         budget: crate::recognition::Budget::of(part),
         body_evidence: BTreeMap::new(),
+        estimated_faces: Vec::new(),
     }
 }
 
@@ -207,6 +211,7 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence,
+            estimated_faces: Vec::new(),
         }
     } else {
         let features: PublishedFeatures = features.into();
@@ -220,6 +225,7 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
+            estimated_faces: Vec::new(),
         }
     }
 }
@@ -334,6 +340,7 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
+            estimated_faces: Vec::new(),
         }
     })
 }

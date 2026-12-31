@@ -135,6 +135,10 @@ pub struct RecognitionDocument {
     /// ([`crate::RecognitionOptions::integration_budget`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<Budget>,
+    /// Whether any face was fitted to a triangle mesh ([`crate::mesh`]), so that sizes and
+    /// positions of the records on it are estimated. Never so for a part recognised as read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mesh_estimated: bool,
 }
 
 /// The caller's per-face integration budget and the faces it refused (each also published as
@@ -708,6 +712,15 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
                 all.extend(&faces);
                 sorted(&all)
             };
+            // On fitted faces nothing is proved of the part itself, only of what was fitted.
+            let estimated = |f: &usize| recognition.estimated_faces.get(*f) == Some(&true);
+            let status = record_status(&recognition.features, family, n, parameters, &families);
+            let evidence_status = match status {
+                EvidenceStatus::Verified if faces.iter().any(estimated) => {
+                    EvidenceStatus::EstimatedFromMesh
+                }
+                status => status,
+            };
             records.push(Record {
                 record_type: ty.into(),
                 members,
@@ -715,13 +728,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
                 faces,
                 id,
                 family: family.clone(),
-                evidence_status: record_status(
-                    &recognition.features,
-                    family,
-                    n,
-                    parameters,
-                    &families,
-                ),
+                evidence_status,
                 parameters: parameters.clone(),
             });
         }
@@ -769,6 +776,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
             );
             budget
         }),
+        mesh_estimated: recognition.estimated_faces.contains(&true),
     }
 }
 

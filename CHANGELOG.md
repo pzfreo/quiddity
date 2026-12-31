@@ -65,6 +65,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **What you get:** two slots, if the floor or skin between them is thicker than 0.001 mm, wherever the part lies. Nearer than that a floor can't be told from the rounding of a file with few decimals, which mustn't split a slot that is one. Where rounding leaves no answer at all so close to the floor, it is asked 0.1 mm off it, as before, and a floor up to that thick stays unseen there.
   - **Not covered:** two openings with rounded ends can still get the full-length slot as well, beside the two short ones, as before. And a rib of up to 0.1 mm along a side wall of the gap (at most a quarter of the slot's width) still isn't seen, because a slot's width is rounded and its walls may lean a little.
 
+- **New in Rust: features from a triangle mesh (For #985).** An STL, or a STEP file written from one, has a flat face for every triangle, so no holes were found. `quiddity::mesh` turns a clean mesh into planes, cylinders and cones, and recognises that: `recognise_stl_bytes`, `recognise_triangles`, and `recognise_faceted_part` for a part with mesh solids. See [docs/meshes.md](docs/meshes.md).
+  - **Only on request.** `recognise`, the evidence, the plan, the command line and Python read every file as before.
+  - **Sizes are estimated:** records on converted faces have the new status `estimated_from_mesh`, never `verified`, and the document says `mesh_estimated`. Their face numbers are the converted part's; `conversion.sources` leads back to the triangles.
+  - **Not covered:** balls, tori, freeform surfaces, and noisy or open meshes are refused with a warning. A true polygon of up to eighteen sides is read as round, with a warning.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.
