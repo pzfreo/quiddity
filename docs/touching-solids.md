@@ -48,7 +48,8 @@ faces near a box.
   so nothing gets lost between them. There is no proof where a core gets too small (as the region is
   wider, or a tenth of it) or after 4,000 cores.
 - **S2.** Every cell lies in the region made smaller on all sides by the greatest depth asked, and
-  every point asked lies there too. So no unknown surface can matter.
+  every point asked lies there too. A way along a wall (C4) stays in the region as well: on a round
+  wall it could bulge out between two places inside. So no unknown surface can matter.
 - **C19.** A box must be a true bound. Points on an edge follow it to a quarter of `edge_tol`, by
   the hull of its control points. A face's box is widened by `edge_tol`, by twice what its edges
   stray from their faces (C), and by how far edge ends lie off their curves (B). A free-form face

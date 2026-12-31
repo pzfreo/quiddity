@@ -2007,8 +2007,17 @@ impl<'a> Cut<'a> {
     /// Whether a short way stays out of every line's strip: shown by bounds over boxes along it.
     /// A surface that lies on the wall must do so all the way.
     fn joined(&self, a: [f64; 2], b: [f64; 2], way: &Way) -> bool {
+        // It stays in the region (S2): beyond it faces that aren't known may cross the wall. A way
+        // on a round wall can bulge out of it between two places inside.
+        let region = &self.body.region;
+        let inside = |path: Patch, _: [f64; 2]| {
+            let p = self.on.position(path)[0];
+            (0..3).all(|k| {
+                p[k].0 >= region.min[k] + COORD_FLOOR && p[k].1 <= region.max[k] - COORD_FLOOR
+            })
+        };
         // At the least limit, or at the greatest, for all lines alike.
-        [way.eta, LYING.1].into_iter().any(|eta| {
+        let clear = [way.eta, LYING.1].into_iter().any(|eta| {
             (self.lines.iter().enumerate()).all(|(i, l)| {
                 self.along(a, b, &|path, step| {
                     let over = l.over(&self.on, path);
@@ -2031,7 +2040,8 @@ impl<'a> Cut<'a> {
                     over.f.0 > level || over.f.1 < -level || over.mid.abs() > by + level + SLACK
                 })
             })
-        })
+        });
+        clear && self.along(a, b, &inside)
     }
 
     fn along(&self, a: [f64; 2], b: [f64; 2], holds: &dyn Fn(Patch, [f64; 2]) -> bool) -> bool {
