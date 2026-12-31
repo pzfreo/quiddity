@@ -41,6 +41,18 @@ pub(crate) fn prism_material_fraction(
     Some(occupied / (size[0] * size[1] * size[2]))
 }
 
+/// Whether the inset prism has a measured volume at all: where [`prism_is_empty`] says no, that tells
+/// material from no answer.
+pub(super) fn prism_is_measured(
+    ctx: &Context<'_>,
+    solid: usize,
+    spans: &Spans,
+    inset: f64,
+) -> bool {
+    let (_, probe) = inset_prism(spans, inset);
+    common_volume(ctx.solid_classifier(solid), &probe).is_some()
+}
+
 internal_entry! {
 /// Whether the inset prism holds no material of *solid* at all (`prism_is_empty`): exactly
 /// zero, not within a tolerance. A probe that cannot answer proves nothing, so is not empty.

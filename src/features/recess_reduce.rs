@@ -11,7 +11,7 @@ use super::Context;
 use super::policy::round_measurement;
 use super::recess_faces::MERGE_TOL;
 use super::recess_records::{Recess, Slot};
-use super::volume_probe::{Spans, prism_is_empty};
+use super::volume_probe::{Spans, prism_is_empty, prism_is_measured};
 use crate::kernel::geom::COORD_FLOOR;
 use crate::kernel::py;
 
@@ -269,10 +269,15 @@ const WALL_INSET: f64 = 0.1;
 /// rounding.
 const END_INSET: f64 = 1e-3;
 
+/// How far it is drawn in at the floor and the mouth where so close to them there is no answer at all:
+/// beside rounded floor edges and a leaning cut a file's rounding can leave none.
+const UNMEASURED_INSET: f64 = 0.1;
+
 /// Whether the gap between collinear arms is empty, as a crossing channel leaves it
 /// (`_gap_is_void`): no material at all between the side walls, over the whole depth of both arms,
 /// also no thin floor or skin. No share is allowed: at its limit the last digits would
-/// decide. A probe that cannot answer proves nothing, so the arms stay apart.
+/// decide. A probe that cannot answer is asked once more, further off the floor and the mouth; if it
+/// still cannot, that proves nothing, and the arms stay apart.
 fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), a: &Slot, b: &Slot) -> bool {
     let side = |arm: &Slot, sign: f64| *arm.w_center + sign * arm.width / 2.0;
     let (low, high) = (
@@ -284,6 +289,15 @@ fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), a: &Slot, b: &S
     spans[a.long_axis()] = gap;
     spans[a.width_axis()] = (low + inset, high - inset);
     spans[a.depth_axis()] = (a.d_lo.min(*b.d_lo), a.d_hi.max(*b.d_hi));
+    if prism_is_empty(ctx, solid, &spans, END_INSET) {
+        return true;
+    }
+    if prism_is_measured(ctx, solid, &spans, END_INSET) {
+        return false;
+    }
+    let (low, high) = spans[a.depth_axis()];
+    let inset = UNMEASURED_INSET.min((high - low) / 4.0);
+    spans[a.depth_axis()] = (low + inset, high - inset);
     prism_is_empty(ctx, solid, &spans, END_INSET)
 }
 

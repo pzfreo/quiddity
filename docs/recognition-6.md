@@ -1920,7 +1920,8 @@ such a limit the last digits decide, so a part could read differently after it w
 
 The gap is asked as a box between the side walls, over the whole depth of both arms, drawn in by
 0.001 mm at the floor, the mouth and the ends. In a file with few decimals the walls of one slot lean
-and miss each other by about as much, so nearer than that no floor can be told from rounding. Across
+and miss each other by about as much, so nearer than that no floor can be told from rounding. Where the volume has no answer so close to
+the floor, it is asked once more 0.1 mm off the floor and the mouth. Across
 the width it is drawn in by 0.1 mm on either side (at most a quarter of the width), because an arm's
 width is rounded and its walls may lean a little. A rib that thin along a side wall is not seen.
 
