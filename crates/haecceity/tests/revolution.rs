@@ -1404,6 +1404,23 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
             [State::In, State::In, State::In, State::Out],
             "turn {k}"
         );
+        let domain = part.domain(0).unwrap();
+        let (lo, hi) = domain.v_range();
+        for v in [0.1, 0.4, 0.6, 0.9] {
+            let on = (0..40).filter(|&j| domain.contains(0.05 + 0.1 * f64::from(j), v));
+            assert_eq!(
+                on.count(),
+                if v > 0.5 { 40 } else { 0 },
+                "turn {k}, v = {v}"
+            );
+            assert!(v < 0.5 || (lo..=hi).contains(&v), "turn {k}: {lo}..{hi}");
+        }
+        // The cone widens away from the tip: its rim is concave.
+        assert_eq!(
+            part.arc(0, 1),
+            Some(haecceity::brep::Arc::Concave),
+            "turn {k}"
+        );
         // The tip is a ball of 1 mm about the point 3 mm up, to 3e-6 mm: distances to it, and its box.
         let across = geom::unit(geom::cross(axis, [axis[1], axis[2], axis[0]])).unwrap();
         let probe = FaceProbe::new(&part, 0);
@@ -1520,4 +1537,17 @@ fn a_seam_tells_which_part_of_a_turned_surface_a_face_is() {
         assert!((off - 0.25).abs() < 3e-3, "{k}: {off}");
     }
     assert!(asked > 150, "{asked}");
+}
+
+/// A stretched ball, one face with its seam: its box took in little more than the seam. The right
+/// sides are OpenCascade's, 7.9.
+#[test]
+fn a_whole_turned_face_is_boxed_whole() {
+    let file = "../../tests/fixtures/brep-conformance/stretched_sphere.step.gz";
+    let part = haecceity::read_step_file(Path::new(file)).unwrap();
+    let bounds = part.bounds();
+    for (i, right) in [2.2584, 1.6128, 4.0349].into_iter().enumerate() {
+        let side = bounds.max[i] - bounds.min[i];
+        assert!((side - right).abs() < 1e-4, "{side}, not {right}");
+    }
 }
