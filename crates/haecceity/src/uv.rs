@@ -45,6 +45,47 @@ fn range<'a>(
         })
 }
 
+/// How near half a ball a face may be before its area can't tell it from the rest, as a share of the
+/// ball: [`share_of_ball`] is that exact.
+const SHARE: f64 = 5e-4;
+
+/// The share of a ball that lies inside the outlines *loops*, by the parity [`FaceDomain`] reads them
+/// with: on meridians all round, the heights between crossings.
+fn share_of_ball(loops: &[UvLoop]) -> f64 {
+    const MERIDIANS: usize = 720;
+    let mut crossed: Vec<Vec<f64>> = vec![Vec::new(); MERIDIANS];
+    let step = TAU / MERIDIANS as f64;
+    for w in loops.iter().flat_map(|lp| lp.points.windows(2)) {
+        let (a, b) = if w[0].0 <= w[1].0 {
+            (w[0], w[1])
+        } else {
+            (w[1], w[0])
+        };
+        // The meridians at (k + 0.5) steps from a, included, to b, not included.
+        let first = (a.0 / step - 0.5).ceil() as i64;
+        for k in first.. {
+            let u = (k as f64 + 0.5) * step;
+            if u >= b.0 {
+                break;
+            }
+            let v = a.1 + (u - a.0) / (b.0 - a.0) * (b.1 - a.1);
+            crossed[k.rem_euclid(MERIDIANS as i64) as usize].push(v.sin());
+        }
+    }
+    let held: f64 = crossed
+        .iter_mut()
+        .map(|heights| {
+            // From the top down: a place is inside below an odd number of crossings.
+            heights.sort_by(|x, y| y.total_cmp(x));
+            let ends = heights
+                .chunks(2)
+                .map(|c| c[0] - c.get(1).copied().unwrap_or(-1.0));
+            ends.sum::<f64>()
+        })
+        .sum();
+    held / (2 * MERIDIANS) as f64
+}
+
 impl FaceDomain {
     pub fn new(loops: &[UvLoop], periodic: (bool, bool)) -> Self {
         Self::scaled(loops, periodic, [(0.0, 1.0); 2])
@@ -617,7 +658,50 @@ impl Part {
             return None;
         }
         let followed = self.compute_uv_loops(face, None, None, true)?;
-        Some(FaceDomain::new(&followed, surface.periodic()))
+        let rest = self.rest_of_ball(face, &followed);
+        Some(rest.unwrap_or_else(|| FaceDomain::new(&followed, surface.periodic())))
+    }
+
+    /// What the outlines *loops* leave of a ball, where that is the face ([`Self::ball_is_the_rest`]).
+    fn rest_of_ball(&self, face: usize, loops: &[UvLoop]) -> Option<FaceDomain> {
+        if !self.ball_is_the_rest(face, loops) {
+            return None;
+        }
+        // By parity the ball's two pole lines turn every place over.
+        let line = |v: f64| UvLoop {
+            points: periodic_line(0.0, TAU, v),
+            anchors: Vec::new(),
+            winds_u: false,
+            winds_v: false,
+            sources: Vec::new(),
+        };
+        let mut all = loops.to_vec();
+        all.extend([line(-PI / 2.0), line(PI / 2.0)]);
+        Some(FaceDomain::new(&all, self.faces[face].surface.periodic()))
+    }
+
+    /// Whether a ball's face without a seam is what its outline leaves of the ball, not what lies
+    /// inside it (#933): the outline alone encloses the piece cut away where it doesn't part the
+    /// ball's poles. The face's area tells, which its edges and sense give and never the region.
+    /// Where the two pieces are alike within [`SHARE`], it can't, and what lies inside is taken.
+    fn ball_is_the_rest(&self, face: usize, loops: &[UvLoop]) -> bool {
+        let f = &self.faces[face];
+        let Surface::Sphere { radius, .. } = f.surface else {
+            return false;
+        };
+        let edges = || f.loops.iter().flat_map(|lp| &lp.edges);
+        if edges().next().is_none()
+            || edges().any(|&(e, _)| edges().filter(|&&(other, _)| other == e).count() > 1)
+        {
+            return false;
+        }
+        let Some([area, _]) = self.face_mass(face) else {
+            return false;
+        };
+        let right = area.abs() / (4.0 * PI * radius * radius);
+        let inside = share_of_ball(loops);
+        (2.0 * right - 1.0).abs() > 2.0 * SHARE
+            && (inside - right).abs() > (1.0 - inside - right).abs()
     }
 
     pub(super) fn domain_on<'a>(
@@ -713,6 +797,11 @@ impl Part {
                             })
                             .collect();
                         return Some(FaceDomain::new(&placed, (pu, pv)));
+                    }
+                    if boundary.is_none()
+                        && let Some(rest) = self.rest_of_ball(face, loops)
+                    {
+                        return Some(rest);
                     }
                     return Some(FaceDomain::new(loops, (pu, pv)));
                 };
