@@ -54,6 +54,16 @@ impl OpenPolygonalSection {
     pub fn wall_points(&self) -> Vec<Point> {
         self.wall_chain.iter().map(|p| **p).collect()
     }
+
+    /// Whether it is a square notch: three walls, each at a right angle to the next.
+    pub(crate) fn square(&self) -> bool {
+        let p = self.wall_points();
+        let step = |i: usize| [p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]];
+        let right = |a: Point, b: Point| {
+            (a[0] * b[0] + a[1] * b[1]).abs() <= 1e-3 * dist2(a, [0.0; 2]) * dist2(b, [0.0; 2])
+        };
+        p.len() == 4 && right(step(0), step(1)) && right(step(1), step(2))
+    }
 }
 
 /// A blind prismatic recess with one physical side open. `run_interval` is floor to mouth

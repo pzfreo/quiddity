@@ -76,3 +76,24 @@ fn a_square_notch_is_published_once_with_its_smaller_depth() {
         }
     }
 }
+
+/// The notch has no dimensions of its own yet, and what the plan gave before it was a feature must
+/// stay: its floor's height as a step, and the places of its three walls.
+#[test]
+fn a_square_notch_keeps_its_dimensions() {
+    use quiddity::dimensioning::{Input, Policy, plan};
+    let input = Input::from_recognition(&notched(10., 8., |p| p), vec![], Policy::default());
+    let (required, _) = plan(&input.unwrap());
+    let given: Vec<(&str, f64)> = required
+        .iter()
+        .map(|r| (r.id.as_str(), (r.nominal * 1e6).round() / 1e6))
+        .collect();
+    for wanted in [
+        ("dim:plane:0/to/step:9/2", 12.),
+        ("dim:plane:4/to/plane:7/0", 24.),
+        ("dim:plane:4/to/plane:6/0", 36.),
+        ("dim:plane:2/to/plane:8/1", 30.),
+    ] {
+        assert!(given.contains(&wanted), "{wanted:?} not in {given:?}");
+    }
+}

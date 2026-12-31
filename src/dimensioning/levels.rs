@@ -239,8 +239,21 @@ pub(super) fn recognise(
             d.faces = r.evidence().constituent_faces().to_vec();
         }
     }
+    // A square notch has no dimensions of its own yet. Until it has, its floor and walls keep theirs
+    // in the step ladder, under the names they had before it was a feature (#970).
+    let notches: BTreeSet<Vec<usize>> = found
+        .edge_open_prismatic_recesses
+        .iter()
+        .zip(&found.defining["edge_open_prismatic_recesses"])
+        .filter(|(r, _)| r.section.square())
+        .filter_map(|(_, faces)| {
+            let id = super::recognition::face_id("edge_open_prismatic_recesses", faces);
+            constituents.get(&id).cloned()
+        })
+        .collect();
     let mut owned: BTreeSet<_> = deferreds
         .iter()
+        .filter(|d| !notches.contains(&d.faces))
         .flat_map(|d| d.faces.iter().copied())
         .chain(["holes", "countersinks"].into_iter().flat_map(|family| {
             found.defining[family].iter().flat_map(|faces| {
