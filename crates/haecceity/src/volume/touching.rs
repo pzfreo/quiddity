@@ -2471,6 +2471,43 @@ mod tests {
         }
     }
 
+    /// A way between two places in the region can bulge out of it (S2).
+    #[test]
+    fn a_way_stays_in_the_region() {
+        let part = fixture("touching/crossed_rods.step.gz");
+        let solid = Classifier::for_solid(&part, 1);
+        let (frame, r) = (solid.rays().faces.iter())
+            .find_map(|&f| match part.faces[f].surface {
+                Surface::Cylinder { frame, radius } => Some((frame, radius)),
+                _ => None,
+            })
+            .unwrap();
+        // A slab through the axis: both sides of the rod are in, its top isn't.
+        let k = geom::dominant_axis(frame.y);
+        let mut region = widened(&solid.rays().bounds(), 1.);
+        region.min[k] = frame.origin[k] - 0.1 * r;
+        region.max[k] = frame.origin[k] + 0.1 * r;
+        let whole = Whole::of(&solid).unwrap();
+        let body = Body::of(&whole, &region).unwrap();
+        let round = |n: &&Near| matches!(n.shape, Shape::Round(..));
+        let near = body.near.iter().find(round).unwrap();
+        let mut cut = Cut::of(near, &body, &body, &region).unwrap();
+        cut.lines.clear();
+        let v = cut.on.place(region.centre())[1];
+        let way = Way {
+            loose: Vec::new(),
+            eta: LYING.0,
+        };
+        let (a, b, c) = ([-0.05, v], [0.05, v], [PI - 0.05, v]);
+        assert!(
+            [a, b, c]
+                .iter()
+                .all(|&p| region.contains(cut.on.at(p), -BESIDE.0))
+        );
+        assert!(cut.joined(a, b, &way));
+        assert!(!cut.joined(b, c, &way));
+    }
+
     /// No place of a surface is nearer than told, also past a cone's tip and where a ring cuts
     /// itself.
     #[test]
