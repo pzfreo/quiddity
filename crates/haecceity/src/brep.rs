@@ -80,6 +80,9 @@ pub struct Face {
     /// sizes a face's parameter range from its pcurves, not from the 3D edges (which may sit
     /// off the surface within tolerance), so [`Part::uv_bounds`] uses them where given.
     pub pcurves: Vec<(usize, Pcurve)>,
+    /// Whether a ball's face is what its outline leaves of the ball, not what lies inside it
+    /// ([`Part::settle_balls`]): for the outline from its samples, and followed beside a pole.
+    pub(crate) rest_of_ball: [bool; 2],
 }
 
 impl Face {
@@ -92,6 +95,7 @@ impl Face {
             loops,
             solid: None,
             pcurves: Vec::new(),
+            rest_of_ball: [false; 2],
         }
     }
 }
@@ -896,7 +900,7 @@ impl Part {
     pub(super) fn repair_import_orientation(self) -> Self {
         let mut part = self.repair_import_senses();
         part.file_senses = part.faces.iter().map(|f| f.reversed).collect();
-        part
+        part.settle_balls()
     }
 
     fn repair_import_senses(mut self) -> Self {
@@ -1038,6 +1042,7 @@ impl Part {
                     loops: face.loops.clone(),
                     solid: face.solid,
                     pcurves: face.pcurves.clone(),
+                    rest_of_ball: face.rest_of_ball,
                 }
             })
             .collect();
