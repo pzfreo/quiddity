@@ -403,4 +403,54 @@ mod tests {
             assert_eq!(rings, upper, "{name}");
         }
     }
+
+    /// #998: arms are joined where nothing at all is left in the gap, and not over a floor that
+    /// fills 0.5% of it, wherever the part stands: slots (width, length).
+    #[test]
+    fn slot_arms_are_one_slot_only_over_an_empty_gap() {
+        let (s, c) = (0.5, 0.75_f64.sqrt());
+        for (name, slots) in [
+            ("thin_floor", [[2., 8.], [2., 8.]]),
+            ("crossed", [[4., 40.], [10., 40.]]),
+        ] {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("tests/fixtures/slot_arms/{name}.step.gz"));
+            let part = crate::read_step_file(&path).unwrap();
+            for (place, motion) in [
+                ("as made", None),
+                (
+                    "32 mm up",
+                    Some([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 32.]]),
+                ),
+                (
+                    "turned by 90 degrees and far off",
+                    Some([
+                        [0., -1., 0., 1000.3],
+                        [1., 0., 0., -517.1],
+                        [0., 0., 1., 88.8],
+                    ]),
+                ),
+                (
+                    "turned by 30 degrees",
+                    Some([[c, -s, 0., 0.], [s, c, 0., 0.], [0., 0., 1., 0.]]),
+                ),
+            ] {
+                let mut part = motion.map_or(part.clone(), |m| part.transformed(&m).unwrap());
+                if place.ends_with("30 degrees") {
+                    let frame = crate::frames::infer_part_frame(&part).unwrap();
+                    part = part.transformed(&frame.normalisation()).unwrap();
+                }
+                let mut read: Vec<_> = (recognise_slots(&part).iter())
+                    .map(|s| [s.width, s.length])
+                    .collect();
+                read.sort_by(|a, b| a[0].total_cmp(&b[0]));
+                let near =
+                    |a: &[f64; 2], b: &[f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+                assert!(
+                    read.len() == 2 && read.iter().zip(&slots).all(|(a, b)| near(a, b)),
+                    "{name}, {place}: {read:?}"
+                );
+            }
+        }
+    }
 }

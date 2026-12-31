@@ -1911,6 +1911,17 @@ faces through the existing discovery-refusal contract. It adds no fingerprint. S
 unchanged, following the other additive discovery-refusal families. A pocket group that chains
 is still left out without a record.
 
+## Arms of a slot are joined only over an empty gap (#998)
+
+Where something crosses a slot, its walls are in two pieces, and each pair gives an arm. Two arms
+in line, of one width and one depth, are one slot if the gap between them holds no material at
+all. Before, up to 1% of the gap could be material. No reason for that number was recorded, and at
+such a limit the last digits decide, so a part could read differently after it was moved.
+
+The gap is asked as a box drawn in by 0.1 mm on every side (at most a quarter of its size), so the
+walls and floors round it don't count. A floor or a skin that reaches no more than 0.1 mm into the
+gap is therefore still not seen, and at just 0.1 mm the last digits still decide.
+
 ## Hole patterns are found per solid (#737)
 
 Holes make a pattern only with holes of their own solid. Before, the holes of every solid in the

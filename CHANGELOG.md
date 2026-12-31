@@ -32,6 +32,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **What else it changes:** a PMI target point beside a seam, which was on no face, is found on its face. Patterns of curved faces and the comparison of congruent parts measure with it too.
   - **Not covered:** only one nearest place is still sought. Where a curved spline face has several, such as on both sides of a hollow, its distance can still be far too large, without a warning (#876). So can it beside a point where the surface closes up, on an offset face far from the origin, and where a face reaches less than 1% of a turn past its surface's end. A face that is read in the wrong place gives wrong distances as before.
 
+- **Two openings in line are one slot only if nothing is left between them (For #998).** Where something crosses a slot, its two arms are read as one slot. That was also done where up to 1% of the gap was material, such as a floor 0.129 mm thick under a 6 mm deep pocket between two openings: one slot of 20 mm was given for two of 8 mm. Near 1% the last digits decided, so the same part could give one slot or two after it was moved.
+  - **Who meets it:** parts with two slots in line and only a thin floor or skin between them. They now give two slots.
+  - **Not covered:** the outermost 0.1 mm of the gap on every side (at most a quarter of its size) still isn't looked at. Two openings with a floor of 0.1 mm or less between them are still read as one slot, and at just 0.1 mm the last digits still decide.
+
 ## 0.7.7 (2026-12-30)
 
 **For users of 0.7.6.** Slots and pockets that were missed, and some wrong answers around balls and tori put right.

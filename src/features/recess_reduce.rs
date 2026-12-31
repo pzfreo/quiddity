@@ -11,7 +11,7 @@ use super::Context;
 use super::policy::round_measurement;
 use super::recess_faces::MERGE_TOL;
 use super::recess_records::{Recess, Slot};
-use super::volume_probe::{Spans, prism_fraction_at_most};
+use super::volume_probe::{Spans, prism_is_empty};
 use crate::kernel::py;
 
 /// One recess occurrence and the faces carried through reduction (`_RecessProposal`): planar
@@ -262,11 +262,16 @@ fn same_channel_line(a: &Slot, b: &Slot) -> Option<(f64, f64)> {
     (gap.1 - gap.0 > 0.0).then_some(gap)
 }
 
+/// How far the gap's box is drawn in on every side (at most a quarter of each span), so the
+/// walls and floors that bound the gap are not in it. Material that reaches less far in is
+/// not seen.
 const VOID_INSET: f64 = 0.1;
-const VOID_VOL_FRAC: f64 = 0.01;
 
-/// Whether the gap between collinear arms is near-empty, as a crossing channel leaves it
-/// (`_gap_is_void`). A probe that cannot answer proves nothing, so the arms stay apart.
+/// Whether the gap between collinear arms is empty, as a crossing channel leaves it
+/// (`_gap_is_void`): exactly no material in the box drawn in by `VOID_INSET`, however little
+/// there is. No share is allowed, since at its limit the last digits would decide, and moving
+/// the part could change the answer. A probe that cannot answer proves nothing, so the arms
+/// stay apart.
 fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), arm: &Slot) -> bool {
     let mut spans: Spans = [(0.0, 0.0); 3];
     spans[arm.long_axis()] = gap;
@@ -275,7 +280,7 @@ fn gap_is_void(ctx: &Context<'_>, solid: usize, gap: (f64, f64), arm: &Slot) -> 
         *arm.w_center + arm.width / 2.0,
     );
     spans[arm.depth_axis()] = (*arm.d_lo, *arm.d_hi);
-    prism_fraction_at_most(ctx, solid, &spans, VOID_INSET, VOID_VOL_FRAC)
+    prism_is_empty(ctx, solid, &spans, VOID_INSET)
 }
 
 internal_entry! {
