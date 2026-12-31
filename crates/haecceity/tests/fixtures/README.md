@@ -714,6 +714,10 @@ the library.
 Two rectangular tubes with rounded corners are mitred and overlap at the corner. The volume they share,
 472.599284 mm³, was found by integration outside the library.
 
+`ball_cut_askew.step`, `bar_into_the_cut_ball.step`: original STEP fixtures under Apache-2.0, written by
+scripts for #954 (the bar with Open CASCADE). A ball of radius 10 mm with a flat, whose edge is a circle
+and has no seam, and a bar that reaches into it. They share about 46.6 mm³.
+
 `wire_grid_dipping_into_a_frame.step.gz`: an original STEP fixture under Apache-2.0, written by a script
 with Open CASCADE for #954. Seven crossed wires of radius 1.5 mm, one body, dip 0.1 mm into a flat frame
 2 mm thick. They share 15.181944383824 mm³: a circle segment 0.1 mm high along 210 mm in all.

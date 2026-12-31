@@ -2446,6 +2446,23 @@ mod tests {
 
     /// No place of a surface is nearer than told, also past a cone's tip and where a ring cuts
     /// itself.
+    /// A ball read as the piece cut away has too small a box and its inside outside (#933): it must not
+    /// be left out of a box, or what lies in it would share nothing with it.
+    #[test]
+    fn a_ball_read_as_the_other_piece_proves_nothing() {
+        let bar = fixture("bar_into_the_cut_ball.step");
+        let mut ball = fixture("ball_cut_askew.step");
+        for (apart, volume) in asked((&ball, 0), (&bar, 0)) {
+            assert!(!apart && volume != Some(0.), "{volume:?}");
+        }
+        let face = ball.faces.iter_mut().find(|f| f.rest_of_ball[0]).unwrap();
+        face.rest_of_ball = [false; 2];
+        let ball = ball.fresh_copy();
+        for (apart, volume) in asked((&ball, 0), (&bar, 0)) {
+            assert!(!apart && volume != Some(0.), "misread: {volume:?}");
+        }
+    }
+
     #[test]
     fn a_surface_is_no_nearer_than_its_least_gap() {
         let frame = Frame::new([1., 2., 3.], [0.6, 0.8, 0.], [-0.8, 0.6, 0.], [0., 0., 1.]);
