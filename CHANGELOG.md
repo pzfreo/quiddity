@@ -6,6 +6,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **Hole patterns and sets of equal holes no longer depend on which hole comes first in the file (For #858).** Two cases, both only where values lie at the edge of a tolerance: rows of holes whose openings lie some 0.0001 mm apart were one pattern or two, and holes whose diameters differ by some 0.00001 mm were one set or fell apart. Now rows are one pattern if they fit the tolerance for the pattern's whole size, and holes linked by matches are one set.
+  - In our 926 readable test files the order made no difference, so nothing changes there.
+  - **Not covered:** a row whose gaps differ by up to about 2% can still get another pitch when it is read from its other end.
+
 - **haecceity: two measurements went wrong where coordinates are very large (For #858).** Both took an area from products of coordinates about a point far away, which leave nothing, or a wrong rest, of a small area.
   - **`common_volume` with a prism:** far from the origin the volume of a prism wholly inside a solid came out too large, too small or 0, without a warning. A 1 mm prism gave 0 at 100 km, one of 0.008 mm at 1 km. `Prism::area` and `probe_volume` gave 0 too, and `fills_at_most` went wrong with them.
   - **`common_area` of two flat faces:** it could be wrong if the plane's stored origin lies very far from the face, also in a part that stands near the origin.
