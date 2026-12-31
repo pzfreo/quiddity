@@ -7,7 +7,8 @@ marks, L1 to L6. Change neither without the other.
 Beside a height where a slice only just touches a round wall, the wall shows as a strip far narrower
 than it is long: `2 √(2 r d)` at a distance d. At d = 1e-13 mm that is a millionth of a millimetre,
 and its sides are known to a thousandth of that. The sum over such slices never settles, and the
-whole answer was thrown away, though those slices hold next to nothing.
+whole answer was thrown away, though those slices hold next to nothing. The slices of a sum lie
+closest at the ends of its range, so it always asks some of them.
 
 **L1. The layers.** A cylinder whose axis lies in the slices turns at two heights, its axis' height
 less and plus the radius. At each of them that lies on a face near what is shared, a layer is left
@@ -34,8 +35,9 @@ short by at most what its pass booked.
 **L5. Never none, never all.** No volume is given that is within the agreement of 0 or of the whole
 probe. With layers left out neither could be told.
 
-**L6. Asked last.** Only after every other way had no answer, and only where a sum over a slice or
-over the slices didn't settle. So no answer that was given before can change. Both solids must be
+**L6. Asked last.** Only after every other way had no answer, and only if a pass stopped at a slice
+within 1e-4 mm of a layer, because a sum didn't settle there. (Elsewhere layers don't help, and the
+question would only take longer.) So no answer that was given before can change. Both solids must be
 whole and valid, with a known volume and surface, and not too thin (as where the question is
 asked the other way round).
 

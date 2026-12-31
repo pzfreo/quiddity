@@ -1551,6 +1551,8 @@ struct Free<'a> {
     layers: Option<(f64, &'a Cell<f64>)>,
 }
 
+/// How near a layer a slice must fail to settle for the layers to be tried (L6).
+const NARROW: f64 = 1e-4;
 /// How thick a layer is on the side of the axis, and on the other (L1).
 const LAYER: (f64, f64) = (1e-8, 1e-9);
 
@@ -2454,10 +2456,12 @@ fn measured_in_frame(
     if support.is_some() {
         tests::SUPPORTS.set(tests::SUPPORTS.get() + 1);
     }
+    let asked = Cell::new(f64::NAN);
     let area = |h: f64| {
         if bad() || support.is_some_and(|(lo, hi)| h < lo || h > hi) {
             return [0.0, 0.0];
         }
+        asked.set(h);
         let mut ss = widths.clone();
         if linear {
             curved::line_breaks(&mine, &theirs, frame, h, &mut ss);
@@ -2582,6 +2586,18 @@ fn measured_in_frame(
     // What was left out may be all there is: an answer of nothing at all needs the uncut pass.
     let nothing = active.is_some_and(|s| s.thin.iter().any(|w| w.get() > 0.0))
         && matches!(total, Some(([0.0, air], false)) if inset == 0.0 || air == 0.0);
+    if unres.get() && inset == 0. {
+        // The last slice asked is the one that didn't settle (L6).
+        let mut layers = curved::turns(&mine, &region, frame.z);
+        layers.extend(curved::turns(&theirs, &region, frame.z));
+        let h = asked.get();
+        if layers
+            .iter()
+            .any(|&(a, b)| a - NARROW < h && h < b + NARROW)
+        {
+            UNSETTLED.set(true);
+        }
+    }
     let uncertain = splines.unresolved_contact && matches!(total, Some(([0., _], false)));
     if !supported || bad() || total.is_none() || nothing || uncertain {
         // A trimmed barrel can have an unresolved ray through an end
@@ -3782,7 +3798,6 @@ fn adapt(
         return value;
     }
     failed.set(true);
-    UNSETTLED.set(true);
     [0.; 2]
 }
 
@@ -4610,6 +4625,38 @@ pub(crate) mod tests {
             let probe = Probe::Solid(RayCaster::for_solid(&part, other));
             let v = common_volume(&body, &probe).unwrap();
             assert!((v / 472.59928426 - 1.).abs() < 1e-9, "{v}");
+        }
+    }
+
+    /// Seven wires dip 0.1 mm into a frame, over 210 mm in all: beside their lowest line the sum
+    /// of the slices doesn't settle (#954).
+    #[test]
+    fn a_wire_grid_is_measured_but_for_a_thin_layer() {
+        let part = fixture("wire_grid_dipping_into_a_frame.step.gz");
+        let (r, d) = (1.5_f64, 0.1);
+        let segment = r * r * (1. - d / r).acos() - (r - d) * (2. * r * d - d * d).sqrt();
+        for (one, other) in [(0, 1), (1, 0)] {
+            let body = Classifier::for_solid(&part, one);
+            let probe = Probe::Solid(RayCaster::for_solid(&part, other));
+            let v = common_volume(&body, &probe).unwrap();
+            assert!((v / (210. * segment) - 1.).abs() < 1e-9, "{v}");
+            let share = v / probe_volume(&probe).unwrap();
+            assert!(fills_at_most(&body, &probe, 1.01 * share));
+            assert!(!fills_at_most(&body, &probe, 0.99 * share));
+        }
+    }
+
+    /// Where solids only touch, a measurement that leaves something out must not say 0.
+    #[test]
+    fn nothing_is_never_told_with_layers_left_out() {
+        for name in ["tab_in_a_slot", "tee_in_its_mould", "block_and_its_cavity"] {
+            let part = fixture(&format!("touching/{name}.step.gz"));
+            for (one, other) in [(0, 1), (1, 0)] {
+                let body = Classifier::for_solid(&part, one);
+                let probe = Probe::Solid(RayCaster::for_solid(&part, other));
+                UNSETTLED.set(true);
+                assert_eq!(volume_but_for_layers(&body, &probe), None, "{name}");
+            }
         }
     }
 
