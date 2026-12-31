@@ -1920,7 +1920,7 @@ such a limit the last digits decide, so a part could read differently after it w
 
 The gap is asked as a box drawn in by 0.1 mm on every side (at most a quarter of its size), so the
 walls and floors round it don't count. A floor or a skin that reaches no more than 0.1 mm into the
-gap is therefore still not seen, and at just 0.1 mm the last digits still decide.
+gap is therefore still not seen, and right at that limit the last digits can still decide.
 
 ## Hole patterns are found per solid (#737)
 
