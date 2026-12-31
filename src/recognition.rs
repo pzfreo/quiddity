@@ -135,6 +135,10 @@ pub struct RecognitionDocument {
     /// ([`crate::RecognitionOptions::integration_budget`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<Budget>,
+    /// True when sizes and positions were estimated from analytic surfaces fitted to a
+    /// triangle mesh rather than an exact B-rep.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mesh_estimated: bool,
 }
 
 /// The caller's per-face integration budget and the faces it refused (each also published as
@@ -635,6 +639,7 @@ pub(crate) fn working_families(features: &Features) -> Vec<(String, Vec<Value>)>
 /// The document of *recognition*, a part of *face_count* faces: each record with its
 /// fingerprint's faces (or source evidence's defining faces for a refusal).
 pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocument {
+    let face_count = recognition.effective_face_count.unwrap_or(face_count);
     let working = recognition.features.working();
     let faces: BTreeMap<&str, &Vec<usize>> = recognition
         .fingerprints
@@ -708,6 +713,13 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
                 all.extend(&faces);
                 sorted(&all)
             };
+            let raw_status = record_status(&recognition.features, family, n, parameters, &families);
+            let evidence_status =
+                if recognition.mesh_estimated && raw_status == EvidenceStatus::Verified {
+                    EvidenceStatus::EstimatedFromMesh
+                } else {
+                    raw_status
+                };
             records.push(Record {
                 record_type: ty.into(),
                 members,
@@ -715,13 +727,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
                 faces,
                 id,
                 family: family.clone(),
-                evidence_status: record_status(
-                    &recognition.features,
-                    family,
-                    n,
-                    parameters,
-                    &families,
-                ),
+                evidence_status,
                 parameters: parameters.clone(),
             });
         }
@@ -769,6 +775,7 @@ pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocu
             );
             budget
         }),
+        mesh_estimated: recognition.mesh_estimated,
     }
 }
 

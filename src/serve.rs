@@ -431,6 +431,16 @@ pub(crate) fn recognition_warnings(
             budget.limit, budget.count
         ));
     }
+    if document.mesh_estimated {
+        for mw in &recognition.mesh_warnings {
+            warnings.push(format!("{path}: warning: {mw}"));
+        }
+        if !document.records.is_empty() {
+            warnings.push(format!(
+                "{path}: warning: sizes and positions were estimated from a converted triangle mesh"
+            ));
+        }
+    }
     if let RecordFrame::Refused { reason } = &recognition.frame {
         warnings.push(format!(
             "{path}: warning: no part frame ({}); recognised as placed in the file, so the \
