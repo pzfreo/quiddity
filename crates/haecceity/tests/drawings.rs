@@ -239,7 +239,8 @@ fn ctc05_shaft_outlines_are_visible() {
 
 /// Balls of radius 5 mm at the origin, with a stem, a flat or two stems, written without a seam: a
 /// circle, and a point at one pole at most. Their outline was looked for only from the circle to that
-/// pole, and a side of it was missing (#999). The one with a seam was whole. Seen from three sides
+/// pole, and a side of it was missing (#999). The one with a seam was whole, and so was the dome whose
+/// rim passes beside the poles: between rim and pole there is nothing to find. Seen from three sides
 /// and askew, every place of the circle that is on the body is drawn, once, and nothing else is.
 #[test]
 fn a_balls_outline_is_whole_and_drawn_once() {
@@ -248,11 +249,12 @@ fn a_balls_outline_is_whole_and_drawn_once() {
     type On = fn([f64; 3]) -> bool;
     let beside_stem: On = |p| p[0].hypot(p[1]) >= 2.0;
     let knob: On = |p| p[2] > 0.0 || p[0].hypot(p[1]) >= 2.0;
-    let files: [(&str, On); 4] = [
+    let files: [(&str, On); 5] = [
         ("knob_across", knob),
         ("knob_with_a_seam", knob),
         ("flat_across", |p| p[2] >= -3.0),
         ("ball_on_two_stems", beside_stem),
+        ("dome_beside_a_pole", |p| p[2] >= 0.09),
     ];
     let views = [
         ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
