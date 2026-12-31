@@ -187,7 +187,6 @@ third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along 
 its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
 coordinates' round-off times its area allows, so the solid is refused.
 
-
 ## Seam-only ball (#623)
 
 `seam_ball.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
@@ -781,3 +780,9 @@ has that flat and bore together, and a point at one pole of the ball instead of 
 `half_a_ball_between_flats.step` lies between two flats 2.5 mm above and below the centre, which leave
 exactly half the ball's surface. `ball_with_a_pit.step`, made by a script with Open CASCADE, has a
 rounded pit, a turned spline, from the top to 0.5 mm above the centre, and a flat 3 mm below it.
+`turned_tip.step`, `turned_tip_six_decimals.step`, `turned_lens_six_decimals.step`,
+`turned_lobe_six_decimals.step` and `drilled_lens.step.gz`: original STEP fixtures under Apache-2.0,
+made by scripts for #983, the last one with Open CASCADE. Their profile runs from its axis back to it.
+The tips are cones with a rounded end whose arc is centred 0.00001 mm off the axis; the
+lens is that arc alone; the lobe is one of the two parts of a profile that touches its axis in between;
+the drilled lens has a hole through its seam.
