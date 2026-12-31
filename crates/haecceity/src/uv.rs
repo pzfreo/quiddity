@@ -699,7 +699,6 @@ impl Part {
         })
     }
 
-    /// What the outlines *loops* leave of a ball.
     /// Whether the ball's face was settled as the rest of its outline, and has an outline still: a part
     /// can be changed after it was read.
     fn is_rest_of_ball(&self, face: usize, outline: usize) -> bool {
@@ -707,6 +706,7 @@ impl Part {
         f.rest_of_ball[outline] && f.loops.iter().any(|lp| !lp.edges.is_empty())
     }
 
+    /// What the outlines *loops* leave of a ball.
     fn rest_of_ball(&self, face: usize, loops: &[UvLoop]) -> FaceDomain {
         // By parity the ball's two pole lines turn every place over.
         let line = |v: f64| UvLoop {
