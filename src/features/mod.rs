@@ -1186,6 +1186,7 @@ fn inventory_in_with(
         .collect();
     let evidence = reconcile::Evidence::with_passage_views(ctx, &pocket_occurrences, compatibility);
     let pockets = kept(&mut defining, "pockets", pocket_occurrences);
+    let pocket_walls = defining.defining["pockets"].clone();
     let oriented_slots = kept(
         &mut defining,
         "oriented_slots",
@@ -1479,7 +1480,10 @@ fn inventory_in_with(
             "edge_open_prismatic_recesses",
             discover!(
                 "edge_open_prismatic_recesses",
-                skip_unproved(part, edge_open_prismatic::discover(ctx))
+                skip_unproved(
+                    part,
+                    edge_open_prismatic::beside_pockets(ctx, &pocket_walls)
+                )
             ),
         ),
         blends: kept_shared(

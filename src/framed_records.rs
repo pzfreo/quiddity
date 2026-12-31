@@ -1808,6 +1808,7 @@ fn edge_open_prismatic_recess(
             OpenPolygonalSection {
                 wall_chain,
                 opening: OpenSectionOpening { start, end },
+                square,
             },
     } = r;
     let i = index(axis);
@@ -1826,6 +1827,7 @@ fn edge_open_prismatic_recess(
         section: OpenPolygonalSection {
             wall_chain,
             opening: OpenSectionOpening { start, end },
+            square,
         },
     }
 }

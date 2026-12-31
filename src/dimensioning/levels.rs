@@ -245,7 +245,7 @@ pub(super) fn recognise(
         .edge_open_prismatic_recesses
         .iter()
         .zip(&found.defining["edge_open_prismatic_recesses"])
-        .filter(|(r, _)| r.section.square())
+        .filter(|(r, _)| r.section.square)
         .filter_map(|(_, faces)| {
             let id = super::recognition::face_id("edge_open_prismatic_recesses", faces);
             constituents.get(&id).cloned()
