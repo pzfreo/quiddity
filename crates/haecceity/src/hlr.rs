@@ -1533,9 +1533,7 @@ fn contour(
     let mut out = contour_in(part, face, g, touch, (u0, u1, v0, v1), false);
     // A ball's edges needn't reach its poles: it can be bounded by circles alone, or have a point at
     // one of them. What lies beyond the edges is searched as well, round the whole turn (#999).
-    if let (Surface::Sphere { radius, .. }, Some(domain)) =
-        (&part.faces[face].surface, part.domain(face))
-    {
+    if let (Surface::Sphere { .. }, Some(domain)) = (&part.faces[face].surface, part.domain(face)) {
         let pole = 0.5 * PI;
         // The whole turn starts at no particular angle: an outline along the meridian it starts at
         // would be found at its end again.
@@ -1543,44 +1541,20 @@ fn contour(
         // An edge this close to a pole is led along the pole ([`Surface::singular_v`]), and the
         // region between them says nothing about the face.
         let near = 0.02;
-        let beyond: Vec<_> = [
+        let beyond = [
             (start, start + TAU, -pole, v0, near),
             (start, start + TAU, v1, pole, near),
             (u1, u0 + TAU, v0, v1, 1e-9),
-        ]
-        .into_iter()
-        .filter(|&(a, b, c, d, least)| b - a > 1e-9 && d - c > least)
-        // No edge runs through any of them: each is on the face or off it as its middle is.
-        .filter(|&(a, b, c, d, _)| domain.contains(0.5 * (a + b), 0.5 * (c + d)))
-        .map(|(a, b, c, d, _)| (a, b, c, d))
-        .collect();
-        if !beyond.is_empty() && ball_has_its_area(part, face, *radius) {
-            for range in beyond {
-                out.extend(contour_in(part, face, g, touch, range, true));
+        ];
+        for (a, b, c, d, least) in beyond {
+            // No edge runs through any of them: each is on the face or off it as its middle is.
+            let wide = b - a > 1e-9 && d - c > least;
+            if wide && domain.contains(0.5 * (a + b), 0.5 * (c + d)) {
+                out.extend(contour_in(part, face, g, touch, (a, b, c, d), true));
             }
         }
     }
     out
-}
-
-/// Whether the region of a ball's face has the face's area, which its edges and its sense give. A
-/// face that is read as the rest of its ball has not (#933), and nothing beyond its edges is drawn.
-fn ball_has_its_area(part: &Part, face: usize, radius: f64) -> bool {
-    let (Some([area, _]), Some(domain)) = (part.face_mass(face), part.domain(face)) else {
-        return false;
-    };
-    let cells = CONTOUR_GRID;
-    let middle = |k: usize| (k as f64 + 0.5) / cells as f64;
-    let held: f64 = (0..cells)
-        .map(|j| {
-            // Rings of equal height have equal areas.
-            let v = (2.0 * middle(j) - 1.0).asin();
-            let round = (0..cells).filter(|&i| domain.contains(TAU * middle(i), v));
-            round.count() as f64
-        })
-        .sum();
-    let whole = 4.0 * PI * radius * radius;
-    (held / (cells * cells) as f64 * whole - area.abs()).abs() <= 0.02 * whole
 }
 
 /// [`contour`] over one range of the face's parameters. In the *rest* of a ball, beyond the range its
