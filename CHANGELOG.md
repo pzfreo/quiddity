@@ -34,7 +34,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **Two openings in line are one slot only if nothing is left between them (For #998).** Where something crosses a slot, its two arms are read as one slot. That was also done where up to 1% of the gap was material, such as a floor 0.129 mm thick under a 6 mm deep pocket between two openings: one slot of 20 mm was given for two of 8 mm. Near 1% the last digits decided, so the same part could give one slot or two after it was moved. And a floor or skin of up to 0.1 mm wasn't seen at all.
   - **What you get:** two slots, however thin the floor between them is and wherever the part lies. Tried down to 0.0005 mm. It ends at the kernel's coordinate tolerance, 0.000001 mm at the floor and at the mouth, and at the layer of 0.000002 mm that `common_volume` leaves out.
-  - **Not covered:** a rib of up to 0.1 mm that lies along a side wall of the gap (at most a quarter of the slot's width) still isn't seen, because a slot's width is rounded.
+  - **Not covered:** a rib of up to 0.1 mm that lies along a side wall of the gap (at most a quarter of the slot's width) still isn't seen, because a slot's width is rounded and its walls may lean a little.
 
 ## 0.7.7 (2026-12-30)
 
