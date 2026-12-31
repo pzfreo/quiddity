@@ -1445,12 +1445,8 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
             );
         }
         let (bounds, top) = (part.face_bounds(0), at(3.999));
-        for i in 0..3 {
-            assert!(
-                (bounds.min[i]..=bounds.max[i]).contains(&top[i]),
-                "turn {k}"
-            );
-        }
+        let holds = |i: usize| (bounds.min[i]..=bounds.max[i]).contains(&top[i]);
+        assert!((0..3).all(holds), "turn {k}");
     }
     // Each file's axis, and the point on it that heights are measured from.
     let axes = [
