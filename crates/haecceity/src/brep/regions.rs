@@ -38,7 +38,7 @@ pub struct FaceRegions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum UnclearLoops {
-    /// Two loops cross, touch or come within a millionth of a millimetre.
+    /// Two loops, or one with itself, cross, touch or come within a millionth of a millimetre.
     Meet,
     /// A loop does not close.
     Open,
@@ -267,6 +267,33 @@ impl Piece {
         }
     }
 
+    /// The piece without a thousandth of it at either end, and the length of that.
+    fn within(&self) -> (Piece, f64) {
+        const CUT: f64 = 1e-3;
+        match *self {
+            Piece::Segment { a, b, stray } => {
+                let at = |t: f64| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                let (a, b) = (at(CUT), at(1.0 - CUT));
+                (Piece::Segment { a, b, stray }, CUT * distance(a, b))
+            }
+            Piece::Arc {
+                c, r, from, sweep, ..
+            } => {
+                let (from, sweep) = (from + CUT * sweep, (1.0 - 2.0 * CUT) * sweep);
+                let (a, b) = (on_circle(c, r, from), on_circle(c, r, from + sweep));
+                let piece = Piece::Arc {
+                    c,
+                    r,
+                    from,
+                    sweep,
+                    a,
+                    b,
+                };
+                (piece, CUT * r * sweep.abs())
+            }
+        }
+    }
+
     /// The angle the piece turns through seen from *p*, which is not on it.
     fn turn_about(&self, p: P) -> f64 {
         let (a, b) = self.ends();
@@ -322,6 +349,24 @@ fn near_pairs(
             }
         }
     }
+}
+
+/// Whether a closed loop crosses or touches itself anywhere but where one piece runs into the next.
+fn meets_itself(pieces: &[Piece]) -> bool {
+    let boxes: Vec<_> = pieces.iter().map(Piece::bounds).zip(0..).collect();
+    let mut meets = false;
+    near_pairs(&boxes, CLEAR_GAP, |i, j| {
+        let apart = i.abs_diff(j);
+        meets = if apart == 1 || apart + 1 == pieces.len() {
+            // They share an end: only what lies away from it counts.
+            let ((a, at_a), (b, at_b)) = (pieces[i].within(), pieces[j].within());
+            a.distance_to(&b) < CLEAR_GAP.min(1e-3 * at_a.min(at_b))
+        } else {
+            pieces[i].distance_to(&pieces[j]) < CLEAR_GAP
+        };
+        !meets
+    });
+    meets
 }
 
 impl Part {
@@ -452,7 +497,8 @@ impl Part {
         if regions.len() < 2 {
             return Ok(regions);
         }
-        if unproved {
+        // A loop that crosses itself winds both ways, so it says nothing of where material lies.
+        if unproved || loops.iter().any(|l| meets_itself(l)) {
             return Err(UnclearLoops::Meet);
         }
         // Material lies on the left of each loop, seen against the outward normal.
@@ -577,10 +623,8 @@ impl Part {
                     if let Some(&uncertainty) = part.measure_uncertainty.get(&face) {
                         part.measure_uncertainty.insert(index, uncertainty);
                     }
-                    for list in [&mut part.unresolved_faces, &mut part.overlap_refusals] {
-                        if list.contains(&face) {
-                            list.push(index);
-                        }
+                    if part.unresolved_faces.contains(&face) {
+                        part.unresolved_faces.push(index);
                     }
                     if let Some(budget) = &mut part.integration_budget {
                         let budget = Arc::make_mut(budget);
@@ -666,6 +710,23 @@ impl Part {
         part.integral_origin = part
             .integral_origin
             .map(|origin| origin.with_source(|source| source.with_faces_cut(cuts)));
+        // That holes overlap was found of the whole face, whose other outer loops were taken for
+        // holes. A region has one outer loop and only holes directly inside it, which meet neither
+        // it nor each other, so the finding says nothing of it: each region is asked by itself.
+        let whole = |f: &usize| cuts.iter().any(|(face, _)| face == f);
+        if part.overlap_refusals.iter().any(whole) {
+            part.overlap_refusals.retain(|f| !whole(f));
+            let added = self.faces.len()..part.faces.len();
+            let regions = cuts.iter().map(|(face, _)| *face).chain(added);
+            let overlap: Vec<usize> = regions
+                .filter(|&f| {
+                    part.faces[f].loops.len() > 1
+                        && part.candidate_overlap(f, part.declared_boundary(f)) == Some(true)
+                })
+                .collect();
+            part.overlap_refusals.extend(overlap);
+            part.overlap_refusals.sort_unstable();
+        }
         part
     }
 }

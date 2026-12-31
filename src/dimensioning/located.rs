@@ -100,7 +100,7 @@ fn holes(part: &crate::Part, recognition: &crate::correspondence::Recognition) -
                     _ => None,
                 })?;
             Some(Hole {
-                id: super::recognition::face_id("hole", &faces),
+                id: crate::regions::face_id("hole", &faces),
                 faces,
                 point,
                 axis,

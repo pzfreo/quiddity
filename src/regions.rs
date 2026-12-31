@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::correspondence::Recognition;
 use crate::evidence_view::EvidenceDocument;
 use crate::kernel::brep::{Part, UnclearLoops};
-use crate::recognition::{FaceAccounting, RecognitionDocument};
+use crate::recognition::{ContinuityGroup, FaceAccounting, RecognitionDocument};
 
 /// For each face recognition worked on, the file's face it is (a region of).
 #[derive(Clone, Debug)]
@@ -26,8 +26,32 @@ pub(crate) struct Regions {
     pub notes: Vec<String>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Give every face out under its number and this much more ([`Regions::marked`]).
+    pub(crate) static MARK: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
 impl Regions {
+    /// *part* as if it had been cut, each face put back to a number *offset* above its own: a
+    /// smaller number in what is given out was not put back.
+    #[cfg(test)]
+    fn marked(part: &Part, offset: usize) -> Self {
+        let own: Vec<usize> = (0..part.faces.len()).collect();
+        Self {
+            cut: part.with_faces_in_order(&own).map(|copy| {
+                let owners: Vec<usize> = own.iter().map(|f| f + offset).collect();
+                (copy, Owners(owners.into()))
+            }),
+            notes: Vec::new(),
+        }
+    }
+
     pub fn of(part: &Part) -> Self {
+        #[cfg(test)]
+        if let Some(offset) = MARK.get() {
+            return Self::marked(part, offset);
+        }
         let read = part.face_regions();
         let cut = read.cut.iter().map(|(face, count)| {
             format!(
@@ -51,12 +75,15 @@ impl Regions {
 }
 
 /// Whether *key* holds face numbers in a record, an evidence record or a dimensioning input.
-fn holds_faces(key: &str) -> bool {
+pub(crate) fn holds_faces(key: &str) -> bool {
     key.ends_with("face")
         || key.ends_with("faces")
         || matches!(
             key,
             "carriers"
+                | "continuity_group"
+                | "continuity_group_id"
+                | "offset_partner"
                 | "end_walls"
                 | "floor"
                 | "opening_rims"
@@ -67,9 +94,37 @@ fn holds_faces(key: &str) -> bool {
         )
 }
 
-/// Whether *key* holds feature ids of a dimensioning input, which end in their faces.
+/// The id of the feature *role* on *faces*: `role:3.36.37`. What an id says beyond that follows
+/// after another colon (`end:3.36:axis:1:min`), and `deferred:` may stand before it.
+/// [`split_face_id`] reads this form; no other place makes or reads one.
+pub(crate) fn face_id(role: &str, faces: &[usize]) -> String {
+    let mut faces = faces.to_vec();
+    faces.sort_unstable();
+    faces.dedup();
+    let faces: Vec<String> = faces.iter().map(usize::to_string).collect();
+    format!("{role}:{}", faces.join("."))
+}
+
+/// A [`face_id`]'s role, its faces and what follows them.
+pub(crate) fn split_face_id(id: &str) -> Option<(&str, Vec<usize>, &str)> {
+    let start = if id.starts_with("deferred:") { 9 } else { 0 };
+    let role = start + id[start..].find(':')?;
+    let rest = &id[role + 1..];
+    let (faces, more) = rest.split_at(rest.find(':').unwrap_or(rest.len()));
+    let faces: Result<_, _> = faces.split('.').map(str::parse).collect();
+    Some((&id[..role], faces.ok()?, more))
+}
+
+/// Whether *key* holds feature ids of a dimensioning input ([`face_id`]).
 fn holds_ids(key: &str) -> bool {
     matches!(key, "feature" | "holes" | "id" | "members")
+}
+
+#[cfg(test)]
+impl From<Vec<usize>> for Owners {
+    fn from(owners: Vec<usize>) -> Self {
+        Self(owners.into())
+    }
 }
 
 impl Owners {
@@ -137,19 +192,16 @@ impl Owners {
                 own != face
             }
             Value::String(id) if ids => {
-                let Some((role, listed)) = id.rsplit_once(':') else {
+                // `envelope:0:min` names an axis in the faces' place: 0 to 2, which no copy
+                // renumbers, for the numbers of the file's own faces stay.
+                let Some((role, faces, more)) = split_face_id(id) else {
                     return false;
                 };
-                let listed: Result<Vec<usize>, _> = listed.split('.').map(str::parse).collect();
-                let Ok(mut listed) = listed else {
-                    return false;
-                };
-                if listed.iter().all(|&f| self.of(f) == f) {
+                if faces.iter().all(|&f| self.of(f) == f) {
                     return false;
                 }
-                self.put_back(&mut listed);
-                let listed: Vec<String> = listed.iter().map(usize::to_string).collect();
-                *id = format!("{role}:{}", listed.join("."));
+                let own: Vec<usize> = faces.iter().map(|&f| self.of(f)).collect();
+                *id = face_id(role, &own) + more;
                 true
             }
             _ => false,
@@ -168,6 +220,13 @@ impl Owners {
         recognition.budget = crate::recognition::Budget::of(part);
         recognition.features.owners = Some(self);
         recognition
+    }
+
+    fn groups(&self, groups: &mut [ContinuityGroup]) {
+        for group in groups {
+            group.id = self.of(group.id);
+            self.put_back(&mut group.faces);
+        }
     }
 
     /// The document made on the cut copy as that of a part of *face_count* faces.
@@ -200,6 +259,7 @@ impl Owners {
                 join(own, group, &order);
             }
         }
+        self.groups(&mut document.continuity_groups);
         document.face_count = face_count;
         document
     }
@@ -219,6 +279,7 @@ impl Owners {
             self.put_back(&mut candidate.defining);
             self.put_back(&mut candidate.constituent);
         }
+        self.groups(&mut document.continuity_groups);
         document.face_count = part.faces.len();
         document.face_sources.truncate(part.faces.len());
         document.budget = crate::recognition::Budget::of(part);
@@ -427,6 +488,49 @@ mod tests {
             .collect();
         assert!(!told.is_empty(), "{warnings:?}");
         assert_eq!(told.len(), regions.notes.len());
+
+        // The pocket's rim as a figure 8: two of its corners change places. Turned or not, no
+        // side of such a loop is the material's.
+        let mut one = part("face_regions/open_pocket_with_post.step.gz");
+        let [(face, 2)] = one.face_regions().cut[..] else {
+            panic!("the fixture has one face of two regions")
+        };
+        let rim = one.faces[face]
+            .loops
+            .iter()
+            .find(|l| {
+                l.edges.len() == 4
+                    && one.edges[l.edges[0].0]
+                        .start
+                        .iter()
+                        .any(|x| x.abs() == 16.0)
+            })
+            .unwrap()
+            .edges
+            .clone();
+        let corner = |i: usize| {
+            let (e, forward) = rim[i];
+            let edge = &one.edges[e];
+            if forward { edge.start } else { edge.end }
+        };
+        let corners = [corner(0), corner(2), corner(1), corner(3)];
+        for (i, &(e, forward)) in rim.iter().enumerate() {
+            let (a, b) = (corners[i], corners[(i + 1) % 4]);
+            let edge = &mut one.edges[e];
+            (edge.start, edge.end) = if forward { (a, b) } else { (b, a) };
+        }
+        let turned = one
+            .transformed(&[
+                [0.6, -0.8, 0.0, 3.0],
+                [0.8, 0.6, 0.0, 4.0],
+                [0.0, 0.0, 1.0, 5.0],
+            ])
+            .unwrap();
+        for part in [&one, &turned] {
+            let regions = Regions::of(part);
+            assert!(regions.cut.is_none());
+            assert_eq!(regions.notes.len(), 1, "{:?}", regions.notes);
+        }
     }
 
     /// The post's rim lies inside the hole that the outer rim leaves for the pocket.

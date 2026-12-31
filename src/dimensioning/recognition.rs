@@ -1,20 +1,7 @@
 use super::*;
 use crate::features::{hole_patterns::HolePattern, holes::Bottom};
 use crate::kernel::geom::{Surface, add, dot, norm, scale, sub};
-
-pub(super) fn face_id(role: &str, faces: &[usize]) -> String {
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
-    faces.dedup();
-    format!(
-        "{role}:{}",
-        faces
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    )
-}
+use crate::regions::face_id;
 
 #[cfg(test)]
 thread_local! {
@@ -40,7 +27,10 @@ impl Input {
     /// [`crate::correspondence::recognise`] on this same *part*: the input then equals
     /// `from_recognition`'s. Passing a recognition of a different part, or one made with other
     /// options ([`crate::correspondence::recognise_with`]), is the caller's error; the
-    /// face accounting read from it would then not be this part's.
+    /// face accounting read from it would then not be this part's. Where a face bounds several
+    /// separate regions, *recognition* has the file's face numbers and the planner needs those of
+    /// the copy with the regions apart: such a part is recognised a second time, and
+    /// *recognition* is not read.
     pub fn from_recognition_with(
         part: &crate::Part,
         recognition: &crate::correspondence::Recognition,
