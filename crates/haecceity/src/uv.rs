@@ -692,7 +692,7 @@ impl Part {
     fn followed_domain(&self, face: usize) -> Option<FaceDomain> {
         let followed = self.followed_loops(face)?;
         let f = &self.faces[face];
-        Some(if f.rest_of_ball[1] {
+        Some(if self.is_rest_of_ball(face, 1) {
             self.rest_of_ball(face, &followed)
         } else {
             FaceDomain::new(&followed, f.surface.periodic())
@@ -700,6 +700,13 @@ impl Part {
     }
 
     /// What the outlines *loops* leave of a ball.
+    /// Whether the ball's face was settled as the rest of its outline, and has an outline still: a part
+    /// can be changed after it was read.
+    fn is_rest_of_ball(&self, face: usize, outline: usize) -> bool {
+        let f = &self.faces[face];
+        f.rest_of_ball[outline] && f.loops.iter().any(|lp| !lp.edges.is_empty())
+    }
+
     fn rest_of_ball(&self, face: usize, loops: &[UvLoop]) -> FaceDomain {
         // By parity the ball's two pole lines turn every place over.
         let line = |v: f64| UvLoop {
@@ -719,6 +726,9 @@ impl Part {
     /// for the ball's region themselves. Until then every ball is read from its outline alone.
     pub(crate) fn settle_balls(mut self) -> Self {
         let ball = |&face: &usize| matches!(self.faces[face].surface, Surface::Sphere { .. });
+        if !(0..self.faces.len()).any(|face| ball(&face)) {
+            return self;
+        }
         let rest: Vec<(usize, [bool; 2])> = (0..self.faces.len())
             .filter(ball)
             .map(|face| {
@@ -733,13 +743,11 @@ impl Part {
             })
             .filter(|&(_, rest)| rest != [false; 2])
             .collect();
-        if rest.is_empty() {
-            return self;
-        }
         for (face, rest) in rest {
             self.faces[face].rest_of_ball = rest;
         }
-        // Whatever was measured on the way was measured on the other piece.
+        // Whatever was measured on the way was measured on the other piece, and must not outlast a
+        // change to the part.
         self.fresh_copy()
     }
 
@@ -892,7 +900,7 @@ impl Part {
                             .collect();
                         return Some(FaceDomain::new(&placed, (pu, pv)));
                     }
-                    if boundary.is_none() && f.rest_of_ball[0] {
+                    if boundary.is_none() && self.is_rest_of_ball(face, 0) {
                         return Some(self.rest_of_ball(face, loops));
                     }
                     return Some(FaceDomain::new(loops, (pu, pv)));
@@ -2613,6 +2621,12 @@ mod tests {
                 broken.settle_balls();
             }
         }
+        // Without its outline the face is the whole ball, inside and out.
+        let mut whole = part.fresh_copy();
+        for lp in &mut whole.faces[ball].loops {
+            lp.edges.clear();
+        }
+        assert!(!whole.is_rest_of_ball(ball, 0) && !whole.is_rest_of_ball(ball, 1));
         // The sum itself ends too.
         for u in [f64::NAN, f64::INFINITY, 1e300, -1e300] {
             for pair in [
