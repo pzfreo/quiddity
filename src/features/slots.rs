@@ -417,25 +417,28 @@ mod tests {
                 .join(format!("tests/fixtures/slot_arms/{name}.step.gz"));
             let part = crate::read_step_file(&path).unwrap();
             for (place, motion) in [
-                ("as made", None),
+                (
+                    "as made",
+                    [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.]],
+                ),
                 (
                     "32 mm up",
-                    Some([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 32.]]),
+                    [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 32.]],
                 ),
                 (
                     "turned by 90 degrees and far off",
-                    Some([
+                    [
                         [0., -1., 0., 1000.3],
                         [1., 0., 0., -517.1],
                         [0., 0., 1., 88.8],
-                    ]),
+                    ],
                 ),
                 (
                     "turned by 30 degrees",
-                    Some([[c, -s, 0., 0.], [s, c, 0., 0.], [0., 0., 1., 0.]]),
+                    [[c, -s, 0., 0.], [s, c, 0., 0.], [0., 0., 1., 0.]],
                 ),
             ] {
-                let mut part = motion.map_or(part.clone(), |m| part.transformed(&m).unwrap());
+                let mut part = part.transformed(&motion).unwrap();
                 if place.ends_with("30 degrees") {
                     let frame = crate::frames::infer_part_frame(&part).unwrap();
                     part = part.transformed(&frame.normalisation()).unwrap();
