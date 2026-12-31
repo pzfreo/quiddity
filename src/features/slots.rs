@@ -409,10 +409,12 @@ mod tests {
     #[test]
     fn slot_arms_are_one_slot_only_over_an_empty_gap() {
         let (s, c) = (0.5, 0.75_f64.sqrt());
+        let (thin, crossed, leaning) =
+            ([[2., 8.], [2., 8.]], [[4., 40.], [10., 40.]], [[5.28, 60.]]);
         for (name, slots) in [
-            ("thin_floor", [[2., 8.], [2., 8.]]),
-            ("crossed", [[4., 40.], [10., 40.]]),
-            ("crossed_three_decimals", [[0.; 2]; 2]),
+            ("thin_floor", &thin[..]),
+            ("crossed", &crossed[..]),
+            ("leaning_channel_six_decimals", &leaning[..]),
         ] {
             let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join(format!("tests/fixtures/slot_arms/{name}.step.gz"));
@@ -440,15 +442,10 @@ mod tests {
                 ),
             ] {
                 let mut part = part.transformed(&motion).unwrap();
-                if place.ends_with("30 degrees") {
+                // As recognition does: out of the part's own frame other checks miss a rounded wall.
+                if place.ends_with("30 degrees") || name.ends_with("decimals") {
                     let frame = crate::frames::infer_part_frame(&part).unwrap();
                     part = part.transformed(&frame.normalisation()).unwrap();
-                }
-                if name == "crossed_three_decimals" {
-                    // Turned, the rounding hides its walls from other checks, before this one.
-                    let long = recognise_slots(&part).iter().any(|s| s.length > 59.9);
-                    assert!(long || place.starts_with("turned"), "{name}, {place}");
-                    continue;
                 }
                 let mut read: Vec<_> = (recognise_slots(&part).iter())
                     .map(|s| [s.width, s.length])
@@ -457,7 +454,7 @@ mod tests {
                 let near =
                     |a: &[f64; 2], b: &[f64; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
                 assert!(
-                    read.len() == 2 && read.iter().zip(&slots).all(|(a, b)| near(a, b)),
+                    read.len() == slots.len() && read.iter().zip(slots).all(|(a, b)| near(a, b)),
                     "{name}, {place}: {read:?}"
                 );
             }
