@@ -77,10 +77,9 @@ fn share_of_ball(loops: &[UvLoop]) -> f64 {
         .map(|heights| {
             // From the top down: a place is inside below an odd number of crossings.
             heights.sort_by(|x, y| y.total_cmp(x));
-            let ends = heights
-                .chunks(2)
-                .map(|c| c[0] - c.get(1).copied().unwrap_or(-1.0));
-            ends.sum::<f64>()
+            let ends = heights.chunks(2);
+            ends.map(|c| c[0] - c.get(1).copied().unwrap_or(-1.0))
+                .sum::<f64>()
         })
         .sum();
     held / (2 * MERIDIANS) as f64
@@ -695,13 +694,23 @@ impl Part {
         {
             return false;
         }
+        let inside = share_of_ball(loops);
+        let other = |right: f64| (inside - right).abs() > (1.0 - inside - right).abs();
+        // First without the area, which costs far more: the outline's own, with its direction.
+        let round: f64 = loops
+            .iter()
+            .flat_map(|lp| lp.points.windows(2))
+            .map(|w| (w[1].0 - w[0].0) * 0.5 * (w[0].1.sin() + w[1].1.sin()))
+            .sum();
+        let left = -round / (2.0 * TAU);
+        if !other(if f.reversed { -left } else { left }.rem_euclid(1.0)) {
+            return false;
+        }
         let Some([area, _]) = self.face_mass(face) else {
             return false;
         };
         let right = area.abs() / (4.0 * PI * radius * radius);
-        let inside = share_of_ball(loops);
-        (2.0 * right - 1.0).abs() > 2.0 * SHARE
-            && (inside - right).abs() > (1.0 - inside - right).abs()
+        (2.0 * right - 1.0).abs() > 2.0 * SHARE && other(right)
     }
 
     pub(super) fn domain_on<'a>(
