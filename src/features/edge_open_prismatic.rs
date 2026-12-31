@@ -339,8 +339,9 @@ pub(super) fn beside_pockets(
 }
 
 /// Two depths of a notch this close are one: half the resolution of a drawing. A file's few decimals
-/// must not choose between them.
-const SAME_DEPTH: f64 = 0.005;
+/// must not choose between them. Not a round number: at one that is drawn, the two readings of a notch
+/// could part over their last digits.
+const SAME_DEPTH: f64 = 0.005_000_3;
 
 /// Whether a square notch is to be read from this *mouth*, not from its other open side. It is as
 /// long as its side walls run on the *floor*; read from there, that is its depth. Judged on the notch

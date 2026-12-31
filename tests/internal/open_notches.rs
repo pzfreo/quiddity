@@ -3,8 +3,10 @@ use quiddity::features;
 use quiddity::kernel::brep::Part;
 use quiddity::kernel::geom::V3;
 
+type Place = fn(V3) -> V3;
+
 /// A 60 x 40 x 20 block with a notch *length* in from one side and *depth* down from the top.
-fn notched(length: f64, depth: f64, place: fn(V3) -> V3) -> Part {
+fn notched(length: f64, depth: f64, place: Place) -> Part {
     let (back, floor) = (40. - length, 20. - depth);
     let points = [
         [0., 0., 0.],
@@ -45,7 +47,7 @@ fn notched(length: f64, depth: f64, place: fn(V3) -> V3) -> Part {
 /// larger face, here the block's top. How the block lies changes nothing.
 #[test]
 fn a_square_notch_is_published_once_with_its_smaller_depth() {
-    let places: [(fn(V3) -> V3, usize); 4] = [
+    let places: [(Place, usize); 4] = [
         (|p| p, 2),
         (|[x, y, z]| [z, x, y], 0),
         (|[x, y, z]| [-y, x, z], 2),
