@@ -137,6 +137,15 @@ impl Owners {
         self.0.get(face).copied().unwrap_or(face)
     }
 
+    /// The regions *face* of the file was cut into; none for a face that is whole.
+    pub fn regions(&self, face: usize) -> Vec<usize> {
+        let mut all: Vec<usize> = (0..self.len()).filter(|&f| self.of(f) == face).collect();
+        if all.len() < 2 {
+            all.clear();
+        }
+        all
+    }
+
     /// The file's faces whose every region is in *faces*.
     pub fn whole(&self, faces: &BTreeSet<usize>) -> BTreeSet<usize> {
         let mut own: BTreeSet<usize> = faces.iter().map(|&f| self.of(f)).collect();
@@ -593,6 +602,46 @@ mod tests {
             [(None, vec![crate::dimensioning::LocatedBy::Datum(1)])]
         );
         assert_eq!(one, apart);
+    }
+
+    /// Each slot opens at its own end. The walls of both are one face, which reaches both ends.
+    #[test]
+    fn a_record_reaches_as_far_as_its_regions() {
+        let placed = |name: &str| {
+            let part = part(name);
+            let found = crate::correspondence::recognise(&part);
+            let all = crate::placement::placements(&part, &found);
+            all.into_iter()
+                .filter(|p| p.record.starts_with("semicircular_blind_slots/"))
+                .map(|p| (p.opens_on, p.through))
+                .collect::<Vec<_>>()
+        };
+        let one = placed("face_regions/round_slots_in_line.step.gz");
+        let ends = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        assert_eq!(one, ends.map(|end| (vec![end], false)));
+        assert_eq!(
+            one,
+            placed("face_regions/round_slots_in_line_apart.step.gz")
+        );
+    }
+
+    /// The new bevel is in the old ones' face, but nothing leads from them to it.
+    #[test]
+    fn a_new_bevel_in_the_same_face_continues_no_old_one() {
+        for suffix in ["", "_apart"] {
+            let [old, new] = ["three", "four"].map(|n| {
+                let part = part(&format!("face_regions/{n}_bevels_in_line{suffix}.step.gz"));
+                crate::correspondence::recognise(&part).fingerprints
+            });
+            let found = correspond(&old, &new).unwrap();
+            let bevels = |ids: &[String]| ids.iter().filter(|i| i.contains("chamfers/")).count();
+            assert_eq!(bevels(&found.new_features), 1, "{suffix}");
+            assert!(
+                found.continuations.is_empty(),
+                "{suffix}: {:?}",
+                found.continuations
+            );
+        }
     }
 
     #[test]

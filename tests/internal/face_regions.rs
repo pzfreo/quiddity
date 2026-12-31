@@ -541,31 +541,32 @@ fn beside(
 ) -> [(&'static str, Value, Value); 2] {
     let a = crate::correspondence::recognise(one);
     let (many, b) = many;
-    let recesses = |part: &Part, found: &crate::correspondence::Recognition| {
-        let (mut grouped, mut all) = (BTreeSet::new(), BTreeSet::new());
-        let mut open = Vec::new();
-        for group in crate::datums::candidates(part, found).planes {
-            grouped.extend(group.faces);
-            all.extend(group.recess_faces);
-            open.extend(group.at_open_end);
-        }
-        open.sort_unstable();
-        (grouped, all, open)
+    let planes = |part: &Part, found: &crate::correspondence::Recognition| {
+        crate::datums::candidates(part, found).planes
     };
-    let (grouped, ours, open) = recesses(one, &a);
-    let (_, theirs, mut their_open) = recesses(many, b);
-    // A joined face whose area as a whole isn't measured is in no group.
-    let mut theirs = owners.whole(&theirs);
-    theirs.retain(|f| grouped.contains(f));
-    owners.put_back(&mut their_open);
-    their_open.retain(|f| !theirs.contains(f) && grouped.contains(f));
+    let ours: Vec<Value> = (planes(one, &a).into_iter())
+        .map(|g| json!([g.faces, g.area, g.recess_faces, g.at_open_end]))
+        .collect();
+    let theirs = planes(many, b);
+    // A joined face is a recess, or not one, as a whole.
+    let recess = owners.whole(&theirs.iter().flat_map(|g| g.recess_faces.clone()).collect());
+    let theirs: Vec<Value> = (theirs.into_iter())
+        .map(|mut g| {
+            owners.put_back(&mut g.faces);
+            owners.put_back(&mut g.recess_faces);
+            owners.put_back(&mut g.at_open_end);
+            g.recess_faces.retain(|f| recess.contains(f));
+            g.at_open_end.retain(|f| !recess.contains(f));
+            json!([g.faces, g.area, g.recess_faces, g.at_open_end])
+        })
+        .collect();
     [
         (
             "placements",
             json_of(crate::placement::placements(one, &a)),
             json_of(crate::placement::placements(many, b)),
         ),
-        ("recesses", json!([ours, open]), json!([theirs, their_open])),
+        ("planes for datums", json!(ours), json!(theirs)),
     ]
 }
 

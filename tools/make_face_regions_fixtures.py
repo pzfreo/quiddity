@@ -14,7 +14,7 @@ import re
 import tempfile
 from pathlib import Path
 
-from build123d import Align, Box, Cylinder, Location, export_step
+from build123d import Align, Box, Cylinder, Location, Rotation, chamfer, export_step, fillet
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 OUT = FIXTURES / "face_regions"
@@ -73,6 +73,40 @@ def loop_edges(text, face):
     return re.search(rf"#{loop} = EDGE_LOOP\('',\(([^)]*)\)", text)[1].count("#")
 
 
+def coplanar(text, wanted):
+    """The flat faces that share a plane, where *wanted* takes its outward normal."""
+    planes = {}
+    for m in FACE.finditer(text):
+        plane = re.search(rf"#{m[3]} = PLANE\('',#(\d+)\)", text)
+        if not plane:
+            continue
+        place = re.search(rf"#{plane[1]} = AXIS2_PLACEMENT_3D\('',#(\d+),#(\d+)", text)
+        at, axis = (
+            [float(v) for v in re.search(rf"#{n} = \w+\('',\(([^)]*)\)\)", text)[1].split(",")]
+            for n in place.groups()
+        )
+        axis = [round(v * (1 if m[4] == "T" else -1), 6) for v in axis]
+        if wanted(axis):
+            level = round(sum(a * b for a, b in zip(at, axis)), 6)
+            planes.setdefault((*axis, level), []).append(int(m[1]))
+    return [faces for faces in planes.values() if len(faces) > 1]
+
+
+def exported(shape):
+    with tempfile.TemporaryDirectory() as tmp:
+        step = Path(tmp) / "shape.step"
+        export_step(shape, str(step))
+        return step.read_text()
+
+
+def both(text, name, wanted):
+    """*text* with each face for itself, and with the *wanted* coplanar ones as one."""
+    write(f"{name}_apart", named(text, f"{name}_apart"))
+    for faces in coplanar(text, wanted):
+        text = group(text, faces)
+    write(name, named(text, name))
+
+
 def with_datums(text, faces):
     """A datum feature and its datum on each face: *faces* maps the letters to #numbers."""
     shape = re.search(r"#(\d+) = PRODUCT_DEFINITION_SHAPE", text)[1]
@@ -126,6 +160,35 @@ apart = with_datums(apart, {"A": stepped, "B": wall})
 write("blind_hole_level_with_step_apart", named(apart, "blind_hole_level_with_step_apart"))
 one = group(apart, [stepped, floor])
 write("blind_hole_level_with_step", named(one, "blind_hole_level_with_step"))
+
+# A 64 x 30 x 20 mm block with a slot from either end, 20 mm long, 10 mm wide and with a round
+# bottom. The slots' side walls lie in line.
+block = Box(64, 30, 20, align=corner)
+for x in (-1, 44):
+    block = block - Location((x, 10, 14)) * Box(21, 10, 7, align=corner)
+    block = block - Location((x, 15, 14)) * Rotation(0, 90, 0) * Cylinder(5, 21, align=low)
+both(exported(block), "round_slots_in_line", lambda n: abs(n[1]) == 1)
+
+
+def bevels(count, radius):
+    """A 100 mm long block whose upper edge is cut in four, *count* of the pieces bevelled."""
+    block = Box(100, 40, 20, align=corner)
+    for x in (30, 60, 80):
+        block = block - Location((x, -1, 8)) * Box(6, 42, 20, align=corner)
+    at = [(e, e.center()) for e in block.edges()]
+    top = [(c.X, e) for e, c in at if abs(c.Y - 40) < 1e-6 and abs(c.Z - 20) < 1e-6]
+    block = chamfer([e for _, e in sorted(top, key=lambda t: t[0])[:count]], 3)
+    if radius:
+        at = [(e, e.center()) for e in block.edges()]
+        end = [e for e, c in at if abs(c.Y - 40) < 1e-6 and abs(c.X - 100) < 1e-6]
+        block = fillet([e for e in end if abs(e.tangent_at(0.5).Z) > 0.9], radius)
+    return exported(block)
+
+
+# The fourth bevel is new in the second, and so is the rounding of the corner it ends at.
+slanted = lambda n: n[1] > 0.1 and n[2] > 0.1
+both(bevels(3, 0), "three_bevels_in_line", slanted)
+both(bevels(4, 3), "four_bevels_in_line", slanted)
 
 comb = gzip.decompress((FIXTURES / "fine_pitch_comb.step.gz").read_bytes()).decode()
 # The ends of the three teeth at one side.

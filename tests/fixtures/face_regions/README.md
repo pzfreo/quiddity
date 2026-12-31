@@ -13,5 +13,11 @@ connected; some systems still write faces that share a plane as one.
   9 mm across, from the top down to the step's level. The step and the hole's floor are one face, with
   datum A on it; datum B is on the hole's wall. `blind_hole_level_with_step_apart` has them as two
   faces, with datum A on the step alone.
+- `round_slots_in_line` is a 64 x 30 x 20 mm block with a slot 20 mm long from either end, 10 mm wide
+  with a round bottom. The two slots' walls on each side are one face.
+- `three_bevels_in_line` is a 100 x 40 x 20 mm block whose upper edge is cut in four, three of the pieces
+  with a 3 mm bevel, all one face. `four_bevels_in_line` is its next revision: the fourth piece is
+  bevelled in the same face, and the corner it ends at is rounded.
+- The same names with `_apart` have these faces as separate ones.
 
 The tests are in `src/regions.rs`.
