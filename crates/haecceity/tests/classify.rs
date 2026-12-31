@@ -5,7 +5,7 @@
 mod common;
 
 use haecceity::classify::{Classifier, State};
-use haecceity::geom::{Bounds, Surface};
+use haecceity::geom::{self, Bounds, Surface};
 use haecceity::hlr::{View, project};
 use haecceity::rays::RayCaster;
 use haecceity::read_step_file;
@@ -462,6 +462,41 @@ fn no_volume_is_measured_beside_an_unread_face() {
             let solid = Classifier::for_solid(&whole, 0);
             assert_eq!(common_volume(&solid, &other), None, "{name} {unread}");
             assert!(!fills_at_most(&solid, &other, 1.0), "{name} {unread}");
+        }
+    }
+}
+
+/// A ball's face without a seam, bounded by circles and a point at a pole at most, was read as the
+/// piece of the ball that is cut away (#933). The balls are of radius 5 mm at the origin, with a bore
+/// of radius 2 mm, a flat 3 mm above the centre, or both. Half a ball was right and stays so: there
+/// the two pieces have the same area.
+#[test]
+fn a_ball_without_a_seam_is_not_the_piece_cut_away() {
+    let bore = |[x, y, _]: [f64; 3]| 2.0 - x.hypot(y);
+    let flat = |[_, _, z]: [f64; 3]| z - 3.0;
+    type Beyond<'a> = &'a dyn Fn([f64; 3]) -> f64;
+    let files: [(&str, Beyond, f64); 4] = [
+        ("bead_of_circles", &bore, 21_f64.sqrt()),
+        ("flat_of_a_circle", &flat, 3.0),
+        ("flat_and_bore", &|p| bore(p).max(flat(p)), 3.0),
+        ("half_ball_of_a_circle", &|p| p[2], 0.0),
+    ];
+    for (name, beyond, top) in files {
+        let file = format!("tests/fixtures/{name}.step");
+        let part = haecceity::read_step_file(std::path::Path::new(&file)).unwrap();
+        let ball = |f: &haecceity::brep::Face| matches!(f.surface, Surface::Sphere { .. });
+        let face = part.faces.iter().position(ball).unwrap();
+        let bounds = part.face_bounds(face);
+        assert!((bounds.max[2] - top).abs() < 1e-6, "{name}: {bounds:?}");
+        let points = Classifier::new(&part);
+        for k in 0..13 * 13 * 13 {
+            let p = [k % 13, k / 13 % 13, k / 169].map(|i| 0.9 * f64::from(i) - 5.41);
+            // How far outside the body, negative inside.
+            let out = (geom::norm(p) - 5.0).max(beyond(p));
+            let right = if out < 0.0 { State::In } else { State::Out };
+            if out.abs() > 1e-3 {
+                assert_eq!(points.classify(p), right, "{name}: {p:?}");
+            }
         }
     }
 }
