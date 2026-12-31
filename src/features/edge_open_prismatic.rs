@@ -6,8 +6,13 @@
 //! opening). The walls rise from the floor to one common mouth face, carry no holes or branches,
 //! and the first and last are not parallel. The floor is proved by volume probes. The section is
 //! the walls' chain of corners on the floor, with the opening between its loose ends.
+//!
+//! A square notch, three walls at right angles, has parallel end walls and is taken too (#970). It
+//! is open on two sides and can be read from either. It is published once: with the smaller depth,
+//! at equal depths from the larger face. One that is a rectangular blind slot is left to that family.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use serde::Serialize;
 
@@ -17,8 +22,10 @@ use super::evidence::{self, EvidenceError, Occurrence, common_valid_solid};
 use super::graph::{is_planar, normal, ordered_chain, shared_occurrences, span};
 use super::placed::{Grid, Placed};
 use super::policy::AXIS_ZERO_COS;
+use super::rectangular_blind_slots;
+use super::regions::length_tolerance;
 use crate::kernel::brep::{Arc, Part};
-use crate::kernel::geom::Curve;
+use crate::kernel::geom::{Curve, V3};
 use crate::kernel::py;
 
 const AXES: [char; 3] = ['x', 'y', 'z'];
@@ -289,15 +296,72 @@ pub fn discover_verified(
 internal_entry! {
 /// Every recess, in record order.
 pub fn discover(ctx: &Context<'_>) -> Vec<Occurrence<EdgeOpenPrismaticRecess>> {
-    let mut found: Vec<Occurrence<EdgeOpenPrismaticRecess>> = (0..ctx.part.faces.len())
+    let (square, mut found): (Vec<_>, Vec<_>) = (0..ctx.part.faces.len())
         .filter_map(|floor| one_floor(ctx, floor))
-        .collect();
+        .partition(|reading| reading.square);
+    found.extend(square_notches(ctx, square));
+    let mut found: Vec<_> = found.into_iter().map(|reading| reading.occurrence).collect();
     found.sort_by(|a, b| a.record.order(&b.record));
     found
 }
 }
 
-fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenPrismaticRecess>> {
+/// A recess read from one of its floors.
+struct Reading {
+    occurrence: Occurrence<EdgeOpenPrismaticRecess>,
+    /// Three walls at right angles.
+    square: bool,
+    depth: f64,
+    /// The area of the face it opens in.
+    mouth_area: f64,
+}
+
+impl Reading {
+    fn faces(&self) -> BTreeSet<usize> {
+        let o = &self.occurrence;
+        o.defining.iter().chain(&o.context).copied().collect()
+    }
+
+    /// Whether this reading of a notch is the one to publish rather than *other*. Sizes decide, so
+    /// that it doesn't depend on how the part lies; the record's order only where they are equal.
+    fn beats(&self, other: &Self) -> bool {
+        let less = |a: f64, b: f64| a < b - length_tolerance(&[a, b]);
+        if less(self.depth, other.depth) || less(other.depth, self.depth) {
+            return self.depth < other.depth;
+        }
+        if less(self.mouth_area, other.mouth_area) || less(other.mouth_area, self.mouth_area) {
+            return self.mouth_area > other.mouth_area;
+        }
+        let (a, b) = (&self.occurrence.record, &other.occurrence.record);
+        a.order(b).is_lt()
+    }
+}
+
+/// Each square notch once, without those that are rectangular blind slots.
+fn square_notches(ctx: &Context<'_>, readings: Vec<Reading>) -> Vec<Reading> {
+    if readings.is_empty() {
+        return readings;
+    }
+    let slots: Vec<BTreeSet<usize>> = rectangular_blind_slots::discover(ctx)
+        .iter()
+        .map(|o| o.defining.iter().chain(&o.context).copied().collect())
+        .collect();
+    let mut out: Vec<Reading> = Vec::new();
+    for reading in readings {
+        let faces = reading.faces();
+        if slots.iter().any(|slot| faces.is_subset(slot)) {
+            continue;
+        }
+        match out.iter_mut().find(|kept| kept.faces() == faces) {
+            Some(kept) if reading.beats(kept) => *kept = reading,
+            Some(_) => {}
+            None => out.push(reading),
+        }
+    }
+    out
+}
+
+fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Reading> {
     let part = ctx.part;
     if !is_planar(part, floor) {
         return None;
@@ -356,10 +420,12 @@ fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenPrism
         normal(part, ordered[0])?,
         normal(part, *ordered.last().expect("three walls"))?,
     );
-    let alignment = py::sum((0..3).map(|i| first_normal[i] * last_normal[i])).abs();
-    if py::isclose(alignment, 1.0, 0.0, 1e-9)
-        || !complete_wall_boundaries(part, floor, &ordered, mouth, &exterior)
-    {
+    let along = |a: V3, b: V3| py::sum((0..3).map(|i| a[i] * b[i])).abs();
+    let parallel = py::isclose(along(first_normal, last_normal), 1.0, 0.0, 1e-9);
+    let square = parallel
+        && ordered.len() == 3
+        && along(first_normal, normal(part, ordered[1])?) <= AXIS_ZERO_COS;
+    if (parallel && !square) || !complete_wall_boundaries(part, floor, &ordered, mouth, &exterior) {
         return None;
     }
     let mut members = ordered.clone();
@@ -369,7 +435,7 @@ fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenPrism
     if !floor_proof(ctx, owner, floor, axis, floor_at, mouth_at) {
         return None;
     }
-    Some(Occurrence {
+    let occurrence = Occurrence {
         record: EdgeOpenPrismaticRecess {
             axis: AXES[axis],
             run_interval: Placed::new(
@@ -381,5 +447,11 @@ fn one_floor(ctx: &Context<'_>, floor: usize) -> Option<Occurrence<EdgeOpenPrism
         },
         defining: ordered,
         context: vec![floor],
+    };
+    Some(Reading {
+        occurrence,
+        square,
+        depth: (mouth_at - floor_at).abs(),
+        mouth_area: part.face_mass(mouth).map_or(0.0, |m| m[0].abs()),
     })
 }
