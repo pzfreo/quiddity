@@ -34,9 +34,9 @@ faces near a box.
   face's box.
 - **K2.** A core is left out where one solid has no face that reaches its region and is outside
   there: C has nothing in it. No wall runs through the region, so all of it is on one side. That it
-  is the outside is told by a part of it past the solid's box. Else by the `Classifier` at two places,
-  but only for a solid whose faces are all flat, round or conical: which part of another surface a
-  face is can be read wrongly, and with it the side of a point far away.
+  is the outside is told by a part of it past the solid's box, or by the `Classifier` at two places.
+  But only for a solid whose faces are all flat, round or conical: which part of another surface a
+  face is can be read wrongly, and with it the solid's box (C19) and the side of a point far away.
 - **K3.** A core is also done where the surfaces of one solid's faces reach it, but not the faces,
   and the solid is outside there. The part of a surface in the core lies round the place nearest to
   the core's middle, within the core's diagonal, and is one part if that is at most a quarter of
@@ -53,7 +53,8 @@ faces near a box.
   counts with all its control points. No proof: where the sampler stopped before it had shown that
   an edge near, one that sticks out of its face's box, or one of a cone, sphere or torus follows
   its curve (A); where a near edge ends more than 1e-6 mm off it (B); where a face has no parameter
-  domain (D), or its surface is an offset or wasn't read.
+  domain (D), or its surface is an offset or wasn't read. A ball, torus or free-form face read as the
+  other piece (#933, #992) can have too small a box as well; so such solids are never left out by K2.
 
 ## 2. Cells and pieces
 
