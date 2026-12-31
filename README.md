@@ -98,6 +98,9 @@ Read large assemblies one product at a time with `quiddity manifest` and
 `quiddity recognise --manifest`; see [assembly manifests](docs/assemblies.md)
 for range checks, placements, fallback and Python APIs.
 
+From Rust, STL files and other triangle meshes can be recognised too, with estimated sizes: see
+[docs/meshes.md](docs/meshes.md).
+
 ## Output
 
 ![Automatically recognised features of NIST CTC-01: two views, each face coloured by the feature quiddity recognises it as: holes, slots, notches, V-channels, the hexagonal boss, chamfers and fillets](docs/images/ctc01-features.png)

@@ -46,6 +46,7 @@ pub mod hlr;
 pub mod mass;
 pub mod measure;
 pub mod mesh;
+pub mod mesh_surfaces;
 pub mod nurbs;
 mod orientation;
 pub mod overlap;
