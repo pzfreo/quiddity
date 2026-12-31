@@ -775,15 +775,17 @@ impl Part {
         if !alike(left) && !other(left) {
             return false;
         }
-        let Some([area, _]) = self.face_mass(face) else {
+        let Some([area, ..]) = self.raw_face_terms(face) else {
             return false;
         };
         let right = area.abs() / (4.0 * PI * radius * radius);
-        if alike(right) {
+        let rest = if alike(right) {
             beside_the_outline(loops, f.reversed) == Some(false)
         } else {
             other(right)
-        }
+        };
+        // Last, for it costs the most: whether the faces around bear the area out.
+        rest && self.face_mass(face).is_some()
     }
 
     pub(super) fn domain_on<'a>(
