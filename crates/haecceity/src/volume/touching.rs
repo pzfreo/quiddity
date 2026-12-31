@@ -707,9 +707,9 @@ struct Whole<'a> {
     faces: Vec<Held>,
     /// Surely holds the solid.
     outer: Bounds,
-    /// Whether a point's side may be told by the [`Classifier`] alone: every face is flat, round or
-    /// conical. Which part of another surface a face is can be read wrongly (#933, #992), and then
-    /// so can the side of a point far from it.
+    /// Whether the solid may be told to be absent from a box at all: every face is flat, round or
+    /// conical. Which part of another surface a face is can be read wrongly (#933, #992). Then so can
+    /// the side of a point far from it, and the solid's own box can be too small.
     plain: bool,
 }
 
@@ -754,19 +754,19 @@ impl<'a> Whole<'a> {
     }
 
     /// Whether the solid has nothing in a box that no face of it reaches: then all of the box is
-    /// on one side. Without a part past the solid's own box two places must tell, and only on a
-    /// solid whose faces are all of a plain kind (K2).
+    /// on one side. That is only told of a solid whose faces are all of a plain kind: by a part past
+    /// its own box, or by two places (K2).
     fn leaves(&self, region: &Bounds) -> bool {
         let own = &self.outer;
         let beyond = |k: usize| region.min[k] < own.min[k] || region.max[k] > own.max[k];
         let c = region.centre();
         let other =
             [0, 1, 2].map(|k| c[k] + [0.31, -0.23, 0.17][k] * (region.max[k] - region.min[k]));
-        (0..3).any(beyond)
-            || self.plain
-                && [c, other]
+        self.plain
+            && ((0..3).any(beyond)
+                || [c, other]
                     .iter()
-                    .all(|&p| self.solid.classify(p) == State::Out)
+                    .all(|&p| self.solid.classify(p) == State::Out))
     }
 }
 
