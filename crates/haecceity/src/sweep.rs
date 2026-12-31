@@ -219,6 +219,7 @@ fn cap(f: &Face, frame: Frame, by: V3, edge_of: &dyn Fn(usize) -> usize, flip: b
             .collect(),
         solid: Some(0),
         pcurves: Vec::new(),
+        rest_of_ball: [false; 2],
     }
 }
 
@@ -300,5 +301,6 @@ fn side_face(
             .collect(),
         solid: Some(0),
         pcurves: Vec::new(),
+        rest_of_ball: [false; 2],
     })
 }

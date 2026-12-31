@@ -236,3 +236,80 @@ fn ctc05_shaft_outlines_are_visible() {
         assert!(on.iter().all(|p| p.visible), "x = {x}: hidden stretches");
     }
 }
+
+/// Balls of radius 5 mm at the origin, with a stem, a flat or two stems, written without a seam: a
+/// circle, and a point at one pole at most. Their outline was looked for only from the circle to that
+/// pole, and a side of it was missing (#999). The one with a seam was whole, and so was the dome whose
+/// rim passes beside the poles: between rim and pole there is nothing to find. Seen from three sides
+/// and askew, every place of the circle that is on the body is drawn, once, and nothing else is.
+#[test]
+fn a_balls_outline_is_whole_and_drawn_once() {
+    use haecceity::geom::{self, Surface};
+    use haecceity::hlr::{Class, ProjectionOrigin, View, project_with_origin};
+    type On = fn([f64; 3]) -> bool;
+    let beside_stem: On = |p| p[0].hypot(p[1]) >= 2.0;
+    let knob: On = |p| p[2] > 0.0 || p[0].hypot(p[1]) >= 2.0;
+    let files: [(&str, On); 10] = [
+        ("knob_across", knob),
+        ("knob_with_a_seam", knob),
+        ("flat_across", |p| p[2] >= -3.0),
+        ("ball_on_two_stems", beside_stem),
+        ("dome_beside_a_pole", |p| p[2] >= 0.09),
+        // These were read as the piece that is cut away (#933), but for the half ball.
+        ("bead_of_circles", beside_stem),
+        ("flat_of_a_circle", |p| p[2] <= 3.0),
+        ("flat_and_bore", |p| p[2] <= 3.0 && p[0].hypot(p[1]) >= 2.0),
+        ("half_ball_of_a_circle", |p| p[2] <= 0.0),
+        ("half_a_ball_between_flats", |p| p[2].abs() <= 2.5),
+    ];
+    let views = [
+        ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.48, -0.64, 0.6], [0.0, 0.0, 1.0]),
+    ];
+    for (name, on) in files {
+        let file = format!("tests/fixtures/{name}.step");
+        let part = read_step_file(std::path::Path::new(&file)).unwrap();
+        for (look, up) in views {
+            let view = View::new(look, up).unwrap();
+            let right = geom::unit(geom::cross(up, look)).unwrap();
+            let above = geom::cross(look, right);
+            let drawn = project_with_origin(&part, &view).unwrap();
+            let steps = |p: &haecceity::hlr::Projected| -> Vec<_> {
+                p.points.windows(2).map(|w| (w[0], w[1])).collect()
+            };
+            let all: Vec<_> = drawn.iter().flat_map(|(p, _)| steps(p)).collect();
+            let mut arc = 0.0;
+            for k in 0..3600 {
+                let (s, c) = (0.1 * f64::from(k) + 0.05).to_radians().sin_cos();
+                let place = geom::add(geom::scale(right, 5.0 * c), geom::scale(above, 5.0 * s));
+                if !on(place) {
+                    continue;
+                }
+                arc += 5.0 * 0.1f64.to_radians();
+                let q = view.map(place);
+                let near = |&(a, b): &_| segment_distance(q, a, b) < 5e-3;
+                assert!(
+                    all.iter().any(near),
+                    "{name}, {look:?}: missing at {k} tenths of a degree"
+                );
+            }
+            let mut length = 0.0;
+            for (piece, origin) in &drawn {
+                let ProjectionOrigin::Face(face) = *origin else {
+                    continue;
+                };
+                let ball = matches!(part.faces[face].surface, Surface::Sphere { .. });
+                if piece.class != Class::Outline || !ball {
+                    continue;
+                }
+                for (a, b) in steps(piece) {
+                    assert!((a[0].hypot(a[1]) - 5.0).abs() < 1e-3, "{name}: {a:?}");
+                    length += (a[0] - b[0]).hypot(a[1] - b[1]);
+                }
+            }
+            assert!(length < arc + 0.04, "{name}, {look:?}: {length} for {arc}");
+        }
+    }
+}
