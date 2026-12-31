@@ -38,6 +38,8 @@ const CLEAR: f64 = 0.01;
 const OFF: f64 = 0.1;
 /// How far beside a seam, as a share of the turn, the face is asked for.
 const BESIDE: f64 = 0.0037;
+/// How many edges in a row are passed by together.
+const BUNCH: usize = 16;
 
 type P = (f64, f64);
 
@@ -52,6 +54,8 @@ pub(crate) struct TurnedFace {
     poles: Vec<f64>,
     /// The edges used once, as (turn, profile).
     edges: Vec<(P, P)>,
+    /// The least and the greatest corner round each [`BUNCH`] of them, to pass them by together.
+    boxes: Vec<(P, P)>,
     /// Per part between two poles, a point on the face. A part without one isn't of the face.
     known: Vec<Option<P>>,
 }
@@ -140,27 +144,35 @@ impl TurnedFace {
         let over = |x: f64, y: f64, at: f64| (x > at) != (y > at);
         let mut crossed = 0_usize;
         let rounds: &[f64] = if self.round.is_finite() {
-            &[-1.0, 0.0, 1.0]
+            &[-self.round, 0.0, self.round]
         } else {
             &[0.0]
         };
-        for &(a, b) in &self.edges {
-            for turns in [-1.0, 0.0, 1.0] {
-                for rounds in rounds {
-                    let along = if *rounds == 0.0 {
-                        0.0
-                    } else {
-                        rounds * self.round
-                    };
-                    let place = |c: P| (c.0 + turns * self.turn, c.1 + along);
-                    let (a, b) = (place(a), place(b));
-                    if over(a.1, b.1, p.1) {
-                        let at = a.0 + (p.1 - a.1) / (b.1 - a.1) * (b.0 - a.0);
-                        crossed += usize::from(over(p.0, q.0, at));
+        let turns = [-self.turn, 0.0, self.turn];
+        let near = |lo: f64, hi: f64, at: f64| (lo..=hi).contains(&at);
+        let bunches = self.boxes.iter().zip(self.edges.chunks(BUNCH));
+        let bunches = bunches.filter(|((lo, hi), _)| {
+            rounds.iter().any(|r| near(lo.1 + r, hi.1 + r, p.1))
+                || turns.iter().any(|t| near(lo.0 + t, hi.0 + t, q.0))
+        });
+        for &(a, b) in bunches.flat_map(|(_, edges)| edges) {
+            for along in rounds {
+                let (a1, b1) = (a.1 + along, b.1 + along);
+                if over(a1, b1, p.1) {
+                    let part = (p.1 - a1) / (b1 - a1);
+                    for turn in turns {
+                        let (a0, b0) = (a.0 + turn, b.0 + turn);
+                        crossed += usize::from(over(p.0, q.0, a0 + part * (b0 - a0)));
                     }
-                    if over(a.0, b.0, q.0) {
-                        let at = a.1 + (q.0 - a.0) / (b.0 - a.0) * (b.1 - a.1);
-                        crossed += usize::from(over(p.1, q.1, at));
+                }
+            }
+            for turn in turns {
+                let (a0, b0) = (a.0 + turn, b.0 + turn);
+                if over(a0, b0, q.0) {
+                    let part = (q.0 - a0) / (b0 - a0);
+                    for along in rounds {
+                        let (a1, b1) = (a.1 + along, b.1 + along);
+                        crossed += usize::from(over(p.1, q.1, a1 + part * (b1 - a1)));
                     }
                 }
             }
@@ -260,6 +272,7 @@ impl Part {
             round,
             poles: poles.clone(),
             edges: Vec::new(),
+            boxes: Vec::new(),
             known: vec![None; count],
         };
         let mut seams: Vec<P> = Vec::new();
@@ -320,6 +333,7 @@ impl Part {
                 out.edges.push((a, b));
             }
         }
+        out.boxes = out.edges.chunks(BUNCH).map(around).collect();
         // Points of the seams, clear of the edges used once, for each part they run through.
         let length = ends.1 - ends.0;
         let clear = |p: P| {
@@ -365,6 +379,20 @@ impl Part {
         }
         out.known.iter().any(Option::is_some).then_some(out)
     }
+}
+
+/// The least and the greatest corner round some edges.
+fn around(edges: &[(P, P)]) -> (P, P) {
+    let nowhere = (
+        (f64::INFINITY, f64::INFINITY),
+        (f64::NEG_INFINITY, f64::NEG_INFINITY),
+    );
+    edges.iter().fold(nowhere, |(lo, hi), (a, b)| {
+        (
+            (lo.0.min(a.0).min(b.0), lo.1.min(a.1).min(b.1)),
+            (hi.0.max(a.0).max(b.0), hi.1.max(a.1).max(b.1)),
+        )
+    })
 }
 
 /// Where a profile over *breaks* comes within *touch* of its axis, *ring* being the width of the
