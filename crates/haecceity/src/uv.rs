@@ -635,11 +635,12 @@ impl Part {
         let Surface::Freeform { surface, .. } = &self.faces[face].surface else {
             return None;
         };
-        // The whole surface: the range its edges give can miss a part of the face, or be a rim alone.
+        // The range its edges give can miss a part of the face, or be a rim alone.
         let (u0, u1, v0, v1) = surface.domain();
+        let (u_range, v_range) = turned.ranges(((u0, u1), (v0, v1)));
         Some(FaceDomain {
-            u_range: (u0, u1),
-            v_range: (v0, v1),
+            u_range,
+            v_range,
             turned: Some(turned),
             ..FaceDomain::new(self.uv_loops(face)?, (false, false))
         })

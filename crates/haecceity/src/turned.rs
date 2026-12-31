@@ -62,6 +62,63 @@ impl TurnedFace {
         self.known[self.part(p.1)].is_some_and(|known| !self.parted(p, known))
     }
 
+    /// The ranges of the surface's parameters, *whole* before, that the face spans: the whole turn,
+    /// and along the profile as far as its edges go, beyond them where the face does.
+    pub(crate) fn ranges(&self, whole: (P, P)) -> (P, P) {
+        let (turn, (lo, hi)) = if self.swap { (whole.1, whole.0) } else { whole };
+        let within = |x: f64| {
+            if self.round.is_finite() {
+                lo + (x - lo).rem_euclid(self.round)
+            } else {
+                x
+            }
+        };
+        let mut ends = vec![lo];
+        ends.extend(self.poles.iter().copied().filter(|&p| p > lo && p < hi));
+        ends.push(hi);
+        let mut span = (hi, lo);
+        for w in ends.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (mut first, mut last) = (b, a);
+            for &(p, q) in &self.edges {
+                let (p, q) = (within(p.1), within(q.1));
+                // A step over the end of a closed profile reaches both ends.
+                if self.round.is_finite() && (p - q).abs() > 0.5 * self.round {
+                    (first, last) = (a, b);
+                } else if p.max(q) >= a && p.min(q) <= b {
+                    first = first.min(p.min(q).max(a));
+                    last = last.max(p.max(q).min(b));
+                }
+            }
+            let mut add = |c: f64, d: f64| span = (span.0.min(c), span.1.max(d));
+            // No edge lies between: one place tells.
+            let held = |c: f64, d: f64| {
+                let p = (0.5 * (turn.0 + turn.1), 0.5 * (c + d));
+                let (u, v) = if self.swap { (p.1, p.0) } else { p };
+                d > c && self.holds(u, v)
+            };
+            if first <= last {
+                add(first, last);
+                if held(a, first) {
+                    add(a, first);
+                }
+                if held(last, b) {
+                    add(last, b);
+                }
+            } else if held(a, b) {
+                add(a, b);
+            }
+        }
+        if span.0 > span.1 {
+            span = (lo, hi);
+        }
+        if self.swap {
+            (span, turn)
+        } else {
+            (turn, span)
+        }
+    }
+
     /// The part of the surface that the profile's parameter lies in.
     fn part(&self, along: f64) -> usize {
         let past = self.poles.iter().filter(|&&pole| pole < along).count();
