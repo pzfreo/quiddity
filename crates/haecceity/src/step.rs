@@ -3415,6 +3415,7 @@ fn build_any(
                 loops,
                 solid: is_solid.then_some(solids.len()),
                 pcurves,
+                rest_of_ball: [false; 2],
             };
             let native = if reader.placement != IDENTITY {
                 let native_reader = Reader {

@@ -468,18 +468,19 @@ fn no_volume_is_measured_beside_an_unread_face() {
 
 /// A ball's face without a seam, bounded by circles and a point at a pole at most, was read as the
 /// piece of the ball that is cut away (#933). The balls are of radius 5 mm at the origin, with a bore
-/// of radius 2 mm, a flat 3 mm above the centre, or both. Half a ball was right and stays so: there
-/// the two pieces have the same area.
+/// of radius 2 mm, a flat 3 mm above the centre, or both. Where exactly half is left the two pieces
+/// have the same area: half a ball was right and stays so, what lies between two flats was wrong.
 #[test]
 fn a_ball_without_a_seam_is_not_the_piece_cut_away() {
     let bore = |[x, y, _]: [f64; 3]| 2.0 - x.hypot(y);
     let flat = |[_, _, z]: [f64; 3]| z - 3.0;
     type Beyond<'a> = &'a dyn Fn([f64; 3]) -> f64;
-    let files: [(&str, Beyond, f64); 4] = [
+    let files: [(&str, Beyond, f64); 5] = [
         ("bead_of_circles", &bore, 21_f64.sqrt()),
         ("flat_of_a_circle", &flat, 3.0),
         ("flat_and_bore", &|p| bore(p).max(flat(p)), 3.0),
         ("half_ball_of_a_circle", &|p| p[2], 0.0),
+        ("half_a_ball_between_flats", &|p| p[2].abs() - 2.5, 2.5),
     ];
     for (name, beyond, top) in files {
         let file = format!("tests/fixtures/{name}.step");
@@ -499,4 +500,22 @@ fn a_ball_without_a_seam_is_not_the_piece_cut_away() {
             }
         }
     }
+}
+
+/// The area that tells which piece a ball's face is leads through the faces beside it, and a turned
+/// spline that ends on its axis asks for the ball's region in turn: asked face by face, the answer
+/// waited for itself (#933).
+#[test]
+fn a_ball_beside_a_turned_pit_gets_an_answer() {
+    let part = read_step_file(std::path::Path::new("tests/fixtures/ball_with_a_pit.step")).unwrap();
+    let points = Classifier::new(&part);
+    for (height, right) in [
+        (-4.0, State::Out),
+        (-2.9, State::In),
+        (0.0, State::In),
+        (2.0, State::Out),
+    ] {
+        assert_eq!(points.classify([0.0, 0.0, height]), right, "{height}");
+    }
+    assert_eq!(points.classify([4.5, 0.0, 0.0]), State::In);
 }

@@ -249,7 +249,7 @@ fn a_balls_outline_is_whole_and_drawn_once() {
     type On = fn([f64; 3]) -> bool;
     let beside_stem: On = |p| p[0].hypot(p[1]) >= 2.0;
     let knob: On = |p| p[2] > 0.0 || p[0].hypot(p[1]) >= 2.0;
-    let files: [(&str, On); 9] = [
+    let files: [(&str, On); 10] = [
         ("knob_across", knob),
         ("knob_with_a_seam", knob),
         ("flat_across", |p| p[2] >= -3.0),
@@ -260,6 +260,7 @@ fn a_balls_outline_is_whole_and_drawn_once() {
         ("flat_of_a_circle", |p| p[2] <= 3.0),
         ("flat_and_bore", |p| p[2] <= 3.0 && p[0].hypot(p[1]) >= 2.0),
         ("half_ball_of_a_circle", |p| p[2] <= 0.0),
+        ("half_a_ball_between_flats", |p| p[2].abs() <= 2.5),
     ];
     let views = [
         ([0.0, -1.0, 0.0], [0.0, 0.0, 1.0]),

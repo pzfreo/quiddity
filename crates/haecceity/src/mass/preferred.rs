@@ -839,6 +839,7 @@ mod tests {
                 }],
                 solid: None,
                 pcurves: vec![],
+                rest_of_ball: [false; 2],
             }],
             edges,
             vec![],

@@ -7751,6 +7751,7 @@ mod tests {
                 loops: Vec::new(),
                 solid: None,
                 pcurves: Vec::new(),
+                rest_of_ball: [false; 2],
             }],
             Vec::new(),
             Vec::new(),

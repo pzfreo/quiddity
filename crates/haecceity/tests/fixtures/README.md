@@ -766,3 +766,6 @@ fixtures under Apache-2.0, written by a script for #933: a ball of radius 5 mm w
 2 mm, with a flat 3 mm above its centre, and half of it. The ball's face is bounded by circles alone,
 and its axis lies across the bore or flat. `flat_and_bore.step`, made by a script with Open CASCADE,
 has that flat and bore together, and a point at one pole of the ball instead of an edge between them.
+`half_a_ball_between_flats.step` lies between two flats 2.5 mm above and below the centre, which leave
+exactly half the ball's surface. `ball_with_a_pit.step`, made by a script with Open CASCADE, has a
+rounded pit, a turned spline, from the top to 0.5 mm above the centre, and a flat 3 mm below it.
