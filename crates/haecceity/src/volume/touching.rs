@@ -2450,8 +2450,8 @@ mod tests {
     /// be left out of a box, or what lies in it would share nothing with it.
     #[test]
     fn a_ball_read_as_the_other_piece_proves_nothing() {
-        let bar = fixture("bar_into_the_cut_ball.step");
-        let mut ball = fixture("ball_cut_askew.step");
+        let bar = fixture("bar_into_the_bored_ball.step");
+        let mut ball = fixture("ball_bored_askew.step");
         for (apart, volume) in asked((&ball, 0), (&bar, 0)) {
             assert!(!apart && volume != Some(0.), "{volume:?}");
         }

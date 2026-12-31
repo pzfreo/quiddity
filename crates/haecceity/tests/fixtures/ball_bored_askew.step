@@ -1,7 +1,7 @@
 ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
-FILE_NAME('ball_cut_askew','',(''),(''),'','','');
+FILE_NAME('ball_bored_askew','',(''),(''),'','','');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;
@@ -69,7 +69,7 @@ DATA;
 #62=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#61,#52),#57);
 #63=APPLICATION_CONTEXT('automotive design');
 #64=PRODUCT_CONTEXT('',#63,'mechanical');
-#65=PRODUCT('ball_cut_askew','ball_cut_askew','',(#64));
+#65=PRODUCT('ball_bored_askew','ball_bored_askew','',(#64));
 #66=PRODUCT_DEFINITION_FORMATION('','',#65);
 #67=PRODUCT_DEFINITION_CONTEXT('part definition',#63,'design');
 #68=PRODUCT_DEFINITION('design','',#66,#67);
