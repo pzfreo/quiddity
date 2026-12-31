@@ -412,7 +412,9 @@
     "tests/fixtures/edge_breaks/vslot.step": "c4b60beafd1bc3378e9b2308a6cdc8b01694a62a073f4226564cb5a565b33d80",
     "tests/fixtures/edge_open_pocket_floor_hole.step": "91ed4b52d481870cb527ee359a62e1ec3790562e67c1f2651723faa09951cfcd",
     "tests/fixtures/edge_sewn_boxes.step": "23f6ec36286720920d87282631d22ecb46f5f85ed7caabb98089172266384cf4",
-    "tests/fixtures/face_regions/README.md": "5152e4d1558181f928cee34e54a9f88c89224637422ddc9479a66402037b6d4d",
+    "tests/fixtures/face_regions/README.md": "743625024d271d215c462ed1783dcc3d8c2a49bd6086506084006c3020745e5e",
+    "tests/fixtures/face_regions/blind_hole_level_with_step.step.gz": "9e3cbffd017c1cc286f01ec908682681aa7102e61c0e413fca1941a47bc0f3f1",
+    "tests/fixtures/face_regions/blind_hole_level_with_step_apart.step.gz": "66de0e7c96b7c38f51159f87aa374185d2d72771bd554f6065a02d70e8c99aa8",
     "tests/fixtures/face_regions/comb_three_teeth_as_one_face.step.gz": "4f21627240d57fe3020225714f05fe978a1947969a0b7b8e4e8dbf46db99faf6",
     "tests/fixtures/face_regions/open_pocket_with_post.step.gz": "ea79902597366d2140826ba50730c76598d2c0f8d7fdaceba78b8c7050645727",
     "tests/fixtures/face_regions/open_pocket_with_post_apart.step.gz": "0b32494c9ef8c82c08a7e198638ad95b976b5e23426dcee098034bff3f9c8ca5",
@@ -1019,5 +1021,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "4ec032454ca42b7d254a06ca3c0189073facf8e3"
+  "source_commit": "5fbb2a32acd47f49686224adc6d5229b66b397b2"
 }
