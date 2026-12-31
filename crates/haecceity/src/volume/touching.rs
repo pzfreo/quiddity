@@ -2784,12 +2784,52 @@ mod tests {
         assert_eq!(body.first_met(p, to, 1.), None);
     }
 
+    /// Two lines that cross twice in a cell close off a piece that no side of it shows: such a cell
+    /// is divided (S1).
+    #[test]
+    fn lines_that_cross_twice_divide_a_cell() {
+        let part = fixture("touching/crossed_rods.step.gz");
+        let solid = Classifier::for_solid(&part, 0);
+        let whole = Whole::of(&solid).unwrap();
+        let region = widened(&solid.rays().bounds(), 1.);
+        let body = Body::of(&whole, &region).unwrap();
+        let flat = |n: &&Near| matches!(n.shape, Shape::Flat(..));
+        let near = body.near.iter().find(flat).unwrap();
+        let mut cut = Cut::of(near, &body, &body, &region).unwrap();
+        let Shape::Flat(wall) = cut.on else {
+            panic!("flat")
+        };
+        let line = |shape| Line {
+            shape,
+            edge: None,
+            smooth: false,
+            other: true,
+        };
+        let straight = Frame {
+            origin: wall.origin,
+            x: wall.z,
+            y: wall.x,
+            z: wall.y,
+        };
+        // A circle of radius 10 mm whose top is so far above the straight line.
+        let arc = |above: f64| {
+            let origin = add(wall.origin, scale(wall.y, above - 10.));
+            Shape::Round(Frame { origin, ..wall }, 10.)
+        };
+        let cell = [Range(-0.1, 0.1), Range(-0.02, 0.02)];
+        for (above, twice) in [(1e-4, true), (0.01, false), (-0.01, false)] {
+            cut.lines = vec![line(Shape::Flat(straight)), line(arc(above))];
+            let divided = matches!(cut.settled(cell), Err(Left::Divide));
+            assert_eq!(divided, twice, "{above}");
+        }
+    }
+
     /// Solids that only touch, but where that isn't shown: what is booked beside their edges may
-    /// hide too much of so small a tee, and lines that could cross twice in a cell tell nothing.
+    /// hide too much of so small a tee. A rod on a block, its side split into faces, is shown to.
     #[test]
     fn what_is_not_shown_is_not_proved() {
         // Straight, and turned out of the axes.
-        for (name, shown) in [("small_tee", [true, false]), ("split_rod", [false, true])] {
+        for (name, shown) in [("small_tee", [true, false]), ("split_rod", [true, true])] {
             let part = fixture(&format!("touching/{name}.step.gz"));
             let told = asked((&part, 0), (&part, 1));
             let proofs: Vec<bool> = told.iter().map(|t| t.0).collect();
