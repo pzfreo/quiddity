@@ -754,3 +754,9 @@ radius 0.05 mm with a bore, points at 1 decimal, where an edge has collapsed ont
 `closed_tube.step` and `turned_bulb.step`: original STEP fixtures under Apache-2.0, made by a script
 with Open CASCADE for #994: a loft through three closed splines, about 20 mm across, and a spline
 turned round an axis it doesn't meet, about 25 mm high.
+
+`knob_across.step`, `knob_with_a_seam.step`, `flat_across.step` and `ball_on_two_stems.step`: original
+STEP fixtures under Apache-2.0, made by a script with Open CASCADE for #999: a ball of radius 5 mm with
+a stem of radius 2 mm, with a flat 3 mm below its centre, and with a stem on either side. The ball's
+axis lies across the stem or flat. Only the one with a seam has an edge from pole to pole. `dome_beside_a_pole.step`
+is such a ball cut off 0.09 mm above its centre: the rim passes a degree beside the ball's poles.
