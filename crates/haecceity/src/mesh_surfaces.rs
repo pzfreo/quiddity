@@ -1593,10 +1593,7 @@ fn expected_volume(geo: &MeshGeo<'_>, volume: f64, patches: &[Patch]) -> (f64, f
         // The corners' own rounding.
         slack += area * worst;
     }
-    (
-        volume + between,
-        0.25 * size + slack + 1e-6 * volume.abs(),
-    )
+    (volume + between, 0.25 * size + slack + 1e-6 * volume.abs())
 }
 
 /// The largest angle between neighbouring facets of a round *patch*, in degrees; 0 for a plane.
@@ -4481,7 +4478,15 @@ mod tests {
             tris.push([[0.0; 3], at(k + 1, 0.0), at(k, 0.0)]);
             tris.push([[0.0, 0.0, 60.0], at(k, 60.0), at(k + 1, 60.0)]);
         }
-        let large = drawn_out(&[[500.0, 0.0], [3500.0, 0.0], [3500.0, 2000.0], [500.0, 2000.0]], 10.0);
+        let large = drawn_out(
+            &[
+                [500.0, 0.0],
+                [3500.0, 0.0],
+                [3500.0, 2000.0],
+                [500.0, 2000.0],
+            ],
+            10.0,
+        );
         for mesh in [tris.clone(), [tris, large].concat()] {
             let read = triangles_to_part(&mesh);
             if read.converted {
@@ -4504,9 +4509,9 @@ mod tests {
             small.rotate_left(1);
             let (s, c) = 0.3_f64.sin_cos();
             // Outside, on the large one's end.
-            let beside = small.iter().map(|t| {
-                t.map(|p| geom::add(p, [15.0, 15.0 * c - 40.0 * s, 15.0 * s + 40.0 * c]))
-            });
+            let beside = small
+                .iter()
+                .map(|t| t.map(|p| geom::add(p, [15.0, 15.0 * c - 40.0 * s, 15.0 * s + 40.0 * c])));
             let mesh: Vec<[V3; 3]> = large.iter().copied().chain(beside).collect();
             let read = triangles_to_part(&mesh);
             assert!(read.converted, "{:?}", read.warnings);
