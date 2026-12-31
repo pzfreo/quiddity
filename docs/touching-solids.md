@@ -25,7 +25,9 @@ faces near a box.
 - The **cores** are boxes that together hold all of C. First there is one, round the overlap of both
   solids' boxes; it is halved where it must be. Walls that miss all cores are left out. All others
   are examined in each core they reach, of both solids, also where a wall runs deep inside the
-  other solid: the point asked is inside there, and there is no proof.
+  other solid: the point asked is inside there, and there is no proof. The first box takes both
+  solids' boxes as true. The box of a solid with a face read as the other piece (#976, #992) can be
+  too small, and then so can this one; `common_volume` says so in its docs.
 - The **region** of a core is a wider box round it. Every face that reaches it must be flat or
   cylindrical.
 - **K1.** A face reaches a region if its box does (C19) and its surface comes as near to the
