@@ -2007,8 +2007,8 @@ impl<'a> Cut<'a> {
     /// Whether a short way stays out of every line's strip: shown by bounds over boxes along it.
     /// A surface that lies on the wall must do so all the way.
     fn joined(&self, a: [f64; 2], b: [f64; 2], way: &Way) -> bool {
-        // It stays in the region (S2): beyond it faces that aren't known may cross the wall. A way
-        // on a round wall can bulge out of it between two places inside.
+        // It stays in the region (S2): beyond it faces that aren't known may cross the wall. The
+        // search goes far along a line, and on a round wall a way can bulge out between two places.
         let region = &self.body.region;
         let inside = |path: Patch, _: [f64; 2]| {
             let p = self.on.position(path)[0];
