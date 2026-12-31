@@ -1533,7 +1533,9 @@ fn contour(
     let mut out = contour_in(part, face, g, touch, (u0, u1, v0, v1), false);
     // A ball's edges needn't reach its poles: it can be bounded by circles alone, or have a point at
     // one of them. What lies beyond the edges is searched as well, round the whole turn (#999).
-    if let Surface::Sphere { radius, .. } = part.faces[face].surface {
+    if let (Surface::Sphere { radius, .. }, Some(domain)) =
+        (&part.faces[face].surface, part.domain(face))
+    {
         let pole = 0.5 * PI;
         // The whole turn starts at no particular angle: an outline along the meridian it starts at
         // would be found at its end again.
@@ -1548,9 +1550,11 @@ fn contour(
         ]
         .into_iter()
         .filter(|&(a, b, c, d, least)| b - a > 1e-9 && d - c > least)
+        // No edge runs through any of them: each is on the face or off it as its middle is.
+        .filter(|&(a, b, c, d, _)| domain.contains(0.5 * (a + b), 0.5 * (c + d)))
         .map(|(a, b, c, d, _)| (a, b, c, d))
         .collect();
-        if !beyond.is_empty() && ball_has_its_area(part, face, radius) {
+        if !beyond.is_empty() && ball_has_its_area(part, face, *radius) {
             for range in beyond {
                 out.extend(contour_in(part, face, g, touch, range, true));
             }
