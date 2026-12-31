@@ -177,8 +177,9 @@ impl HoleSpec {
 
 /// Sets of two or more holes of one specification that no pattern claims (*patterned* holds
 /// the claimed indices), as indices into *holes*, each set in hole order and the sets in order
-/// of their first hole. A hole joins the first set whose first hole it matches. Nothing is
-/// claimed about the holes' spacing: they are equal holes, not a layout.
+/// of their first hole. Holes linked by matches are one set, so that it doesn't depend on which
+/// comes first (#858). Nothing is claimed about the holes' spacing: they are equal holes, not a
+/// layout.
 pub(crate) fn hole_sets(
     holes: &[HoleRecord],
     patterned: &std::collections::BTreeSet<usize>,
@@ -186,16 +187,24 @@ pub(crate) fn hole_sets(
     let specs: Vec<HoleSpec> = holes.iter().map(HoleSpec::of).collect();
     let mut sets: Vec<Vec<usize>> = Vec::new();
     for k in (0..holes.len()).filter(|k| !patterned.contains(k)) {
-        match sets.iter_mut().find(|set| specs[set[0]].same_as(&specs[k])) {
-            Some(set) => set.push(k),
-            None => sets.push(vec![k]),
-        }
+        let mut joined = vec![k];
+        sets.retain_mut(|set| {
+            let linked = set.iter().any(|&i| specs[i].same_as(&specs[k]));
+            if linked {
+                joined.append(set);
+            }
+            !linked
+        });
+        joined.sort_unstable();
+        sets.push(joined);
     }
+    sets.sort_unstable();
     sets.retain(|set| set.len() >= 2);
     sets
 }
 
-/// Holes whose openings share one plane perpendicular to *axis* (`_opening_plane_clusters`).
+/// Holes whose openings share one plane perpendicular to *axis* (`_opening_plane_clusters`). The
+/// tolerance goes by the largest distance between any two, whichever comes first (#858).
 fn opening_plane_clusters(members: &[&HoleRecord], axis: V3) -> Vec<Vec<usize>> {
     let direction = py::unit(axis).expect("unit axis");
     let origin = *members[0].location;
@@ -203,10 +212,18 @@ fn opening_plane_clusters(members: &[&HoleRecord], axis: V3) -> Vec<Vec<usize>> 
         .iter()
         .map(|m| py::dot(&geom::sub(*m.location, origin), &direction))
         .collect();
+    let far = |a: &HoleRecord, b: &HoleRecord| {
+        (0..3)
+            .map(|i| (a.location[i] - b.location[i]).powi(2))
+            .sum::<f64>()
+    };
     let scale = members
         .iter()
-        .map(|m| py::dist(&origin, &m.location[..]))
-        .fold(members[0].diameter, f64::max);
+        .enumerate()
+        .flat_map(|(i, a)| members[..i].iter().map(move |b| far(a, b)))
+        .fold(0.0, f64::max)
+        .sqrt()
+        .max(members[0].diameter);
     policy::cluster_coordinates(&offsets, policy::length_tol(scale, OPENING_PLANE_REL_TOL))
 }
 
@@ -548,6 +565,50 @@ mod tests {
                 assert_eq!(rows * cols, 6);
                 assert!(holes.iter().all(|h| h.bore_faces[0] / 6 == solid));
             }
+        }
+    }
+
+    /// #858: the same holes in another order are the same pattern and the same set.
+    #[test]
+    fn the_order_of_the_holes_changes_nothing() {
+        let hole = |diameter: f64, location: V3| -> HoleRecord {
+            serde_json::from_value(serde_json::json!({
+                "axis": [0.0, 0.0, 1.0], "location": location, "diameter": diameter, "depth": 2.0,
+                "bottom": "through", "cbore": null, "spotface": null, "csink": null
+            }))
+            .unwrap()
+        };
+        // Two rows whose openings lie 0.00015 mm apart. By a middle hole's distances they were two
+        // planes, and two rows of three.
+        let grid: Vec<HoleRecord> = (0..6)
+            .map(|i| {
+                let (col, row) = (f64::from(i % 3), f64::from(i / 3));
+                hole(6.0, [50.0 * col, 20.0 * row, 1.5e-4 * row])
+            })
+            .collect();
+        // Each diameter matches the next, the first not the last.
+        let sizes = [9.99991, 9.99992, 9.99993].map(|d| hole(d, [0.0, 0.0, 0.0]));
+        for first in 0..6 {
+            let mut turned = grid.clone();
+            turned.rotate_left(first);
+            let found = recognise_hole_patterns(&turned);
+            assert!(
+                matches!(
+                    &found[..],
+                    [HolePattern::RectGrid {
+                        rows: 3,
+                        cols: 2,
+                        ..
+                    }]
+                ),
+                "hole {first} first: {found:?}"
+            );
+            let mut turned = sizes.to_vec();
+            turned.rotate_left(first % 3);
+            if first > 2 {
+                turned.reverse();
+            }
+            assert_eq!(hole_sets(&turned, &Default::default()), [[0, 1, 2]]);
         }
     }
 
