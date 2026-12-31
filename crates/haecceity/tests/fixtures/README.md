@@ -723,6 +723,9 @@ The rod of `rod_with_round_cut_ends.step.gz`, of radius 5 mm, lies 2e-5 mm deep 
 cut round, and no sample point of its edges lies as low.
 In `small_tee.step.gz` and `split_rod.step.gz` two small solids only touch, but that can't be shown.
 The rods of `crossed_rods.step.gz`, of radius 5 and 3 mm at a right angle, are 1e-5 mm into each other.
+In `chamfered_nut_on_a_rod.step.gz` a rod with a round head fills the bore of a hexagon nut whose corners
+and bore are cut by cones. In `grooved_ring_clear_of_a_plate.step.gz` a ring of radius 16.8 mm with a round
+groove stands in the middle of a plate's hole of radius 26 mm. Neither pair shares anything.
 
 `second_meeting/`: pairs of original STEP fixtures under Apache-2.0, written by scripts for #861. The
 two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two

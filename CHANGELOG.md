@@ -19,6 +19,10 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Now:** close to such a point a face is read as seen along its axis, where nothing swings. On 607,587 points beside made-up cuts 24,456 were wrong before and 2,052 are now, and 18,881 had no answer and 168 have none now. 48 that were right are wrong or without an answer now, nearly all in files whose edges stray from their surfaces.
   - **Not covered:** solids whose edges stray from their own surfaces by more than their distance to the pole; a ball with a corner of its cut nearer to a pole than 0.002 mm and a thousandth of its radius together; and points within about 0.0005 mm of the tip of a cone cut less than 0.0001 mm beside it. In files with 6 or 7 decimals a few points within about 0.00005 mm of a cut through a pole can lose their answer.
 
+- **haecceity: `common_volume` gives 0 for more solids that only touch (For #954).** The proof that they share nothing looked at one box round both. One cone, ball, torus or spline face anywhere in it, and there was no answer. Now that box is divided, and only the parts where both solids are near each other count.
+  - **Who gains:** solids with rounded or cone-cut edges, or a groove, that lie away from where they touch, such as a nut on a rod or a ring that stands clear in a hole.
+  - **Not covered:** such faces close to where the solids touch each other, and mostly solids turned out of the axes: both examples have no answer then, as before. In our 947 test files the 32 questions without an answer stay so. A question that stays without an answer can take longer.
+
 - **Holes and counterbores give their depth unrounded too (For #968).** `depth` has two decimals, so a hole drilled again from it could leave a thin skin: 1.46 for 1.462034 mm. The new `exact_depth` beside it is the same span, unrounded, on each hole and on its `cbore`, `spotface`, `outer_steps` and `far_steps`.
   - `depth` keeps its value, and fingerprints, correspondence and patterns still go by it.
   - **If you compare whole records,** you will see a new key, whose last digits can change when the part is moved.
