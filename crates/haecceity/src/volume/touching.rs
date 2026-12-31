@@ -2444,8 +2444,6 @@ mod tests {
         }
     }
 
-    /// No place of a surface is nearer than told, also past a cone's tip and where a ring cuts
-    /// itself.
     /// A ball read as the piece cut away has too small a box and its inside outside (#933): it must not
     /// be left out of a box, or what lies in it would share nothing with it.
     #[test]
@@ -2463,6 +2461,8 @@ mod tests {
         }
     }
 
+    /// No place of a surface is nearer than told, also past a cone's tip and where a ring cuts
+    /// itself.
     #[test]
     fn a_surface_is_no_nearer_than_its_least_gap() {
         let frame = Frame::new([1., 2., 3.], [0.6, 0.8, 0.], [-0.8, 0.6, 0.], [0., 0., 1.]);
