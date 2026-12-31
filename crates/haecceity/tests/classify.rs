@@ -508,14 +508,39 @@ fn a_ball_without_a_seam_is_not_the_piece_cut_away() {
 #[test]
 fn a_ball_beside_a_turned_pit_gets_an_answer() {
     let part = read_step_file(std::path::Path::new("tests/fixtures/ball_with_a_pit.step")).unwrap();
-    let points = Classifier::new(&part);
-    for (height, right) in [
-        (-4.0, State::Out),
-        (-2.9, State::In),
-        (0.0, State::In),
-        (2.0, State::Out),
+    // A copy keeps what was settled on reading. There is no mirrored one.
+    let turned = [
+        [0.0, -1.0, 0.0, 7.0],
+        [0.6, 0.0, -0.8, -3.0],
+        [0.8, 0.0, 0.6, 11.0],
+    ];
+    let mirrored = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 0.0],
+    ];
+    assert!(part.transformed(&mirrored).is_err());
+    let copy = part.transformed(&turned).unwrap();
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    for (part, at) in [
+        (&part, &identity),
+        (&copy, &turned),
+        (copy.recognition_part(), &turned),
     ] {
-        assert_eq!(points.classify([0.0, 0.0, height]), right, "{height}");
+        let points = Classifier::new(part);
+        for (p, right) in [
+            ([0.0, 0.0, -4.0], State::Out),
+            ([0.0, 0.0, -2.9], State::In),
+            ([0.0, 0.0, 0.0], State::In),
+            ([0.0, 0.0, 2.0], State::Out),
+            ([4.5, 0.0, 0.0], State::In),
+        ] {
+            let placed = at.map(|row| row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
+            assert_eq!(points.classify(placed), right, "{p:?} at {at:?}");
+        }
     }
-    assert_eq!(points.classify([4.5, 0.0, 0.0]), State::In);
 }
