@@ -699,14 +699,14 @@ impl Part {
         })
     }
 
-    /// What the outlines *loops* leave of a ball.
-    /// Whether the ball's face was settled as the rest of its outline, and has an outline still: a part
-    /// can be changed after it was read.
+    /// Whether the ball's face was settled as what its outline leaves, and is a ball still: a part can
+    /// be changed after it was read.
     fn is_rest_of_ball(&self, face: usize, outline: usize) -> bool {
         let f = &self.faces[face];
-        f.rest_of_ball[outline] && f.loops.iter().any(|lp| !lp.edges.is_empty())
+        f.rest_of_ball[outline] && matches!(f.surface, Surface::Sphere { .. })
     }
 
+    /// What the outlines *loops* leave of a ball.
     fn rest_of_ball(&self, face: usize, loops: &[UvLoop]) -> FaceDomain {
         // By parity the ball's two pole lines turn every place over.
         let line = |v: f64| UvLoop {
@@ -729,25 +729,29 @@ impl Part {
         if !(0..self.faces.len()).any(|face| ball(&face)) {
             return self;
         }
+        // Asked of a copy: nothing measured here may outlast a change to the part.
+        let asked = self.fresh_copy();
         let rest: Vec<(usize, [bool; 2])> = (0..self.faces.len())
             .filter(ball)
             .map(|face| {
                 let is_rest = |loops: Option<&[UvLoop]>| {
-                    loops.is_some_and(|loops| self.ball_is_the_rest(face, loops))
+                    loops.is_some_and(|loops| asked.ball_is_the_rest(face, loops))
                 };
-                let followed = self.followed_loops(face);
+                let followed = asked.followed_loops(face);
                 (
                     face,
-                    [is_rest(self.uv_loops(face)), is_rest(followed.as_deref())],
+                    [is_rest(asked.uv_loops(face)), is_rest(followed.as_deref())],
                 )
             })
             .filter(|&(_, rest)| rest != [false; 2])
             .collect();
+        if rest.is_empty() {
+            return self;
+        }
         for (face, rest) in rest {
             self.faces[face].rest_of_ball = rest;
         }
-        // Whatever was measured on the way was measured on the other piece, and must not outlast a
-        // change to the part.
+        // What was measured before was measured on the other piece.
         self.fresh_copy()
     }
 
@@ -2626,7 +2630,25 @@ mod tests {
         for lp in &mut whole.faces[ball].loops {
             lp.edges.clear();
         }
-        assert!(!whole.is_rest_of_ball(ball, 0) && !whole.is_rest_of_ball(ball, 1));
+        let all = |part: &Part| {
+            let domain = part.domain(ball).unwrap();
+            let at = |k: i32| (f64::from(k % 7) - 3.0, f64::from(k / 7 - 5) * 0.29);
+            (0..77)
+                .filter(|&k| domain.contains(at(k).0, at(k).1))
+                .count()
+        };
+        assert_eq!(all(&whole), 77);
+        assert!((1..77).contains(&all(&part)));
+        // Reading leaves nothing measured behind, so a change to the part is seen.
+        for name in ["ball_with_a_pit", "flat_and_bore", "bead_of_circles"] {
+            let file = format!("tests/fixtures/{name}.step");
+            let read = crate::read_step_file(std::path::Path::new(&file)).unwrap();
+            assert!(read.master_deviations.get().is_none(), "{name}");
+            for cache in &read.cache {
+                assert!(!matches!(cache.declared.get(), Some(Some(_))), "{name}");
+                assert!(cache.domain.get().is_none(), "{name}");
+            }
+        }
         // The sum itself ends too.
         for u in [f64::NAN, f64::INFINITY, 1e300, -1e300] {
             for pair in [
