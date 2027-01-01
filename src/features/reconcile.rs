@@ -274,7 +274,9 @@ impl Evidence {
                 .iter()
                 .map(|o| {
                     use super::recess_records::Recess;
-                    let (along, lo, hi) = (o.record.long_axis(), o.record.lo(), o.record.hi());
+                    // As measured: the published ends are rounded to 0.01 mm.
+                    let (along, lo, hi) =
+                        (o.record.long_axis(), *o.record.lo.raw(), *o.record.hi.raw());
                     let slack = 1e-3 * (hi - lo);
                     let walls: Faces = (o.defining.iter())
                         .map(|&w| super::regions::wall_region(ctx.part, w))
