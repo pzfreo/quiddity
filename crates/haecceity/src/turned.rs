@@ -12,7 +12,8 @@
 //!    parts. It does if the ring left there is no wider than the file's own noise ([`NOISE`]), measured by
 //!    how far the edges' samples lie off the surface. A wider one can be a real neck, or rounding that the
 //!    samples don't show. Then the face tells: it goes on through the ring only if its edges, seam or not,
-//!    run on at both sides of it, by [`CLEAR`] at least: nearer a place can be found on either side.
+//!    run on at both sides of it. For a seam that is by [`CLEAR`] at least: nearer to the ring the two
+//!    sides can lie on each other, and a place be found on either. An edge used once has to be off it.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
 //! 4. From there the edges used once are counted: past an odd number of them a point is off the face.
 //! 5. A part with neither seam nor edge isn't of the face.
@@ -368,6 +369,8 @@ impl Part {
                 (p - q).abs()
             }
         };
+        // Whether an edge lies on the very ring of such a place.
+        let on_ring = |p: P, x: V3, neck: f64| geom::dist(point((p.0, neck)), x) <= noise;
         // Which stretch between two such places one of the profile lies in.
         let between = |p: f64, necks: &[f64]| {
             let past = necks.iter().filter(|&&neck| neck < p).count();
@@ -392,8 +395,17 @@ impl Part {
                 (place + 1) % (necks.len() + usize::from(round.is_infinite())),
             ];
             let goes_on = |side: usize| {
-                let mut ends = read_steps.iter().flat_map(|s| s.2);
-                ends.any(|(p, _)| between(p.1, &necks) == side && apart(p.1, neck) > CLEAR * length)
+                let mut steps = read_steps.iter();
+                steps.any(|&(_, seam, ends)| {
+                    ends.into_iter().any(|(p, x)| {
+                        between(p.1, &necks) == side
+                            && if seam {
+                                apart(p.1, neck) > CLEAR * length
+                            } else {
+                                !on_ring(p, x, neck)
+                            }
+                    })
+                })
             };
             2.0 * ring <= noise || !sides.into_iter().all(goes_on)
         });
@@ -508,12 +520,13 @@ impl Part {
             let step = here.clone().count().div_ceil(24).max(1);
             let here: Vec<P> = here.step_by(step).copied().collect();
             let Some(&first) = here.first() else {
-                // Edges and no seam: nothing here tells which side they bound. Right beside the axis they
-                // are the rim the face ends at.
-                let off = |p: P| poles.iter().all(|&pole| apart(p.1, pole) > CLEAR * length);
+                // Edges and no seam: nothing here tells which side they bound. On the ring of a neck they
+                // are the rim that the face ends at.
+                let on_neck = |p: P| poles.iter().any(|&pole| on_ring(p, point(p), pole));
                 let mut here = out.edges.iter();
-                let bounded =
-                    here.any(|&(a, b)| out.part(0.5 * (a.1 + b.1)) == part && (off(a) || off(b)));
+                let bounded = here.any(|&(a, b)| {
+                    out.part(0.5 * (a.1 + b.1)) == part && !(on_neck(a) && on_neck(b))
+                });
                 if bounded {
                     return None;
                 }
