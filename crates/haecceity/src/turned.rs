@@ -30,6 +30,9 @@
 //! 7. So it is where two places beside a seam contradict each other.
 //! 8. A sample found at the wrong end of the turn, or at the axis where it lies beside it, is looked for
 //!    again. If that fails, one of a seam is left out; for one of an edge used once the outline is read.
+//!    Where a piece of a seam was left out, a part that seems to have neither seam nor edge, or a neck that
+//!    none seems to pass, tells nothing, and the outline is read: an absence counts only if everything was
+//!    looked at.
 //! 9. Places of a seam within [`CLEAR`] of an edge used once or of the axis are left out.
 //! 10. Within the noise of the axis the angle tells nothing: an edge runs straight in and straight out.
 //!     Close beside the axis an edge is followed on its own curve. Further off than the noise, a rim round the axis bounds the face however small it is. If an edge lies in the
@@ -310,6 +313,18 @@ impl Part {
                 steps.push((e, uses(e) > 1, ends));
             }
         }
+        // What isn't there tells something only if everything was looked at: whether a piece of a seam
+        // was left out. Of an edge used once none may be.
+        let mut left_out = false;
+        for e in self.face_edges(face) {
+            let all = uses(e) * self.edges[e].samples.len().saturating_sub(1);
+            if steps.iter().filter(|s| s.0 == e).count() < all {
+                if uses(e) == 1 {
+                    return None;
+                }
+                left_out = true;
+            }
+        }
         // How far from the surface the samples lie: what the file's coordinates are good for.
         let off = |p: P, x: V3| geom::dist(point(p), x);
         let mut strays: Vec<f64> = steps
@@ -322,7 +337,7 @@ impl Part {
         }
         let middle = strays.len() / 2;
         let usual = *strays.select_nth_unstable_by(middle, f64::total_cmp).1;
-        let usual = STRAYS * usual.max(geom::COORD_FLOOR);
+        let usual = (STRAYS * usual.max(geom::COORD_FLOOR)).min(OFF * touch);
         // A sample can be found at the wrong end of the turn, or, close to where the profile meets the
         // axis, on the part across it or at the axis itself. It lies off the surface there.
         let length = ends.1 - ends.0;
@@ -357,6 +372,7 @@ impl Part {
             let stray = off(a, x).max(off(b, y));
             if stray > OFF * touch {
                 if seam {
+                    left_out = true;
                     continue;
                 }
                 return None;
@@ -449,9 +465,12 @@ impl Part {
                 })
             };
             let through = sides.into_iter().all(goes_on);
-            // At an end of the profile there is nothing beyond.
-            let inside = round.is_finite() || (neck > ends.0 && neck < ends.1);
-            untold |= !through && inside && !gets_there(neck);
+            // At an end of the profile, which the lowest place is found beside, there is nothing beyond.
+            let end = [ends.0, ends.1]
+                .into_iter()
+                .any(|end| (neck - end).abs() <= CLEAR * length);
+            let inside = round.is_finite() || !end;
+            untold |= !through && (left_out || inside && !gets_there(neck));
             2.0 * ring <= noise || !through
         });
         if untold {
@@ -562,6 +581,10 @@ impl Part {
                 (a.0 + t * way.0).hypot(a.1 + t * way.1) > CLEAR
             }) && poles.iter().all(|&pole| apart(p.1, pole) > CLEAR * length)
         };
+        let crowded: Vec<usize> = (seams.iter())
+            .filter(|p| poles.iter().all(|&pole| apart(p.1, pole) > CLEAR * length))
+            .map(|p| out.part(p.1))
+            .collect();
         let seams: Vec<P> = seams.into_iter().filter(|&p| clear(p)).collect();
         for part in 0..count {
             let here = seams.iter().filter(|p| out.part(p.1) == part);
@@ -575,7 +598,8 @@ impl Part {
                 let bounded = here.any(|&(a, b)| {
                     out.part(0.5 * (a.1 + b.1)) == part && !(on_neck(a) && on_neck(b))
                 });
-                if bounded {
+                // Nor if a seam runs here, but too near the edges, or if a piece of one was left out.
+                if bounded || left_out || crowded.contains(&part) {
                     return None;
                 }
                 continue;

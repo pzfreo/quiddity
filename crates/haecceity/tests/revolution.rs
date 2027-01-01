@@ -1597,6 +1597,39 @@ fn a_turned_faces_cloud_covers_its_own_range() {
     }
 }
 
+/// What a seam must not be believed for. A bulb of 1,200 mm with a slim tube behind it is near its axis
+/// all along the tube, but comes to it nowhere there. And a face of two lobes with a rim in the lower one
+/// has its axis inside at the top and needs no seam: the edge it uses twice only joins a window to the
+/// rim, and its upper lobe has no edge at all.
+#[test]
+fn a_slim_part_and_a_bridged_window_stay_whole() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (name, inside) in [
+        (
+            "dropper_with_a_slim_tube.step",
+            [
+                [-1921.3307, 2589.5321, 1209.5613],
+                [-1920.6227, 2588.4195, -1188.23],
+                [-1918.5546, 2590.3106, -1328.1747],
+            ],
+        ),
+        (
+            "window_bridged_to_a_rim.step.gz",
+            [
+                [2.2194, 0.7318, -0.9922],
+                [1.7303, 1.3812, -0.2831],
+                [1.3422, 0.6355, -0.555],
+            ],
+        ),
+    ] {
+        let part = haecceity::read_step_file(&dir.join(name)).unwrap();
+        let solid = Classifier::new(&part);
+        for p in inside {
+            assert_eq!(solid.classify(p), State::In, "{name}: {p:?}");
+        }
+    }
+}
+
 /// A stretched ball, one face with its seam: its box took in little more than the seam. The right
 /// sides are OpenCascade's, 7.9.
 #[test]
