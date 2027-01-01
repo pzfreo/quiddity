@@ -6,6 +6,14 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **haecceity: numbers of absurd size in a STEP file no longer stop the program.** With a coordinate such as `1.E200` in a spline edge, `Part::bounds`, `face_bounds` and recognition panicked, and the whole program with them, the `quiddity` command too. Other such files gave a box out to 1e308 mm, without a warning.
+  - **Now:** a coordinate, radius or offset beyond 1e30 mm can't be used (the observable universe is 9e29 mm across), and neither can a spline weight above 1e30 or below 1e-30.
+  - **What you get:** the edge or face with such a number is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, `quiddity FILE` prints a warning, and the rest of the part keeps its box. Where nothing can stand in, at a vertex or on a closed edge, the file is refused with an error that names the edge.
+  - A number such as `1.E400`, which no program can hold, is refused with its line and column, as before.
+  - `Part::transformed` and the placed readers refuse a move by more than 1e30 mm.
+  - Nothing changes for files without such numbers.
+  - **Not covered:** wrong numbers of a size that can be calculated with, such as 1e15 mm, are taken as they stand. Such a file can take minutes.
+
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
   - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
   - **Face numbers are the file's.** Every region is given under the number of the one face it is in, each number once in a list. So two features can name the same face, and in `face_accounting` a face counts as claimed if one of its regions is. A warning names each face that was split.

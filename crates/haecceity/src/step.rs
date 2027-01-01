@@ -183,13 +183,13 @@ pub const IDENTITY: Placement = [
     [0.0, 0.0, 1.0, 0.0],
 ];
 
-/// Validate a finite, right-handed rigid motion (no scale, shear or reflection).
+/// Validate a right-handed rigid motion (no scale, shear or reflection) by a usable distance.
 pub(crate) fn validate_placement(outer: &Placement) -> Result<(), StepError> {
     let r = outer.map(|row| [row[0], row[1], row[2]]);
     let det = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1])
         - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
         + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
-    if !outer.iter().flatten().all(|v| v.is_finite())
+    if !outer.iter().flatten().all(|&v| geom::usable(v))
         || (det - 1.0).abs() > 1e-12
         || (0..3).any(|i| {
             (0..3).any(|j| (geom::dot(r[i], r[j]) - if i == j { 1.0 } else { 0.0 }).abs() > 1e-12)
@@ -238,18 +238,24 @@ impl Reader<'_> {
         [0, 1, 2].map(|i| x[i][0] * p[0] + x[i][1] * p[1] + x[i][2] * p[2] + x[i][3])
     }
 
+    /// A radius in millimetres, if it can be calculated with.
+    fn size(&self, r: f64) -> Option<f64> {
+        Some(r * self.to_mm).filter(|&r| geom::usable(r))
+    }
+
     fn place_direction(&self, d: V3) -> V3 {
         let x = &self.placement;
         [0, 1, 2].map(|i| x[i][0] * d[0] + x[i][1] * d[1] + x[i][2] * d[2])
     }
 
+    /// The point in place, or `None` when a coordinate is too large to calculate with.
     fn point(&self, r: &m::CartesianPointRef) -> Option<V3> {
         let m::CartesianPointRef::CartesianPoint(i) = r else {
             return None;
         };
         let c = &self.model.get(m::CartesianPointId(i.0))?.coordinates;
         let get = |k: usize| c.get(k).copied().unwrap_or(0.0) * self.to_mm;
-        Some(self.place_point([get(0), get(1), get(2)]))
+        Some(self.place_point([get(0), get(1), get(2)])).filter(geom::usable_point)
     }
 
     fn direction(&self, r: &m::DirectionRef) -> Option<V3> {
@@ -1178,7 +1184,7 @@ impl Reader<'_> {
         heights: Option<(f64, f64)>,
     ) -> Option<Surface> {
         let d = o.distance * self.to_mm;
-        if !d.is_finite() || !matches!(o.self_intersect, m::Logical::False) {
+        if !geom::usable(d) || !matches!(o.self_intersect, m::Logical::False) {
             return None;
         }
         let basis = face.surface().basis_surface()?;
@@ -1763,7 +1769,6 @@ impl Reader<'_> {
 
     /// The exact 3D curve under a curve reference, looking through surface/seam curves.
     fn curve(&self, r: &m::CurveRef) -> Option<Curve> {
-        let mm = self.to_mm;
         match r {
             m::CurveRef::Line(i) => {
                 let l = self.model.get(m::LineId(i.0))?;
@@ -1782,7 +1787,7 @@ impl Reader<'_> {
                 };
                 Some(Curve::Circle {
                     frame: self.frame3(*p)?,
-                    radius: c.radius * mm,
+                    radius: self.size(c.radius)?,
                 })
             }
             m::CurveRef::Ellipse(i) => {
@@ -1792,8 +1797,8 @@ impl Reader<'_> {
                 };
                 Some(Curve::Ellipse {
                     frame: self.frame3(*p)?,
-                    major: e.semi_axis_1 * mm,
-                    minor: e.semi_axis_2 * mm,
+                    major: self.size(e.semi_axis_1)?,
+                    minor: self.size(e.semi_axis_2)?,
                 })
             }
             m::CurveRef::Complex(c) => {
@@ -1820,7 +1825,7 @@ impl Reader<'_> {
                     return None;
                 };
                 let frame = self.frame3(*p)?;
-                let (major, minor) = (h.semi_axis * self.to_mm, h.semi_imag_axis * self.to_mm);
+                let (major, minor) = (self.size(h.semi_axis)?, self.size(h.semi_imag_axis)?);
                 (major > 0.0 && minor > 0.0).then_some(geom::Conic::Hyperbola(geom::Hyperbola {
                     frame,
                     major,
@@ -1831,7 +1836,7 @@ impl Reader<'_> {
                 let m::Axis2PlacementRef::Axis2Placement3d(at) = &p.position else {
                     return None;
                 };
-                let focal_dist = p.focal_dist * self.to_mm;
+                let focal_dist = self.size(p.focal_dist)?;
                 (focal_dist > 0.0).then_some(geom::Conic::Parabola {
                     frame: self.frame3(*at)?,
                     focal_dist,
@@ -1928,6 +1933,13 @@ impl Reader<'_> {
                 "edge without cartesian vertices".into(),
             ));
         };
+        // Nothing can stand in for a vertex.
+        if !(geom::usable_point(&start) && geom::usable_point(&end)) {
+            return Err(StepError::Unsupported(format!(
+                "a vertex has a coordinate beyond {:e} mm",
+                geom::LARGEST
+            )));
+        }
         let (Some(v0), Some(v1)) = (edge.start(), edge.end()) else {
             return Err(StepError::Unsupported(
                 "edge without cartesian vertices".into(),
@@ -3381,7 +3393,7 @@ fn build_any(
             // Heights along the extrusion are invariant under the instance's
             // rigid placement. Reuse them for the unsampled native geometry.
             let heights = reader.offset_heights(&face, &loops, &edges_out);
-            let read = reader.surface(&face, heights)?;
+            let read = reader.surface(&face, heights)?.filter(Surface::usable);
             let off_sheet = off_selected_sheet(&face, &read, &loops, &edges_out);
             let surface = read.filter(|_| !off_sheet).unwrap_or_else(|| {
                 unresolved_faces.push(out_faces.len());
@@ -3425,6 +3437,7 @@ fn build_any(
                 let mut native = placed_face.clone();
                 native.surface = native_reader
                     .surface(&face, heights)?
+                    .filter(Surface::usable)
                     .filter(|_| !off_sheet)
                     .unwrap_or(Surface::Other { kind: "UNRESOLVED" });
                 let bounds: Vec<_> = face.bounds().collect();
@@ -5001,6 +5014,84 @@ mod tests {
                 assert_eq!(part.unresolved_faces().len(), unresolved, "{profile}");
             }
         }
+    }
+
+    /// A pole or a weight too large to calculate with, or a weight too small, leaves its edge
+    /// unresolved, and the box is that of the chord in its place. It was a panic in
+    /// `sampled_extremes`, or a box out to the pole.
+    #[test]
+    fn a_number_too_large_leaves_an_edge_unresolved() {
+        let file = std::fs::read_to_string(fixture("prismatic_translated.step")).unwrap();
+        let line = "#45 = LINE('',#46,#47);";
+        assert_eq!(file.matches(line).count(), 1);
+        let read = |height: &str, weights: &str| {
+            let text = file.replace(
+                line,
+                &format!(
+                    "#9001 = CARTESIAN_POINT('',(-20.,0.,{height}));\n\
+                     #45 = ( BOUNDED_CURVE() \
+                     B_SPLINE_CURVE(1,(#41,#9001,#43),.UNSPECIFIED.,.F.,.F.) \
+                     B_SPLINE_CURVE_WITH_KNOTS((2,1,2),(0.,13.,26.),.UNSPECIFIED.) CURVE() \
+                     GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE(({weights})) \
+                     REPRESENTATION_ITEM('') );"
+                ),
+            );
+            let part = read_step(text.as_bytes()).unwrap();
+            (part.unresolved_edges().len(), part.bounds())
+        };
+        let plain = read_step(file.as_bytes()).unwrap().bounds();
+        assert_eq!(read("10.", "1.,1.,1."), (0, plain));
+        assert_eq!(read("1.E29", "1.,1.,1.").0, 0);
+        for (height, weights) in [
+            ("1.E31", "1.,1.,1."),
+            ("1.E200", "1.,1.,1."),
+            ("-1.E308", "1.,1.,1."),
+            ("10.", "1.,1.E200,1."),
+            ("10.", "1.E-320,1.E-320,1.E-320"),
+        ] {
+            assert_eq!(read(height, weights), (1, plain), "{height} {weights}");
+        }
+    }
+
+    /// The same for a face: a pole, a radius or the place of its frame. An edge is named where
+    /// nothing can stand in for what is unusable: a vertex, or the curve of a closed edge.
+    #[test]
+    fn a_number_too_large_leaves_a_face_unresolved() {
+        let read = |name: &str, old: &str, new: &str| {
+            let file = std::fs::read_to_string(fixture(name)).unwrap();
+            assert_eq!(file.matches(old).count(), 1, "{old}");
+            read_step(file.replace(old, new).as_bytes())
+        };
+        let cylinder = "rejected_cylinder.step";
+        for (name, old, new) in [
+            ("held_side_knot.step", "(0.0,3.0,4.0)", "(0.0,1.E200,4.0)"),
+            (cylinder, "SURFACE('',#32,10.)", "SURFACE('',#32,1.E200)"),
+            (
+                cylinder,
+                "#33 = CARTESIAN_POINT('',(0.,",
+                "#33 = CARTESIAN_POINT('',(1.E308,",
+            ),
+        ] {
+            let part = read(name, old, new).unwrap();
+            assert_eq!(part.unresolved_faces().len(), 1, "{new}");
+            assert!(part.unresolved_edges().is_empty(), "{new}");
+            let b = part.bounds();
+            assert!(b.min.iter().chain(&b.max).all(|x| x.abs() < 100.), "{b:?}");
+        }
+        let error = |old: &str, new: &str| read(cylinder, old, new).unwrap_err().to_string();
+        let vertex = error(
+            "#23 = CARTESIAN_POINT('',(10.,",
+            "#23 = CARTESIAN_POINT('',(1.E308,",
+        );
+        assert!(
+            vertex.ends_with(" edge #21: a vertex has a coordinate beyond 1e30 mm"),
+            "{vertex}"
+        );
+        let rim = error("#25 = CIRCLE('',#26,10.)", "#25 = CIRCLE('',#26,1.E200)");
+        assert!(
+            rim.ends_with(" edge #21: a closed edge's curve (Circle) does not resolve"),
+            "{rim}"
+        );
     }
 
     /// `rejected_cylinder.step` with its top plane written as an `OFFSET_SURFACE`, which the
