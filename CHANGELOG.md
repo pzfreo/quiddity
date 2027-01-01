@@ -13,7 +13,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - `Part::transformed` and the placed readers refuse a move by more than 1e30 mm.
   - **A line trimmed out to such a number is read as the line itself,** as a whole edge or as the line a surface is swept from. Some systems write a `TRIMMED_CURVE` from 0 to 1E30 or 2E100 for a line without an end; the edge's vertices and the face's edges say where it ends. This starts at 5e29 mm. Where such a trim ran to both sides or lay under a surface, the part often had no mass before, or a face without a mesh; now it is read as with a plain line.
   - Nothing else changes for files without such numbers.
-  - **Not covered:** wrong numbers of a size that can be calculated with, such as 1e15 mm, are taken as they stand. Such a file can take minutes.
+  - **Not covered:** wrong numbers of a size that can be calculated with, such as 1e15 mm, are taken as they stand. Such a file can take minutes. And a composite curve with such a far trimmed line in it is unresolved now, with a warning; some of these were read before.
 
 ## 0.7.8-rc.1 (2027-01-01)
 
