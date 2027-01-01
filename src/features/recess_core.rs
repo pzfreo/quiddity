@@ -957,7 +957,12 @@ impl<'c, 'a> Scan<'c, 'a> {
             .filter(|(sign, ..)| open_sign.is_none_or(|open| open == *sign))
             .all(|(sign, end, beyond)| {
                 let want = -f64::from(sign);
-                let (ledges, faces) = end_cap_cover(&self.faces, &foot, depth_axis, end, want);
+                // A flat floor below a round is near this end, but no ledge at it.
+                let level: Vec<Face> = (self.faces.iter())
+                    .filter(|f| (center(&f.bb, depth_axis) - end).abs() <= WALL_SLACK)
+                    .cloned()
+                    .collect();
+                let (ledges, faces) = end_cap_cover(&level, &foot, depth_axis, end, want);
                 if !faces.is_empty() {
                     let cuts = self.cylinders.iter().filter(|c| c.concave);
                     let taken = self.taken_from_cap(cuts, &faces, &foot, (depth_axis, end));
@@ -2079,6 +2084,7 @@ mod cut_wall_tests {
             ),
             ("round_floor_countersunk", vec![("pocket", [8., 16., 10.])]),
             ("round_floor_counterbored", vec![("pocket", [8., 16., 10.])]),
+            ("hexagonal_pocket", vec![("ring", [6., 0., 8.])]),
             ("blind_slot", vec![("blind", [8., 20., 12.])]),
         ] {
             check(name, &expected, true);
@@ -2088,6 +2094,8 @@ mod cut_wall_tests {
     /// A ring over a cut is one only if it is as deep as the recess and its walls are whole.
     #[test]
     fn a_ring_over_a_cut_reaches_a_flat_floor() {
+        // The hole also takes from the round of an end wall.
+        check("small_round_floor", &[], true);
         // This slot, between the walls that no hole cuts, is read without the cut wall, too.
         check("round_floor_square", &[("slot", [10., 10., 7.])], true);
         check("chamfered_floor", &[], true);

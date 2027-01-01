@@ -23,6 +23,8 @@ The others are 40 x 30 x 24 mm blocks.
   `round_floor_countersunk` and `round_floor_counterbored` (8 x 16 x 10) have a 3.3 mm screw hole with a
   countersink, its axis 0.8 mm outside the wall, or a counterbore. `round_floor_square` is 10 x 10 mm, and `chamfered_floor` (8 x 16 x 10) has a
   chamfer in place of the round: both are square rings of walls that end above the floor.
+- `hexagonal_pocket`: 14 mm across, 8 deep, a 3 mm hole in a side. `small_round_floor`: 2 x 5 x 4 mm with a 0.3 mm round,
+  a 2 mm hole that also takes from the round of an end wall.
 - `divided_across_the_cut`: a 5 x 16 x 8 mm pocket whose walls are drawn in two pieces, one above the other,
   with a 2 mm hole.
 - `opening_with_a_wall_mostly_gone`: an 8.5 x 10.5 mm opening right through. One hole cuts a long wall, two that

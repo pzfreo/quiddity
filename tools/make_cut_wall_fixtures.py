@@ -12,9 +12,15 @@ import tempfile
 
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
-from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from OCP.BRepPrimAPI import (
+    BRepPrimAPI_MakeBox,
+    BRepPrimAPI_MakeCone,
+    BRepPrimAPI_MakeCylinder,
+    BRepPrimAPI_MakePrism,
+)
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt, gp_Vec
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TopAbs import TopAbs_EDGE
@@ -34,6 +40,17 @@ def hole(x, y, d, half=None):
     axis = gp_Ax2(gp_Pnt(x, y, -1), gp_Dir(0, 0, 1), gp_Dir(half or 1, 0, 0))
     size = (d / 2, 60) if half is None else (d / 2, 60, math.pi)
     return BRepPrimAPI_MakeCylinder(axis, *size).Shape()
+
+
+def hexagon(x, y, across, z):
+    """A hexagonal prism up from *z*, two of its sides across x."""
+    wire = BRepBuilderAPI_MakePolygon()
+    for i in range(6):
+        a = math.radians(30 + 60 * i)
+        r = across / math.sqrt(3)
+        wire.Add(gp_Pnt(x + r * math.cos(a), y + r * math.sin(a), z))
+    wire.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire()).Face(), gp_Vec(0, 0, 20)).Shape()
 
 
 def block(*cuts):
@@ -147,6 +164,10 @@ PARTS = {
     ),
     "round_floor_square": less(
         floor_edges(BRepFilletAPI_MakeFillet, plate(box(10, 7, 16, 20, 17, 40)), 1, 16), hole(20, 12, 3)
+    ),
+    "hexagonal_pocket": plate(hexagon(20, 15, 14, 16), hole(27, 15, 3)),
+    "small_round_floor": less(
+        floor_edges(BRepFilletAPI_MakeFillet, plate(box(5, 3.5, 20, 7, 8.5, 40)), 0.3, 20), hole(7, 7.4, 2)
     ),
     "chamfered_floor": less(
         floor_edges(BRepFilletAPI_MakeChamfer, plate(box(12, 8, 14, 20, 24, 40)), 1, 14), hole(20, 15, 4)
