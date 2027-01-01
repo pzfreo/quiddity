@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use super::policy;
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::classify::Classifier;
-use crate::kernel::geom::{self, Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, V3};
+use crate::kernel::geom::{self, Bounds, COORD_FLOOR, Curve, SMOOTH_ARC_GAP, Surface, V3};
 use crate::kernel::sampling::edge_interval;
 use crate::kernel::volume::{
     Prism, PrismEdge, Probe, common_volume_despite_unread_faces as common_volume,
@@ -82,6 +82,66 @@ fn region_within(part: &Part, seed: usize, slack: f64) -> Region {
         }
     }
     found
+}
+
+/// The *usable* faces that are one flat wall with *seed*, at any slope, in face order (#714): each
+/// shares an edge with another of them and they all lie in the plane of one of them within
+/// [`WALL_SLACK`]. Whichever of them is the seed, the wall is the same; where no plane holds them all,
+/// each is a wall by itself.
+pub(crate) fn flat_wall(part: &Part, seed: usize, usable: impl Fn(usize) -> bool) -> Vec<usize> {
+    let in_plane_of = |plane: usize, face: usize| {
+        let (Surface::Plane { frame }, Some(facing)) = (
+            &part.faces[plane].surface,
+            super::graph::normal(part, plane),
+        ) else {
+            return false;
+        };
+        let corners = super::graph::face_vertices(part, face);
+        super::graph::is_planar(part, face)
+            && !corners.is_empty()
+            && (corners.iter())
+                .all(|&p| geom::dot(geom::sub(p, frame.origin), facing).abs() <= WALL_SLACK)
+    };
+    let mut wall = Region::from([seed]);
+    let mut pending = vec![seed];
+    while let Some(face) = pending.pop() {
+        for next in part.neighbours(face) {
+            if !wall.contains(&next)
+                && usable(next)
+                && part.arc(face, next) == Some(Arc::Smooth)
+                && (in_plane_of(face, next) || in_plane_of(next, face))
+            {
+                wall.insert(next);
+                pending.push(next);
+            }
+        }
+    }
+    let flat = |&plane: &usize| wall.iter().all(|&face| in_plane_of(plane, face));
+    if wall.len() > 1 && !wall.iter().any(flat) {
+        return vec![seed];
+    }
+    wall.into_iter().collect()
+}
+
+/// Whether the faces of a [`flat_wall`] that runs along one of the axes fill a plain rectangle
+/// together, but for [`WALL_SLACK`] all along its rim.
+pub(crate) fn is_rectangle(part: &Part, wall: &[usize]) -> bool {
+    let Some(facing) = super::graph::normal(part, wall[0]) else {
+        return false;
+    };
+    let Some(along) = (0..3).min_by(|&a, &b| facing[a].abs().total_cmp(&facing[b].abs())) else {
+        return false;
+    };
+    let bounds = region_bounds(part, &wall.iter().copied().collect());
+    let extent = |k: usize| bounds.max[k] - bounds.min[k];
+    let (length, up) = (
+        extent(along),
+        extent((along + 1) % 3).hypot(extent((along + 2) % 3)),
+    );
+    let areas = wall.iter().map(|&f| part.face_mass(f).map(|m| m[0]));
+    areas
+        .sum::<Option<f64>>()
+        .is_some_and(|area| (area - length * up).abs() <= WALL_SLACK * 2.0 * (length + up))
 }
 
 /// The coplanar region of a wall that is divided into several faces but is one plain rectangle, and
