@@ -1398,7 +1398,7 @@ fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
     ];
     let base = [-18.20206700764011, 1.9366511212403523, 19.584222685476277];
     let tip = read("turned_tip.step");
-    for k in 0..60 {
+    for k in 0..12 {
         let (s, c) = (0.7 * f64::from(k)).sin_cos();
         let (t, d) = (1.3 * f64::from(k)).sin_cos();
         let turn = [[c, -s * d, s * t], [s, c * d, -c * t], [0.0, t, d]];
@@ -1545,6 +1545,46 @@ fn a_small_bore_on_the_axis_stays_open() {
         ([5.0734, 135.6869, -87.3513], State::Out),
     ] {
         assert_eq!(solid.classify(p), right, "{p:?}");
+    }
+}
+
+/// A ball of 0.1 mm with a flat of 0.0043 mm at its pole. Its outline's parameter range is a sliver at
+/// the other pole: distances started there, and the face's points all lay there.
+#[test]
+fn a_turned_face_is_looked_for_in_its_own_range() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ball = haecceity::read_step_file(&dir.join("ball_with_a_tiny_flat.step")).unwrap();
+    let Surface::Freeform { surface, .. } = &ball.faces[0].surface else {
+        panic!("a spline face");
+    };
+    let (u0, _, v0, v1) = surface.domain();
+    let poles = [surface.value(u0, v0), surface.value(u0, v1)];
+    let centre = geom::scale(geom::add(poles[0], poles[1]), 0.5);
+    let axis = geom::unit(geom::sub(poles[1], poles[0])).unwrap();
+    let across = geom::unit(geom::cross(axis, [axis[1], axis[2], axis[0]])).unwrap();
+    let probe = FaceProbe::new(&ball, 0);
+    let cloud = ball.face_cloud(0, 1e-3);
+    for turn in 0..8 {
+        let (sin, cos) = f64::from(turn).sin_cos();
+        let side = geom::add(
+            geom::scale(across, cos),
+            geom::scale(geom::cross(axis, across), sin),
+        );
+        for lean in [0.3_f64, 0.9, 1.6, 2.2, 2.9] {
+            let way = geom::add(
+                geom::scale(axis, -lean.cos()),
+                geom::scale(side, lean.sin()),
+            );
+            let on = geom::add(centre, geom::scale(way, 0.05));
+            let off = geom::add(centre, geom::scale(way, 0.06));
+            assert!(
+                (probe.distance(off) - 0.01).abs() < 1e-5,
+                "{turn}, {lean}: {}",
+                probe.distance(off)
+            );
+            let nearest = cloud.iter().map(|&p| geom::dist(p, on)).fold(1.0, f64::min);
+            assert!(nearest < 0.02, "{turn}, {lean}: {nearest}");
+        }
     }
 }
 

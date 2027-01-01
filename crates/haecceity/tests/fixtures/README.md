@@ -786,4 +786,4 @@ made by scripts for #983, the last one with Open CASCADE. Their profile runs fro
 The tips are cones with a rounded end whose arc is centred 0.00001 mm off the axis; the
 lens is that arc alone; the lobe is one of the two parts of a profile that touches its axis in between;
 the drilled lens has a hole through its seam. `bored_ball_six_decimals.step` is a ball of 100 mm with a
-bore of 0.46 mm along its axis.
+bore of 0.46 mm along its axis. `ball_with_a_tiny_flat.step` is a ball of 0.1 mm with a flat of 0.0043 mm at its pole.
