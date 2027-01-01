@@ -2286,7 +2286,7 @@ struct FileIds<'a, G: RecordGraph = step_io::parser::Graph> {
 }
 
 /// The entity types whose instance ids the reader gives out.
-const ID_TYPES: [&str; 7] = [
+const ID_TYPES: [&str; 8] = [
     "ADVANCED_FACE",
     "BREP_WITH_VOIDS",
     "FACE_SURFACE",
@@ -2294,6 +2294,7 @@ const ID_TYPES: [&str; 7] = [
     "PRODUCT_DEFINITION",
     "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS",
     "PRODUCT_DEFINITION_SHAPE",
+    "TRIMMED_CURVE",
 ];
 
 impl<'a, G: RecordGraph> FileIds<'a, G> {
@@ -2324,6 +2325,7 @@ impl<'a, G: RecordGraph> FileIds<'a, G> {
             m::EntityKey::BrepWithVoids(i) => ("BREP_WITH_VOIDS", i.0),
             m::EntityKey::FaceSurface(i) => ("FACE_SURFACE", i.0),
             m::EntityKey::EdgeCurve(i) => ("EDGE_CURVE", i.0),
+            m::EntityKey::TrimmedCurve(i) => ("TRIMMED_CURVE", i.0),
             m::EntityKey::ProductDefinition(i) => ("PRODUCT_DEFINITION", i.0),
             m::EntityKey::ProductDefinitionWithAssociatedDocuments(i) => {
                 ("PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS", i.0)
@@ -2876,7 +2878,7 @@ impl Parsed {
         let parse_error = |e| StepError::Parse(crate::p21::parse_message(bytes, &e));
         let mut stream = step_io::parser::stream(bytes).map_err(parse_error)?;
         check_prelude(stream.warnings(), Some(bytes))?;
-        let graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
+        let mut graph = PackedGraph::from_stream(&mut stream).map_err(parse_error)?;
         drop(stream);
         // The scan checks against its original index before pruning. A retry
         // likewise need not recheck links already checked in the source.
@@ -2915,10 +2917,17 @@ impl Parsed {
             }
             return Err(reason);
         }
-        if !graph.face_edits.is_empty() {
+        let edits = match std::mem::take(&mut graph.face_edits) {
+            // The manifest's scan measures nothing.
+            faces if faces.is_empty() && manifest_source_max.is_none() => {
+                far_lines(&graph, &model, &report)?
+            }
+            faces => faces,
+        };
+        if !edits.is_empty() {
             drop((model, report));
             let fixed = crate::p21::Document::for_repair(bytes.to_vec())
-                .and_then(|doc| doc.apply(&graph.face_edits))
+                .and_then(|doc| doc.apply(&edits))
                 .map_err(|e| StepError::Parse(e.to_string()))?
                 .bytes;
             drop(graph);
@@ -2938,6 +2947,100 @@ impl Parsed {
             angle_uncertainty,
         })
     }
+}
+
+/// Write each line that is trimmed too far out to calculate with as the line itself. Some systems
+/// write a trim such as 1E30 or 2E100 for a line without an end. It says nothing about the edge or
+/// the face, which their vertices and edges bound, but its end would become a spline's pole.
+///
+/// Half of [`geom::LARGEST`] is too far, so that an instance's placement takes no end beyond it.
+fn far_lines(
+    graph: &impl RecordGraph,
+    model: &m::StepModel,
+    report: &step_io::Report,
+) -> Result<crate::p21::Edit, StepError> {
+    let mut edits = crate::p21::Edit::default();
+    let mut ids = None;
+    for (key, curve) in model.all::<m::TrimmedCurve>() {
+        let Some([start, end]) = line_trims(model, curve) else {
+            continue;
+        };
+        let to_mm = unit_scales(&model.scene().units()).0;
+        let far = |(_, p): (f64, V3)| !geom::usable(2. * geom::norm(geom::scale(p, to_mm)));
+        if !(far(start) || far(end)) || start.0 == end.0 {
+            continue;
+        }
+        let ids = ids.get_or_insert_with(|| FileIds::new(graph, model, report));
+        let id = ids.id(m::EntityKey::TrimmedCurve(key))?;
+        // The line's record, under the trimmed curve's own number.
+        let simple = |id: Option<u64>| match graph.record(id?)?.into_owned() {
+            RawEntity::Simple {
+                name, attributes, ..
+            } => Some((name, attributes)),
+            RawEntity::Complex { .. } => None,
+        };
+        let basis = ids.reference(id, 1);
+        let Some((name, mut line)) = simple(basis) else {
+            continue;
+        };
+        // Trimmed from its far side, it runs against its line.
+        if start.0 > end.0 {
+            let vector = basis.and_then(|l| ids.reference(l, 2));
+            let direction = vector.and_then(|v| ids.reference(v, 1));
+            let (Some((v, mut vector)), Some((d, mut direction))) =
+                (simple(vector), simple(direction))
+            else {
+                continue;
+            };
+            if let Some(Attribute::List(ratios)) = direction.get_mut(1) {
+                for ratio in ratios {
+                    if let Attribute::Real(x) = ratio {
+                        *x = -*x;
+                    }
+                }
+            }
+            vector[1] = edits.add(crate::p21::simple(&d, direction)).to_ref();
+            line[2] = edits.add(crate::p21::simple(&v, vector)).to_ref();
+        }
+        edits.replace(id, crate::p21::simple(&name, line));
+    }
+    Ok(edits)
+}
+
+/// Where a trimmed 3D line starts and ends, in file units: how far along the line, and the point.
+fn line_trims(model: &m::StepModel, curve: &m::TrimmedCurve) -> Option<[(f64, V3); 2]> {
+    let m::CurveRef::Line(line) = &curve.basis_curve else {
+        return None;
+    };
+    let line = model.get(*line)?;
+    let point = |r: &m::CartesianPointRef| {
+        let m::CartesianPointRef::CartesianPoint(i) = r else {
+            return None;
+        };
+        <V3>::try_from(&model.get(*i)?.coordinates[..]).ok()
+    };
+    let base = point(&line.pnt)?;
+    let m::VectorRef::Vector(vector) = &line.dir else {
+        return None;
+    };
+    let vector = model.get(*vector)?;
+    let m::DirectionRef::Direction(direction) = &vector.orientation else {
+        return None;
+    };
+    let ratios = <V3>::try_from(&model.get(*direction)?.direction_ratios[..]).ok()?;
+    let direction = geom::unit(ratios)?;
+    let place = |trim: &[m::TrimmingSelectRef]| match trim.first()? {
+        m::TrimmingSelectRef::ParameterValue(t) => {
+            let along = t * vector.magnitude;
+            Some((along, geom::add(base, geom::scale(direction, along))))
+        }
+        m::TrimmingSelectRef::CartesianPoint(p) => {
+            let p = point(&m::CartesianPointRef::CartesianPoint(*p))?;
+            Some((geom::dot(geom::sub(p, base), direction), p))
+        }
+        _ => None,
+    };
+    Some([place(&curve.trim_1)?, place(&curve.trim_2)?])
 }
 
 fn angle_uncertainty(
@@ -5092,6 +5195,77 @@ mod tests {
             rim.ends_with(" edge #21: a closed edge's curve (Circle) does not resolve"),
             "{rim}"
         );
+    }
+
+    /// A line trimmed out to a number that stands for "no end" is the line itself: the edge and the
+    /// swept face are read as with the bare line, whatever the number, its sign, the side the trim
+    /// starts from and the length unit (the limit on sizes refused the trimmed line's end).
+    #[test]
+    fn a_line_trimmed_without_an_end_is_the_line() {
+        let inch = |file: &str| {
+            let mm = "( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) )";
+            assert!(file.contains(mm));
+            let inch = "( CONVERSION_BASED_UNIT('INCH',#99001) LENGTH_UNIT() NAMED_UNIT(#99002) )";
+            let end = "ENDSEC;\nEND-ISO";
+            assert_eq!(file.matches(end).count(), 1);
+            file.replace(mm, inch).replace(
+                end,
+                &format!(
+                    "#99001 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(25.4),#99003);\n\
+                     #99002 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);\n#99003 = {mm};\n{end}"
+                ),
+            )
+        };
+        let read = |text: &str| read_step(text.as_bytes()).unwrap();
+        let file = |name| std::fs::read_to_string(fixture(name)).unwrap();
+        // An edge's own curve, and the line a cylinder is swept from.
+        let edge = (file("prismatic_translated.step"), "#45 = LINE('',#46,#47);");
+        let barrel = "#31 = CYLINDRICAL_SURFACE('',#32,10.);";
+        let axis = "#31 = SURFACE_OF_REVOLUTION('',#9001,#9005);\n\
+                    #9002 = CARTESIAN_POINT('',(10.,0.,0.));\n\
+                    #9003 = VECTOR('',#9004,1.);\n#9004 = DIRECTION('',(0.,0.,1.));\n\
+                    #9005 = AXIS1_PLACEMENT('',#9006,#9004);\n\
+                    #9006 = CARTESIAN_POINT('',(0.,0.,0.));\n";
+        let swept = file("rejected_cylinder.step")
+            .replace(barrel, &format!("{axis}#9001 = LINE('',#9002,#9003);"));
+        for (text, line) in [edge, (swept, "#9001 = LINE('',#9002,#9003);")] {
+            assert_eq!(text.matches(line).count(), 1);
+            let trimmed = |from: &str, to: &str, sense: &str| {
+                let (id, bare) = line.split_once(" = ").unwrap();
+                let trims = format!("(PARAMETER_VALUE({from})),(PARAMETER_VALUE({to}))");
+                let trimmed =
+                    format!("{id} = TRIMMED_CURVE('',#9100,{trims},{sense},.PARAMETER.);");
+                text.replace(line, &format!("#9100 = {bare}\n{trimmed}"))
+            };
+            let same = |text: &str, bare: &Part| {
+                let part = read(text);
+                assert!(part.unresolved_faces().is_empty() && part.unresolved_edges().is_empty());
+                assert!(part.solid_is_valid(0));
+                assert_eq!(part.solid_mass(0), bare.solid_mass(0));
+                assert_eq!(part.bounds(), bare.bounds());
+                part
+            };
+            let (mm, inches) = (read(&text), read(&inch(&text)));
+            assert!(mm.solid_mass(0).is_some());
+            for far in ["1.E+30", "1.0000001E+30", "1.E+35", "2.E+100", "1.E+308"] {
+                let less = format!("-{far}");
+                for (from, to) in [("0.", far), (&*less, "0."), (&*less, far)] {
+                    let text = trimmed(from, to, ".T.");
+                    same(&text, &mm);
+                    same(&inch(&text), &inches);
+                }
+                // Against the line. The swept face then looks inward, which the reader turns back.
+                let part = read(&trimmed(far, &less, ".F."));
+                assert!(part.unresolved_faces().is_empty() && part.unresolved_edges().is_empty());
+                let (Some(turned), Some(plain)) = (part.solid_mass(0), mm.solid_mass(0)) else {
+                    panic!("{far}: {:?}", part.solid_mass(0));
+                };
+                assert!(
+                    (turned.0 - plain.0).abs() < 1e-9 * plain.0,
+                    "{turned:?} {plain:?}"
+                );
+            }
+        }
     }
 
     /// `rejected_cylinder.step` with its top plane written as an `OFFSET_SURFACE`, which the

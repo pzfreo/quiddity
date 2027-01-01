@@ -11,7 +11,8 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **What you get:** the edge or face with such a number is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, `quiddity FILE` prints a warning, and the rest of the part keeps its box. Where nothing can stand in, at a vertex or on a closed edge, the file is refused with an error that names the edge.
   - A number such as `1.E400`, which no program can hold, is refused with its line and column, as before.
   - `Part::transformed` and the placed readers refuse a move by more than 1e30 mm.
-  - Nothing changes for files without such numbers.
+  - **A line trimmed out to such a number is read as the line itself,** as a whole edge or as the line a surface is swept from. Some systems write a `TRIMMED_CURVE` from 0 to 1E30 or 2E100 for a line without an end; the edge's vertices and the face's edges say where it ends. This starts at 5e29 mm. Where such a trim ran to both sides or lay under a surface, the part often had no mass before, or a face without a mesh; now it is read as with a plain line.
+  - Nothing else changes for files without such numbers.
   - **Not covered:** wrong numbers of a size that can be calculated with, such as 1e15 mm, are taken as they stand. Such a file can take minutes.
 
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
