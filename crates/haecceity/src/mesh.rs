@@ -119,16 +119,13 @@ fn stalled(why: &str) -> bool {
 /// test already, where its refinement stopped ([`FOLDS_OVER`]); a converged face is held to it
 /// on its final mesh, once its folded chords have been divided.
 fn folded_over(result: Meshed) -> Meshed {
-    match &result {
-        Ok((mesh, _, _))
-            if mesh.converged
-                && mesh.folded_dropped.1 > 0.0
-                && mesh.folded_dropped.1 > FOLDED_SHARE * (mesh.area() + mesh.folded_dropped.1) =>
-        {
-            Err(FOLDED.into())
+    if let Ok((mesh, _, chords)) = &result {
+        let (folded, kept) = chords.judged(mesh);
+        if mesh.converged && folded > 0.0 && folded > FOLDED_SHARE * (kept + folded) {
+            return Err(FOLDED.into());
         }
-        _ => result,
     }
+    result
 }
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
@@ -153,6 +150,18 @@ struct Chords {
     /// The area of all its triangles, those left out too, at their corners' surface points (a
     /// boundary point at its parameters rather than its edge position).
     on_surface: f64,
+    /// Where triangles are left out folded: the area of those there were before any swapped its side
+    /// (see `Mesher::swap_folds`), and how much more the others cover since. A face is refused by what
+    /// was before: closing some of its folds does not make one with holes out of a face that is refused.
+    before: Option<(f64, f64)>,
+}
+
+impl Chords {
+    /// The area folded and the area kept that a mesh is judged by.
+    fn judged(&self, mesh: &FaceMesh) -> (f64, f64) {
+        let (folded, more) = self.before.unwrap_or((mesh.folded_dropped.1, 0.0));
+        (folded, mesh.area() - more)
+    }
 }
 /// Rounds of meshing again after keeping an edge sample inside each boundary chord a folded
 /// triangle stood on (see `PartMesher::force_splits`).
@@ -707,7 +716,7 @@ fn narrower_than_chords(result: &Meshed) -> Option<String> {
     let Ok((mesh, _, chords)) = result else {
         return None;
     };
-    let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+    let (folded, kept) = chords.judged(mesh);
     let why = if chords.folded && folded >= 0.1 * kept {
         format!("triangles folded over them cover {folded:.3e}, beside {kept:.3e} kept")
     } else if (kept + folded - chords.on_surface).abs() > 0.5 * chords.on_surface {
@@ -2400,7 +2409,7 @@ fn triangulate_face(
     }
     mesh.converged = converged;
     if !converged {
-        let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+        let (folded, kept) = chords.judged(&mesh);
         // The exact area is integrated only for a face that did not converge (few do).
         if folded > FOLDED_SHARE * (kept + folded)
             || part
@@ -5594,7 +5603,22 @@ impl<'a> Mesher<'a> {
         let mut folds: Vec<Option<(f64, bool)>> = (inside.iter())
             .map(|t| self.left_out(nodes_of(t), deflection))
             .collect();
+        // One that would be left out folded swaps its side where that mends it.
+        let kept = |inside: &[Triangle], folds: &[Option<(f64, bool)>]| {
+            let sound = inside.iter().zip(folds).filter(|(_, fold)| fold.is_none());
+            let area = sound.map(|(t, _)| {
+                let [a, b, c] = nodes_of(t).map(|n| n.out);
+                0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)))
+            });
+            area.sum::<f64>()
+        };
+        let before = (folds.iter().any(Option::is_some)).then(|| {
+            let folded = folds.iter().flatten().fold(0.0, |sum, fold| sum + fold.0);
+            (folded, kept(&inside, &folds))
+        });
         self.swap_folds(&mut inside, &mut folds, deflection);
+        chords.before = (before.filter(|_| folds.iter().any(Option::is_some)))
+            .map(|(folded, was)| (folded, kept(&inside, &folds) - was));
         for (triangle, fold) in inside.into_iter().zip(folds) {
             let corners = triangle.0.map(|v| self.cdt.vertex(v));
             let nodes = corners.map(|v| *v.data());
