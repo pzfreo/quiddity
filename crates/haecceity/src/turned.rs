@@ -11,9 +11,12 @@
 //! 2. Where the profile comes near its axis ([`TOUCH`], [`TOUCH_SHARE`]) the surface can fall apart into
 //!    parts. It does if the ring left there is no wider than the file's own noise ([`NOISE`]), measured by
 //!    how far the edges' samples lie off the surface. A wider one can be a real neck, or rounding that the
-//!    samples don't show. Then the face tells: it goes on through the ring only if its edges, seam or not,
-//!    run on at both sides of it. For a seam that is by [`CLEAR`] at least: nearer to the ring the two
+//!    samples don't show. Then the face tells: one that goes all the way round can't pass a neck without an
+//!    edge of its own going on beyond it. So the surface goes on through the ring only if edges, seam or
+//!    not, run on at both sides of it. For a seam that is by [`CLEAR`] at least: nearer to the ring the two
 //!    sides can lie on each other, and a place be found on either. An edge used once has to be off it.
+//!    If a file cuts the seam short at such a neck though the face goes on, only the part with the seam is
+//!    held. But for the neck's width that is the file of that part alone, and the outline holds nothing.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
 //! 4. From there the edges used once are counted: past an odd number of them a point is off the face.
 //! 5. A part with neither seam nor edge isn't of the face.
@@ -38,6 +41,10 @@ const TOUCH: f64 = 2e-3;
 const TOUCH_SHARE: f64 = 1e-3;
 /// Steps along the profile, in each of its spans, in looking for where it meets the axis.
 const STEPS: usize = 16;
+/// How many times as wide a profile has to get beside a place where it comes to its axis.
+const RISE: f64 = 10.0;
+/// How far the middles of a turned surface's rings may lie off its axis, as a share of the widest ring.
+const BEND: f64 = 0.01;
 /// How far from every edge used once a point of a seam must lie to be gone by, as a share of the
 /// turn and of the profile.
 const CLEAR: f64 = 0.01;
@@ -248,7 +255,10 @@ impl Part {
             } else {
                 super::nurbs::breaks(&surface.knots_v, surface.degree_v)
             };
-            (turn.is_finite()).then(|| least(&breaks, &ring, touch, (p0, p1)))
+            let closes = if swap { spans.0 } else { spans.1 }.is_finite();
+            let necks = || least(&breaks, &ring, touch, (p0, p1), closes);
+            (turn.is_finite() && one_axis(&breaks, &|part, p| at(t0 + (t1 - t0) * part, p)))
+                .then(necks)
         };
         let (swap, poles) = match (meets(false), meets(true)) {
             (Some(poles), _) if !poles.is_empty() => (false, poles),
@@ -558,9 +568,42 @@ fn around(edges: &[(P, P)]) -> (P, P) {
     })
 }
 
-/// Where a profile over *breaks* comes within *touch* of its axis, *ring* being the width of the
-/// ring each of its points turns: the lowest place of each such stretch.
-fn least(breaks: &[f64], ring: &dyn Fn(f64) -> f64, touch: f64, (p0, p1): (f64, f64)) -> Vec<f64> {
+/// Whether a surface closed in one parameter is turned round one straight axis, a stretched one
+/// included: the middles of its rings lie on a line square to the widest of them, to within [`BEND`] of
+/// that one's width. *at* gives the surface at a share of the turn and a place on the profile.
+/// A wire or pipe swept along a curve is closed as well, and has no such axis.
+fn one_axis(breaks: &[f64], at: &dyn Fn(f64, f64) -> V3) -> bool {
+    let middle = |p: f64| geom::scale(geom::add(at(0.0, p), at(0.5, p)), 0.5);
+    let wide = |p: f64| geom::dist(at(0.0, p), at(0.5, p));
+    let places = || {
+        let spans = breaks.windows(2);
+        spans.flat_map(|w| [0.0, 0.25, 0.5, 0.75, 1.0].map(|part| w[0] + (w[1] - w[0]) * part))
+    };
+    let Some(widest) = places().max_by(|&p, &q| wide(p).total_cmp(&wide(q))) else {
+        return false;
+    };
+    let across = |a: f64, b: f64| geom::sub(at(a, widest), at(b, widest));
+    let Some(axis) = geom::unit(geom::cross(across(0.0, 0.5), across(0.25, 0.75))) else {
+        return false;
+    };
+    let (from, width) = (middle(widest), wide(widest));
+    places().all(|p| {
+        let way = geom::sub(middle(p), from);
+        let beside = geom::sub(way, geom::scale(axis, geom::dot(way, axis)));
+        geom::norm(beside) <= BEND * width
+    })
+}
+
+/// Where a profile over *breaks* comes to its axis, *ring* being the width of the ring each of its points
+/// turns: within *touch* of it, and narrow beside what the profile does on either side, [`RISE`] times
+/// as wide before it gets any narrower. A part that is slim all along comes near its axis nowhere.
+fn least(
+    breaks: &[f64],
+    ring: &dyn Fn(f64) -> f64,
+    touch: f64,
+    (p0, p1): (f64, f64),
+    closes: bool,
+) -> Vec<f64> {
     let mut at: Vec<f64> = vec![p0];
     for w in breaks.windows(2) {
         at.extend((1..=STEPS).map(|k| w[0] + (w[1] - w[0]) * k as f64 / STEPS as f64));
@@ -569,10 +612,47 @@ fn least(breaks: &[f64], ring: &dyn Fn(f64) -> f64, touch: f64, (p0, p1): (f64, 
         *last = p1;
     }
     let wide: Vec<f64> = at.iter().map(|&p| ring(p)).collect();
+    // From place *k* on, one way: whether the profile widens before it gets as narrow again. At an end
+    // there is nothing to widen.
+    let last = at.len() - 1;
+    let widens = |k: usize, low: f64, up: bool| {
+        let mut j = k;
+        for _ in 0..last {
+            j = match (up, j) {
+                (true, j) if j == last => {
+                    if !closes {
+                        return j == k;
+                    }
+                    1
+                }
+                (false, 0) => {
+                    if !closes {
+                        return j == k;
+                    }
+                    last - 1
+                }
+                (true, j) => j + 1,
+                (false, j) => j - 1,
+            };
+            if wide[j] >= RISE * low.max(geom::COORD_FLOOR) {
+                return true;
+            }
+            // Of several as narrow the first is taken.
+            if wide[j] < low || (wide[j] == low && j < k) {
+                return false;
+            }
+        }
+        false
+    };
     let mut out: Vec<f64> = Vec::new();
     for k in 0..at.len() {
         let (before, after) = (k.checked_sub(1), (k + 1 < at.len()).then_some(k + 1));
         if before.is_some_and(|j| wide[j] < wide[k]) || after.is_some_and(|j| wide[j] <= wide[k]) {
+            continue;
+        }
+        // Level on both sides: a point of the axis lies nowhere near.
+        let level = |j: Option<usize>| j.is_some_and(|j| wide[j] <= 1.1 * wide[k]);
+        if level(before) && level(after) {
             continue;
         }
         // Narrow down to the lowest place between the neighbours.
@@ -589,7 +669,8 @@ fn least(breaks: &[f64], ring: &dyn Fn(f64) -> f64, touch: f64, (p0, p1): (f64, 
             .into_iter()
             .min_by(|x, y| ring(*x).total_cmp(&ring(*y)))
             .unwrap_or(at[k]);
-        if ring(low) <= touch {
+        let width = ring(low);
+        if width <= touch && widens(k, width, true) && widens(k, width, false) {
             out.push(low);
         }
     }
