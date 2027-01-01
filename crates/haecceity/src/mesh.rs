@@ -39,7 +39,8 @@
 //!    counter-clockwise in (u, v) is along the surface's natural normal `Su × Sv`, which a
 //!    reversed face points against. Points that are one point in space (a pole's parameter
 //!    line, the two sides of a cut) are one vertex. A sliver, or any triangle larger than a
-//!    speck, folded against the surface is left out and counted ([`FaceMesh::folded_dropped`]);
+//!    speck, folded against the surface swaps its common side with a neighbour where that mends
+//!    it, and is else left out and counted ([`FaceMesh::folded_dropped`]), which can leave a hole;
 //!    a triangle too thin to see that is not folded is kept. A face whose triangles still fold over its own boundary chords (a ribbon narrower than
 //!    their sag across it) has its edges unthinned, down to their samples, and every face on
 //!    them meshed again.
@@ -245,8 +246,8 @@ pub struct FaceMesh {
     pub converged: bool,
     /// Triangles left out because they faced against the surface (a sliver or speck folded at a
     /// degenerate side or corner, a ribbon face narrower than its boundary chords' sag, a fold
-    /// of a freeform parameterisation; see `finish`), and their total area: kept count of so
-    /// the gap they leave is reported, not hidden.
+    /// of a freeform parameterisation; see `finish`), and their total area. Each of them can leave
+    /// a hole in the mesh: [`open_edges`] counts the open sides.
     pub folded_dropped: (usize, f64),
 }
 
@@ -308,13 +309,15 @@ impl Part {
     }
 
     /// Every face triangulated to the chordal `deflection` (mm) and `angular` deflection
-    /// (radians), by face index; a face that cannot be is refused with the reason. Neighbouring
-    /// faces share their edges' points, so the mesh of a closed shell is meant to be
-    /// watertight. It is not always: a refused face, a triangle left out folded against the
-    /// surface ([`FaceMesh::folded_dropped`]), or two faces whose meshes do not meet point for
-    /// point along an edge leaves a gap, and the last shows in no other count. [`open_edges`]
-    /// counts each face's sides that are not paired: the part's mesh is closed when every face
-    /// is meshed and their open edges sum to zero. A chord of an edge that a folded triangle
+    /// (radians), by face index; a face that cannot be is refused with the reason.
+    ///
+    /// The mesh can have a hole even where every face is meshed. To know, pass the whole result to
+    /// [`open_edges`]: it is closed if every face is meshed and the counts are all zero.
+    ///
+    /// Neighbouring faces share their edges' points, so the mesh of a closed shell is meant to be
+    /// watertight. What leaves a gap all the same: a refused face, a triangle left out folded against
+    /// the surface ([`FaceMesh::folded_dropped`]), or two faces whose meshes do not meet point for
+    /// point along an edge, which shows in no other count. A chord of an edge that a folded triangle
     /// stood on is first divided at an edge sample inside it, in both its faces, and the faces
     /// meshed again (unless that makes either face's boundary cross itself).
     pub fn mesh(&self, deflection: f64, angular: f64) -> Vec<Result<FaceMesh, MeshRefusal>> {
@@ -5300,6 +5303,134 @@ impl<'a> Mesher<'a> {
         }
     }
 
+    /// Closes the mesh over triangles that would be left out as folded (*folds*, by triangle): one swaps
+    /// its common side with the neighbour across it, longest side first, and the two cover the same four
+    /// corners without the fold. So where two spokes of the fan round a pole are half a turn apart:
+    /// their triangle stands on edge across the pole and can face either way. Only where both new
+    /// triangles face the neighbour's way, neither would be left out, and the surface lies within the
+    /// deflection of them. A fold on the face's boundary is left to the division of its chords. Each
+    /// triangle is swapped at most once, in the order of their corners; what stays is left out and counted.
+    fn swap_folds(
+        &self,
+        inside: &mut [Triangle],
+        folds: &mut [Option<(f64, bool)>],
+        deflection: f64,
+    ) {
+        let todo: Vec<usize> = (0..inside.len())
+            .filter(|&t| folds[t].is_some() && !inside[t].1.contains(&true))
+            .collect();
+        if todo.is_empty() {
+            return;
+        }
+        let node = |v: FixedVertexHandle| *self.cdt.vertex(v).data();
+        let doubled = |[p, q, r]: [V3; 3]| geom::cross(geom::sub(q, p), geom::sub(r, p));
+        // Vertices that are one point in space are one here, so that the neighbour of a side at a pole is
+        // the next triangle that covers anything.
+        let mut first: BTreeMap<Key, usize> = BTreeMap::new();
+        let mut ids: HashMap<usize, usize, FxBuild> = HashMap::default();
+        for v in inside.iter().flat_map(|t| t.0) {
+            let own = v.index();
+            let id = match node(v).key {
+                Some(Key::Pole(_, Some(p))) => *first.entry(Key::Shared(p)).or_insert(own),
+                Some(key) => *first.entry(key).or_insert(own),
+                None => own,
+            };
+            ids.insert(own, id);
+        }
+        let id = |v: FixedVertexHandle| ids[&v.index()];
+        // The triangle on each side but the boundary's; none where two claim it.
+        let mut by_side: HashMap<(usize, usize), Option<usize>, FxBuild> = HashMap::default();
+        for (t, (tri, boundary, _)) in inside.iter().enumerate() {
+            let corners = tri.map(id);
+            if corners[0] == corners[1] || corners[1] == corners[2] || corners[2] == corners[0] {
+                continue;
+            }
+            for k in (0..3).filter(|&k| !boundary[k]) {
+                let side = (corners[k], corners[(k + 1) % 3]);
+                by_side
+                    .entry(side)
+                    .and_modify(|t| *t = None)
+                    .or_insert(Some(t));
+            }
+        }
+        let mut swapped = vec![false; inside.len()];
+        for t in todo {
+            let (tri, _, face) = inside[t];
+            let long = |k: usize| geom::dist(node(tri[k]).out, node(tri[(k + 1) % 3]).out);
+            let mut order = [0, 1, 2];
+            order.sort_by(|&a, &b| long(b).total_cmp(&long(a)));
+            for k in order {
+                let (a, b, m) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
+                let Some(&Some(u)) = by_side.get(&(id(b), id(a))) else {
+                    continue;
+                };
+                let (other, other_boundary, other_face) = inside[u];
+                let Some(j) = (0..3).find(|&j| id(other[j]) == id(b)) else {
+                    continue;
+                };
+                if swapped[t] || swapped[u] || folds[u].is_some() {
+                    continue;
+                }
+                let x = other[(j + 2) % 3];
+                let [na, nb, nm, nx] = [a, b, m, x].map(node);
+                let was = doubled([nb.out, na.out, nx.out]);
+                let pair = [[na, nx, nm], [nx, nb, nm]];
+                let sound = |corners: [Node; 3]| {
+                    geom::dot(doubled(corners.map(|n| n.out)), was) > 0.0
+                        && self.left_out(corners, deflection).is_none()
+                };
+                if !(pair.into_iter().all(sound) && self.lie_near(pair, deflection)) {
+                    continue;
+                }
+                // (a, b, m) and (b, a, x) become (a, x, m) and (x, b, m).
+                let (ax, xb) = (other_boundary[(j + 1) % 3], other_boundary[(j + 2) % 3]);
+                inside[t] = ([a, x, m], [ax, false, false], face);
+                inside[u] = ([x, b, m], [xb, false, false], other_face);
+                by_side.remove(&(id(a), id(b)));
+                by_side.remove(&(id(b), id(a)));
+                for index in [t, u] {
+                    let (tri, boundary, _) = inside[index];
+                    for k in (0..3).filter(|&k| !boundary[k]) {
+                        by_side.insert((id(tri[k]), id(tri[(k + 1) % 3])), Some(index));
+                    }
+                    folds[index] = None;
+                    swapped[index] = true;
+                }
+                break;
+            }
+        }
+    }
+
+    /// Whether the surface lies within the deflection of two triangles that share their side from the
+    /// first's second corner to its third: at the middle of that side and of each triangle. Measured to
+    /// whichever of the two is nearer, because the middle of the parameters can lie beside the side.
+    fn lie_near(&self, pair: [[Node; 3]; 2], deflection: f64) -> bool {
+        // A corner where a parameter does not move the point (a pole) is taken at the others' parameter.
+        let middle = |corners: &[Node]| {
+            let count = corners.len() as f64;
+            let uv = corners.iter().enumerate().map(|(k, n)| {
+                let others = || corners.iter().enumerate().filter(move |(i, _)| *i != k);
+                let u = others().map(|(_, o)| o.uv.0).sum::<f64>() / (count - 1.0);
+                let v = others().map(|(_, o)| o.uv.1).sum::<f64>() / (count - 1.0);
+                let still = |&(u, v): &(f64, f64)| {
+                    geom::dist(self.surface.value(u, v), n.point) <= 1e-3 * deflection
+                };
+                [(u, n.uv.1), (n.uv.0, v)]
+                    .into_iter()
+                    .find(still)
+                    .unwrap_or(n.uv)
+            });
+            let sum = uv.fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
+            self.surface.value(sum.0 / count, sum.1 / count)
+        };
+        let [_, x, m] = pair[0];
+        let middles = [middle(&[x, m]), middle(&pair[0]), middle(&pair[1])];
+        middles.into_iter().all(|at| {
+            pair.iter()
+                .any(|[a, b, c]| triangle_distance(at, a.point, b.point, c.point) <= deflection)
+        })
+    }
+
     /// Whether a triangle's corners lie along one line of constant u in space: one corner a
     /// pole or apex (one point at every u of its line) and the other two on one u line, flat
     /// in parameter space but for the pole's u.
@@ -5413,12 +5544,17 @@ impl<'a> Mesher<'a> {
         let mut inside = self.triangles(&[]);
         self.flip_low_ears(&mut inside, deflection);
         inside.sort_unstable_by_key(|(v, _, _)| v.map(|v| v.index()));
-        for triangle in inside {
+        let nodes_of = |t: &Triangle| t.0.map(|v| *self.cdt.vertex(v).data());
+        let mut folds: Vec<Option<(f64, bool)>> = (inside.iter())
+            .map(|t| self.left_out(nodes_of(t), deflection))
+            .collect();
+        self.swap_folds(&mut inside, &mut folds, deflection);
+        for (triangle, fold) in inside.into_iter().zip(folds) {
             let corners = triangle.0.map(|v| self.cdt.vertex(v));
             let nodes = corners.map(|v| *v.data());
             let [a, b, c] = nodes.map(|n| n.point);
             chords.on_surface += 0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)));
-            if let Some((area, against)) = self.left_out(nodes, deflection) {
+            if let Some((area, against)) = fold {
                 folded_dropped.0 += 1;
                 folded_dropped.1 += area;
                 chords.folded |=
