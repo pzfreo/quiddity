@@ -794,3 +794,6 @@ turned face of two lobes, one edge of which joins a window to the rim and is use
 one and no seam: an edge runs into the first and back to within 0.01 mm of the neck, and the second has a
 window with a piece of the neck's ring for an edge.
 `two_lobes_in_three_decimals.step` is a whole face of two lobes and its seam, 0.2 mm in size, written with three decimals.
+`upper_lobe_of_two.step` and `upper_two_of_four_lobes.step` are turned faces of some of their profile's
+lobes, with their seam, and `seam_wound_round_a_tiny_shell.step.gz` is a whole one of 0.05 mm whose seam winds round it,
+`seam_wound_in_three_decimals.step.gz` another of 0.2 mm.

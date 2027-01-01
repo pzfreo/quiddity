@@ -1656,6 +1656,63 @@ fn a_slim_part_and_a_bridged_window_stay_whole() {
     }
 }
 
+/// A face of some of a profile's lobes holds those and no others, by points on the axis in the middle of a
+/// lobe. The upper of two: its seam ends at a neck no wider than five decimals leave. The upper two of
+/// four, with necks of 0.0001 mm: the seam's end is found a hair beyond the neck below, and must not count
+/// as an edge there. And a whole shell of 0.05 mm with a seam wound round it: samples found in the wrong
+/// place beside its neck are many enough to pass for the file's own noise, were that not held to what
+/// counts as touching. One of 0.2 mm in three decimals, whose samples all lie further off the surface than
+/// a fixed limit would allow.
+#[test]
+fn a_face_holds_its_own_lobes_and_no_others() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let (within, off) = (State::In, State::Out);
+    for (name, points) in [
+        (
+            "upper_lobe_of_two.step",
+            vec![
+                ([10.5661, 6.2499, 0.781], within),
+                ([9.6159, 5.6626, -0.878], off),
+            ],
+        ),
+        (
+            "upper_two_of_four_lobes.step",
+            vec![
+                ([11.1612, -5.331, -20.3159], within),
+                ([12.8592, -5.0331, -21.3298], within),
+                ([7.7651, -5.9267, -18.2883], off),
+                ([9.4631, -5.6288, -19.3021], off),
+            ],
+        ),
+        (
+            "seam_wound_round_a_tiny_shell.step.gz",
+            vec![
+                ([-0.00471, 0.22729, 0.12485], within),
+                ([-0.01343, 0.20791, 0.12159], within),
+                ([-0.18198, 0.16335, 0.12533], within),
+                ([-0.1913, 0.21018, 0.10325], off),
+                ([-0.0841, 0.14749, 0.20433], off),
+            ],
+        ),
+        (
+            "seam_wound_in_three_decimals.step.gz",
+            vec![
+                ([0.0607, 0.3726, -0.147], within),
+                ([0.1693, 0.1286, -0.2242], within),
+                ([0.0457, 0.5464, -0.273], within),
+                ([0.1269, 0.2486, -0.2732], off),
+                ([-0.0817, 0.2197, -0.5374], off),
+            ],
+        ),
+    ] {
+        let part = haecceity::read_step_file(&dir.join(name)).unwrap();
+        let solid = Classifier::new(&part);
+        for (p, state) in points {
+            assert_eq!(solid.classify(p), state, "{name}: {p:?}");
+        }
+    }
+}
+
 /// A stretched ball, one face with its seam: its box took in little more than the seam. The right
 /// sides are OpenCascade's, 7.9.
 #[test]

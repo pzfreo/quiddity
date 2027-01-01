@@ -23,7 +23,8 @@
 //!    That a seam runs on counts from [`CLEAR`] on, from every such ring: nearer to one the two sides can
 //!    lie on each other, and a place be found on either. An edge used once has to be off every ring.
 //!    If a file cuts the seam short at such a neck though the face goes on, only the part with the seam is
-//!    held. But for the neck's width that is the file of that part alone, and the outline holds nothing.
+//!    held. But for the neck's width that is the file of that part alone. A slit that ends there, in a face
+//!    with a rim and no seam, is read the same way, though the outline would be right.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
 //! 4. From there the edges used once are counted: past an odd number of them a point is off the face.
 //! 5. A part with neither seam nor edge isn't of the face.
