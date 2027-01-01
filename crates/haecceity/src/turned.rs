@@ -322,7 +322,7 @@ impl Part {
                 .min_by(|&a, &b| off(a, x).total_cmp(&off(b, x)))
                 .unwrap_or(p)
         };
-        let mut worst = 0.0_f64;
+        let mut offs: Vec<f64> = Vec::new();
         let mut read_steps: Vec<Step> = Vec::new();
         for (e, seam, [(a, x), (b, y)]) in steps {
             let (a, b) = (settled(a, x), settled(b, y));
@@ -333,11 +333,17 @@ impl Part {
                 }
                 return None;
             }
-            worst = worst.max(stray);
+            offs.push(stray);
             read_steps.push((e, seam, [(a, x), (b, y)]));
         }
-        // Nearer the axis than this the angle is noise.
-        let noise = (NOISE * worst.max(geom::COORD_FLOOR)).min(touch);
+        // Nearer the axis than this the angle is noise. Not by the worst sample: one that is found in a
+        // poor place would close a real rim.
+        if offs.is_empty() {
+            return None;
+        }
+        let most = offs.len() * 9 / 10;
+        let most = *offs.select_nth_unstable_by(most, f64::total_cmp).1;
+        let noise = (NOISE * most.max(geom::COORD_FLOOR)).min(touch);
         // A ring wider than that is a neck, and the surface goes on through it, unless a seam ends
         // there with no edge used once near: the face closes to a point then, however wide the ring.
         let mut zones: Vec<f64> = Vec::new();
