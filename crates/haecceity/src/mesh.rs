@@ -5375,11 +5375,14 @@ impl<'a> Mesher<'a> {
                 let [na, nb, nm, nx] = [a, b, m, x].map(node);
                 let was = doubled([nb.out, na.out, nx.out]);
                 let pair = [[na, nx, nm], [nx, nb, nm]];
-                let sound = |corners: [Node; 3]| {
-                    geom::dot(doubled(corners.map(|n| n.out)), was) > 0.0
-                        && self.left_out(corners, deflection).is_none()
-                };
-                if !(pair.into_iter().all(sound) && self.lie_near(pair, deflection)) {
+                // The cheapest question first: whether a triangle is folded can take a search.
+                let faces =
+                    |corners: &[Node; 3]| geom::dot(doubled(corners.map(|n| n.out)), was) > 0.0;
+                let sound = |corners| self.left_out(corners, deflection).is_none();
+                if !(pair.iter().all(faces)
+                    && self.lie_near(pair, deflection)
+                    && pair.into_iter().all(sound))
+                {
                     continue;
                 }
                 // (a, b, m) and (b, a, x) become (a, x, m) and (x, b, m).
