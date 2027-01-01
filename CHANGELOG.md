@@ -6,6 +6,11 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **haecceity: a mesh is closed in more cases (For #983).** Where a triangle came out facing against the surface, `Part::mesh` left it out, and that left a hole with three open sides, even with every face meshed. It happened round the pole of a ball or cone written as a spline, and with long thin triangles in flat and spline faces.
+  - **Now** such a triangle inside a face shares its corners out with its neighbour instead. Only where both new triangles face the right way and keep to the fineness asked for; nothing is turned over to close a hole.
+  - **How much:** meshed to a thousandth of the part's diagonal, 24 of 926 test files had such a hole, now 17; of our 854 fixtures 27, now 15. Three times finer and ten times coarser it is much the same: 21 and 25 files before, 19 and 20 now. About a third of the triangles that were left out are in the mesh now. No file has more open sides than before, or more refused faces. All other meshes are the same to the last bit.
+  - **A mesh can still have a hole.** Not cured are such triangles on a face's boundary, and groups of them where the neighbour is folded as well. To know, pass the whole result of `Part::mesh` to `mesh::open_edges`: the mesh is closed if every face is meshed and the counts are all zero. `FaceMesh::folded_dropped` counts the triangles left out. Both are in the documentation of `Part::mesh` now.
+
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
   - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
   - **Face numbers are the file's.** Every region is given under the number of the one face it is in, each number once in a list. So two features can name the same face, and in `face_accounting` a face counts as claimed if one of its regions is. A warning names each face that was split.
