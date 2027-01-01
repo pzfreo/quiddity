@@ -120,7 +120,26 @@ struct Round {
 /// the recess facts on the plane groups, and the turned axis when the part is turned. Nothing
 /// is left out; the caller chooses.
 pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
-    let flats = flats(part);
+    // A face of several regions is measured, and its recesses are read, on the copy with them apart.
+    let cut = recognition.copy.as_deref();
+    let mut flats = flats(part);
+    if let Some(crate::regions::Recognised {
+        part: copy, owners, ..
+    }) = cut
+    {
+        flats.retain(|f| owners.regions(f.face).is_empty());
+        flats.extend((0..part.faces.len()).filter_map(|face| {
+            let regions = owners.regions(face);
+            let areas = regions.iter().map(|&r| Some(copy.face_mass(r)?[0]));
+            Some(Flat {
+                face,
+                solid: part.faces[face].solid,
+                plane: measure::plane(copy, *regions.first()?)?,
+                area: areas.sum::<Option<f64>>()?,
+            })
+        }));
+        flats.sort_by_key(|f| f.face);
+    }
     let rounds = rounds(part);
     let records: Vec<crate::recognition::Record> =
         crate::recognition::document(recognition, part.faces.len())
@@ -128,7 +147,10 @@ pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
             .into_iter()
             .filter(|r| !r.is_refusal())
             .collect();
-    let ends = Recesses::of(part, &records, &flats, &rounds);
+    let ends = match &cut {
+        None => Recesses::of(part, &records, &flats, &rounds),
+        Some(copy) => Recesses::of_regions(copy),
+    };
     let axes = axis_groups(&rounds, |_| true);
     let turned = turned(&records, &flats, &rounds).map(|(axis, ids)| Turned {
         origin: axis.foot(),
@@ -142,7 +164,8 @@ pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
     let mut planes = plane_groups(&all, &ends);
     for group in &mut planes {
         for (&face, area) in group.faces.iter().zip(&mut group.face_areas) {
-            if part.face_has_hole_overlap(face) {
+            let whole = cut.is_none_or(|copy| copy.owners.regions(face).is_empty());
+            if whole && part.face_has_hole_overlap(face) {
                 *area = f64::NAN;
                 group.area = f64::NAN;
             }
@@ -341,6 +364,24 @@ struct Recesses {
 }
 
 impl Recesses {
+    /// [`Recesses::of`] where a face bounds several regions: read on the copy that was
+    /// recognised, by its own numbers, since only one of them may be the recess's. The face is a
+    /// recess face when all of its regions are.
+    fn of_regions(read: &crate::regions::Recognised) -> Self {
+        let (copy, owners) = (&read.part, &read.owners);
+        let mut records = crate::recognition::document(&read.recognition, copy.faces.len()).records;
+        records.retain(|r| !r.is_refusal());
+        let read = Recesses::of(copy, &records, &flats(copy), &rounds(copy));
+        let recess = owners.whole(&read.recess);
+        let mut open_ends: Vec<usize> = read.open_ends.into_iter().collect();
+        owners.put_back(&mut open_ends);
+        open_ends.retain(|f| !recess.contains(f));
+        Recesses {
+            recess,
+            open_ends: open_ends.into_iter().collect(),
+        }
+    }
+
     /// Specify's `recess_planes`, from exact geometry: the planes of slots, channels, pockets,
     /// section recesses (with their constituent faces) and holes; the planes on a slot's or
     /// channel's end planes; and a flat blind hole's bottom. An end plane is where the record's

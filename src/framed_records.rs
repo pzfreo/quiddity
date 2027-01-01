@@ -517,7 +517,10 @@ pub fn map_features(
     let source = features.into();
     let motion = motion.compose(&source.motion);
     let published = motion.aligned_within(source.reach);
-    carry_both(source.features, &published, &motion, source.reach)
+    let mut mapped = carry_both(source.features, &published, &motion, source.reach);
+    mapped.fingerprinted.owners.clone_from(&source.owners);
+    mapped.features.owners = source.owners;
+    mapped
 }
 
 /// *features* published through *published*, and carried as found through *exact*.

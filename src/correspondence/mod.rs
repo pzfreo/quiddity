@@ -21,6 +21,7 @@ mod replace;
 mod treatments;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -32,12 +33,13 @@ use crate::frames::{self, PartFrame, RecordFrame};
 use crate::kernel::brep::Part;
 use crate::kernel::geom::{self, V3};
 use crate::published_records::PublishedFeatures;
+use crate::regions::Regions;
 
 pub use align::Motion;
 pub use congruent::{congruent, congruent_with};
 pub use fingerprint::{
     FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, PRODUCER,
-    READABLE_VERSIONS, fingerprint,
+    READABLE_VERSIONS, RegionFingerprint, RegionFingerprints, fingerprint,
 };
 pub use treatments::{ChamferTrim, Continuation, end_chamfer_trims};
 
@@ -67,6 +69,12 @@ pub struct Recognition {
     /// Positive body evidence in the inferred frame; never a feature claim.
     #[serde(skip)]
     pub(crate) body_evidence: BTreeMap<usize, crate::recognition::BodyReason>,
+    /// What to tell of faces that bound several regions ([`crate::regions`]).
+    #[serde(skip)]
+    pub(crate) face_notes: Vec<String>,
+    /// Where a face bounds several regions: what was recognised on the copy with them apart.
+    #[serde(skip)]
+    pub(crate) copy: Option<Arc<crate::regions::Recognised>>,
     /// Which faces were fitted to a triangle mesh ([`crate::mesh`]); empty where none was.
     #[serde(skip)]
     pub(crate) estimated_faces: Vec<bool>,
@@ -141,6 +149,19 @@ pub(crate) fn recognise_with_k_factor(part: &Part, k_factor: KFactor) -> Recogni
     #[cfg(test)]
     RECOGNITIONS.with(|n| n.set(n.get() + 1));
     let part = part.recognition_part();
+    let regions = Regions::of(part);
+    let mut recognition = match regions.cut {
+        Some((cut, owners)) => {
+            let recognition = recognise_copy(&cut, k_factor);
+            owners.recognition(part, cut, recognition)
+        }
+        None => recognise_copy(part, k_factor),
+    };
+    recognition.face_notes = regions.notes;
+    recognition
+}
+
+fn recognise_copy(part: &Part, k_factor: KFactor) -> Recognition {
     let frame = match frames::infer_part_frame(part) {
         Ok(frame) => frame,
         Err(reason) => {
@@ -178,6 +199,8 @@ fn normalisation_refused(part: &Part) -> Recognition {
         bodies: crate::recognition::Bodies::of(part),
         budget: crate::recognition::Budget::of(part),
         body_evidence: BTreeMap::new(),
+        face_notes: Vec::new(),
+        copy: None,
         estimated_faces: Vec::new(),
     }
 }
@@ -211,6 +234,8 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence,
+            face_notes: Vec::new(),
+            copy: None,
             estimated_faces: Vec::new(),
         }
     } else {
@@ -225,6 +250,8 @@ fn publish(
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
+            face_notes: Vec::new(),
+            copy: None,
             estimated_faces: Vec::new(),
         }
     }
@@ -268,6 +295,26 @@ pub struct RecognitionWithEvidence {
 }
 
 fn joint_analysis(
+    part: &Part,
+    k_factor: KFactor,
+) -> (
+    Recognition,
+    Result<crate::evidence_view::EvidenceDocument, crate::evidence_view::EvidenceViewError>,
+) {
+    let regions = Regions::of(part);
+    let (mut recognition, evidence) = match regions.cut {
+        Some((cut, owners)) => {
+            let (recognition, evidence) = joint_analysis_of_copy(&cut, k_factor);
+            let evidence = evidence.map(|document| owners.evidence(part, document));
+            (owners.recognition(part, cut, recognition), evidence)
+        }
+        None => joint_analysis_of_copy(part, k_factor),
+    };
+    recognition.face_notes = regions.notes;
+    (recognition, evidence)
+}
+
+fn joint_analysis_of_copy(
     part: &Part,
     k_factor: KFactor,
 ) -> (
@@ -340,6 +387,8 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
             bodies: crate::recognition::Bodies::of(part),
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
+            face_notes: Vec::new(),
+            copy: None,
             estimated_faces: Vec::new(),
         }
     })
@@ -921,6 +970,129 @@ pub fn correspond_with(
     new: &Fingerprints,
     th: &Thresholds,
 ) -> Result<Correspondence, CorrespondError> {
+    for (which, f) in [(Revision::Old, old), (Revision::New, new)] {
+        validate(which, f)?;
+    }
+    let apart = |which, prints: &Fingerprints| {
+        let apart = prints.apart();
+        apart.map_err(|reason| CorrespondError::Malformed { which, reason })
+    };
+    let (a, b) = (apart(Revision::Old, old)?, apart(Revision::New, new)?);
+    if a.is_none() && b.is_none() {
+        return Ok(correspond_prints(old, new, th)?.found);
+    }
+    // A face of several regions is one face of the file, but not one place for the features on
+    // it: one run with the regions apart gives the motion and every match.
+    let (a, b) = (a.as_ref().unwrap_or(old), b.as_ref().unwrap_or(new));
+    Ok(of_file_faces(correspond_prints(a, b, th)?, a, old, new, th))
+}
+
+/// A run's answer, the motion it rests on and how many of its questions are about features.
+struct Run {
+    found: Correspondence,
+    motion: Motion,
+    told: usize,
+}
+
+/// *run*, made with the regions of faces apart (*apart*: the old prints so), with its faces as
+/// the file has them. A face of the file gets the new one that it shares most area with, by the
+/// regions matched between them, largest first, and each new face goes to one old face only;
+/// where areas are equal the lower numbers go first. A face none of whose regions is matched is
+/// ambiguous where one of them is, else orphaned. Everything else stays the run's, so that the
+/// whole answer rests on one motion.
+fn of_file_faces(
+    run: Run,
+    apart: &Fingerprints,
+    old: &Fingerprints,
+    new: &Fingerprints,
+    th: &Thresholds,
+) -> Correspondence {
+    let Run {
+        mut found,
+        motion,
+        told,
+    } = run;
+    let fold = |map: &[Option<usize>]| -> Vec<Option<usize>> {
+        let mut shared: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+        for (i, j) in map.iter().enumerate() {
+            if let Some(j) = j {
+                let pair = (old.face_of(i), new.face_of(*j));
+                *shared.entry(pair).or_default() += apart.faces[i].area.unwrap_or(0.0);
+            }
+        }
+        let mut shared: Vec<_> = shared.into_iter().collect();
+        shared.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let (mut own, mut taken) = (vec![None; old.faces.len()], BTreeSet::new());
+        for ((a, b), _) in shared {
+            if own[a].is_none() && taken.insert(b) {
+                own[a] = Some(b);
+            }
+        }
+        own
+    };
+    let map = fold(&face_map(&found.faces));
+    let mut ambiguous: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for e in &found.faces {
+        let candidates = e.candidates.iter().map(|&j| new.face_of(j));
+        ambiguous
+            .entry(old.face_of(e.old))
+            .or_default()
+            .extend(candidates);
+    }
+    for candidates in ambiguous.values_mut() {
+        candidates.sort_unstable();
+        candidates.dedup();
+    }
+    let ctx = Ctx {
+        old,
+        new,
+        th,
+        motion,
+        aligned: found.alignment.found,
+        axis: found.alignment.axis.map(|[p, d]| (p, d)),
+        scale: old.scale.max(new.scale),
+        cross_version: old.fingerprint_version != new.fingerprint_version
+            || old.producer != new.producer,
+    };
+    found.questions.truncate(told);
+    let (mut faces, new_faces) = ctx.face_entries(&map, &ambiguous, &mut found.questions);
+    let moved = moved::faces_moved(old, new, &ctx.frame(), &map, ctx.tolerances());
+    moved::mark(
+        old,
+        new,
+        &moved,
+        &ctx.frame(),
+        ctx.tolerances(),
+        found.alignment.found,
+        th.same_rel,
+        &mut [],
+        &mut faces,
+    );
+    let mut alternatives: Vec<Vec<Option<usize>>> = Vec::new();
+    for other in found.alternatives.iter().map(|m| fold(m)) {
+        if other != map && !alternatives.contains(&other) {
+            alternatives.push(other);
+        }
+    }
+    let same = new_faces.is_empty() && faces.iter().all(|e| e.class == Class::Carried);
+    found.verdict = match found.verdict {
+        Verdict::Symmetric if same && alternatives.is_empty() => Verdict::Unchanged,
+        verdict if same => verdict,
+        _ => Verdict::Changed,
+    };
+    found.edges = map_edges(old, new, &map);
+    found.faces = faces;
+    found.new_faces = new_faces;
+    found.alternatives = alternatives;
+    found
+}
+
+/// [`correspond_with`] with every face as one place.
+fn correspond_prints(
+    old: &Fingerprints,
+    new: &Fingerprints,
+    th: &Thresholds,
+) -> Result<Run, CorrespondError> {
     let merged = |f: &Fingerprints| {
         (f.can_merge_legacy_families()
             && f.features.iter().any(|feature| {
@@ -976,6 +1148,7 @@ pub fn correspond_with(
     let coincident = chosen.coincident_faces();
     let mut questions = Vec::new();
     let (mut features, mut new_features) = chosen.match_features(&coincident, &mut questions);
+    let told = questions.len();
     let (mut faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
     // Pairing needs the face map, which is made from the per-family matches above.
     let chosen_map = face_map(&faces);
@@ -1066,7 +1239,7 @@ pub fn correspond_with(
         &chosen_map,
         chosen.value_rel(th.same_rel),
     );
-    Ok(Correspondence {
+    let found = Correspondence {
         self_fit,
         replacements,
         continuations,
@@ -1080,6 +1253,11 @@ pub fn correspond_with(
         questions,
         alternatives,
         edges,
+    };
+    Ok(Run {
+        found,
+        motion,
+        told,
     })
 }
 

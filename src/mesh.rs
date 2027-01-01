@@ -47,6 +47,7 @@ fn recognise_conversion(
         .clone_from(&conversion.estimated);
     let document = recognition::document(&recognition, conversion.part.faces.len());
     let mut warnings = conversion.warnings.clone();
+    warnings.extend(recognition.face_notes.iter().cloned());
     if conversion.converted {
         warnings.push("sizes and positions on converted faces are estimated from a mesh".into());
     }
@@ -114,7 +115,7 @@ pub fn recognise_stl_bytes_with_limit(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
     use super::*;
@@ -123,7 +124,7 @@ mod tests {
     use crate::recognition::EvidenceStatus;
 
     /// Watertight 60 x 40 x 10 mm plate with two Ø8 mm through-holes at x = ±15, y = 0.
-    fn plate_with_two_holes_tris(circle_segs: usize) -> Vec<[V3; 3]> {
+    pub(crate) fn plate_with_two_holes_tris(circle_segs: usize) -> Vec<[V3; 3]> {
         let (hy, z0, z1) = (20.0_f64, 0.0_f64, 10.0_f64);
         let r = 4.0_f64;
         let q = circle_segs / 4;
@@ -200,7 +201,7 @@ mod tests {
         tris
     }
 
-    fn tris_to_faceted_part(tris: &[[V3; 3]]) -> Part {
+    pub(crate) fn tris_to_faceted_part(tris: &[[V3; 3]]) -> Part {
         use std::collections::HashMap;
         let q = 1e-5;
         let mut vmap: HashMap<[i64; 3], usize> = HashMap::new();
@@ -779,7 +780,7 @@ mod tests {
     }
 
     /// Two parts in one, with vertices and edges of their own.
-    fn both(a: &Part, b: &Part) -> Part {
+    pub(crate) fn both(a: &Part, b: &Part) -> Part {
         let (mut faces, mut edges) = (a.faces.clone(), a.edges.clone());
         let past = edges.iter().map(|e| e.vertices.0.max(e.vertices.1) + 1);
         let (past, edge_off) = (past.max().unwrap_or(0), edges.len());

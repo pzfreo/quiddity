@@ -475,6 +475,18 @@ result extracts only its fingerprints. This version change makes older readers r
 new result. The measurements are unchanged. Group ids and neighbour face
 indices are ignored. Link kinds remain traits.
 
+**Regions (0.7.8, #986).** Where a flat face of the file bounds several separate regions, each is
+recognised as a face of its own, and the fingerprints have one key more, `regions`; in every other
+part it is absent. `regions.faces` has an entry for each region of such a face: its `index` (the
+first region has the face's number, the others follow the last face), the `face` it is in, its
+`area`, `centroid` and `neighbours` (by region where a neighbour has several). `regions.features`
+gives for each feature on such a face, by id, the regions it is on. With these `correspond` makes
+one run as if the file had separate faces, and the whole answer rests on its motion. `faces`, and every
+face number in the result, stay the file's: a face gets the new face that it shares most area with by
+its matched regions, and each new face goes to one old face. Two features on two regions of one face can have the same `face_key()`. The
+version doesn't change: readers before 0.7.8 ignore the key and answer as before. Fingerprints whose
+`regions` contradict their `faces` or `features` are refused as `Malformed`.
+
 **Rule.** The version changes when the format of the fingerprints or their enclosing
 recognition result requires older correspondence readers to refuse it. A change that only moves
 measured values does not bump it. `correspond` reads

@@ -439,12 +439,11 @@ pub fn main(args: &[String]) -> u8 {
                 Ok(part) => part,
                 Err(code) => return code,
             };
-            crate::file_api::evidence_file_warned(&file, part, framed, &recognition.options()).map(
-                |(json, warning)| {
-                    warn(warning.into_iter().collect());
+            crate::file_api::evidence_file_all_warned(&file, part, framed, &recognition.options())
+                .map(|(json, warnings)| {
+                    warn(warnings);
                     json
-                },
-            )
+                })
         }
         Command::Correspond {
             old,

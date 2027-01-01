@@ -26,6 +26,9 @@ pub struct PublishedFeatures {
     source: Arc<Features>,
     motion: Rigid,
     reach: f64,
+    /// Set where a face of the file was recognised as several ([`crate::regions`]): the
+    /// working records then have the numbers of the copy that was recognised.
+    pub(crate) owners: Option<crate::regions::Owners>,
 }
 
 #[cfg(test)]
@@ -66,6 +69,7 @@ impl PublishedFeatures {
             source,
             motion,
             reach,
+            owners: None,
         }
     }
 
@@ -99,6 +103,17 @@ impl PublishedFeatures {
     /// All document families, including refusals, in registry order. Each payload is usable
     /// without the document's provenance frame.
     pub fn families(&self) -> Vec<(String, Vec<Value>)> {
+        let mut families = self.recognised_families();
+        if let Some(owners) = &self.owners {
+            for record in families.iter_mut().flat_map(|(_, records)| records) {
+                owners.put_back_in(record);
+            }
+        }
+        families
+    }
+
+    /// [`Self::families`] with the face numbers the working records have.
+    pub(crate) fn recognised_families(&self) -> Vec<(String, Vec<Value>)> {
         let mut families = crate::recognition::working_families(&self.working);
         let records = self
             .records
@@ -341,6 +356,7 @@ pub struct MappingSource {
     pub(crate) features: Features,
     pub(crate) motion: Rigid,
     pub(crate) reach: f64,
+    pub(crate) owners: Option<crate::regions::Owners>,
 }
 const IDENTITY: Rigid = Rigid {
     rotation: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
@@ -352,6 +368,7 @@ impl From<Features> for MappingSource {
             features,
             motion: IDENTITY,
             reach: f64::INFINITY,
+            owners: None,
         }
     }
 }
@@ -361,6 +378,7 @@ impl From<PublishedFeatures> for MappingSource {
             features: (*features.source).clone(),
             motion: features.motion,
             reach: features.reach,
+            owners: features.owners,
         }
     }
 }

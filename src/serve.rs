@@ -241,6 +241,23 @@ pub fn is_unread_geometry(warning: &str) -> bool {
     warning.contains(UNREAD)
 }
 
+/// What to tell of a part's flat faces that bound several regions: one warning for each that
+/// recognition splits, and for each that it can't.
+pub fn region_warnings(path: &str, part: &Part) -> Vec<String> {
+    told_of_regions(path, &crate::regions::Regions::of(part).notes)
+}
+
+pub(crate) fn told_of_regions(path: &str, notes: &[String]) -> Vec<String> {
+    let notes = notes.iter();
+    notes.map(|n| format!("{path}: warning: {n}")).collect()
+}
+
+/// Whether a warning is about a face of several regions ([`region_warnings`]).
+pub fn is_region_warning(warning: &str) -> bool {
+    use crate::regions::{SPLIT, WHOLE};
+    warning.contains(SPLIT) || warning.ends_with(WHOLE)
+}
+
 const UNREAD: &str = "geometry did not resolve";
 
 /// How many faces or edges a warning names.
@@ -263,9 +280,19 @@ fn trust_warning(path: &str, part: &Part, document: &RecognitionDocument) -> Opt
     if part.solids.is_empty() {
         reasons.push("no solid authority (shell geometry only)".into());
     } else {
-        let invalid: Vec<_> = (0..part.solids.len())
-            .filter(|&s| !part.solid_is_geometrically_valid(s))
-            .collect();
+        let invalid = |part: &Part| -> Vec<usize> {
+            (0..part.solids.len())
+                .filter(|&s| !part.solid_is_geometrically_valid(s))
+                .collect()
+        };
+        let mut invalid_solids = invalid(part);
+        // A face of several regions is a fault only until it is recognised as those.
+        if !invalid_solids.is_empty()
+            && let Some(cut) = part.face_regions().part
+        {
+            invalid_solids = invalid(&cut);
+        }
+        let invalid = invalid_solids;
         if !invalid.is_empty() {
             reasons.push(format!("solids {invalid:?} fail strict geometric validity"));
         }
@@ -409,6 +436,7 @@ pub(crate) fn recognition_warnings(
             .iter()
             .map(|repair| format!("{path}: warning: {repair}")),
     );
+    warnings.extend(told_of_regions(path, &recognition.face_notes));
     if let Some(bodies) = document.bodies.as_ref().filter(|b| b.solids > 1) {
         warnings.push(format!(
             "{path}: warning: {} solids recognised together as one part; records may pair \

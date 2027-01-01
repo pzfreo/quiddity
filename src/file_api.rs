@@ -102,18 +102,34 @@ pub fn recognise_with_evidence_warned(
     bytes: Vec<u8>,
     options: &RecognitionOptions,
 ) -> Result<(String, Option<String>), String> {
+    let (json, warnings) = recognise_with_evidence_all_warned(path, bytes, options)?;
+    Ok((json, unread(warnings)))
+}
+
+fn unread(warnings: Vec<String>) -> Option<String> {
+    warnings.into_iter().find(|w| serve::is_unread_geometry(w))
+}
+
+/// [`recognise_with_evidence_warned`], with a warning too for each face that was split into its
+/// regions or could not be ([`serve::region_warnings`]).
+pub fn recognise_with_evidence_all_warned(
+    path: &str,
+    bytes: Vec<u8>,
+    options: &RecognitionOptions,
+) -> Result<(String, Vec<String>), String> {
     let digest = Sha256::digest(&bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     let part = read_recognition_part(path, bytes)?;
-    let warning = serve::unread_geometry(path, &part);
+    let mut warnings: Vec<String> = serve::unread_geometry(path, &part).into_iter().collect();
     let crate::correspondence::RecognitionWithEvidence {
         mut recognition,
         evidence,
         ..
     } = crate::correspondence::recognise_with_evidence_options(&part, options);
     recognition.source_sha256 = Some(digest);
+    warnings.extend(serve::told_of_regions(path, &recognition.face_notes));
     let document = crate::recognition::document(&recognition, part.faces.len());
     let (evidence, evidence_error) = match evidence {
         Ok(document) => (Some(document), None),
@@ -125,7 +141,7 @@ pub fn recognise_with_evidence_warned(
         "evidence": evidence,
         "evidence_error": evidence_error,
     }))
-    .map(|json| (json, warning))
+    .map(|json| (json, warnings))
 }
 
 /// The evidence of a loaded part.
@@ -175,12 +191,23 @@ pub fn evidence_file_warned(
     framed: bool,
     options: &RecognitionOptions,
 ) -> Result<(String, Option<String>), String> {
+    let (json, warnings) = evidence_file_all_warned(path, part, framed, options)?;
+    Ok((json, unread(warnings)))
+}
+
+/// [`evidence_file_warned`], with a warning too for each face that was split into its regions or
+/// could not be ([`serve::region_warnings`]).
+pub fn evidence_file_all_warned(
+    path: &str,
+    part: Option<usize>,
+    framed: bool,
+    options: &RecognitionOptions,
+) -> Result<(String, Vec<String>), String> {
     let part = load_recognition_part(path, part)?;
     let json = evidence_with(&part, framed, options)?;
-    Ok((
-        json.trim_end_matches('\n').to_owned(),
-        serve::unread_geometry(path, &part),
-    ))
+    let mut warnings: Vec<String> = serve::unread_geometry(path, &part).into_iter().collect();
+    warnings.extend(serve::region_warnings(path, &part));
+    Ok((json.trim_end_matches('\n').to_owned(), warnings))
 }
 
 /// [`serve::load_part_file`] as a recognition part: evidence reads only the recognition caches,

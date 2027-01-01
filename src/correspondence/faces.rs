@@ -441,7 +441,24 @@ impl Ctx<'_> {
         if self.pair_trimmed(&mut fwd, &mut back, &ambiguous) {
             self.propagate(&mut fwd, &mut back);
         }
+        self.face_entries(&fwd, &ambiguous, questions)
+    }
 
+    /// The entry of every old face under the map *fwd*, and the new faces it leaves out. An old
+    /// face without a partner is ambiguous while one of its *ambiguous* candidates is free.
+    pub(super) fn face_entries(
+        &self,
+        fwd: &[Option<usize>],
+        ambiguous: &BTreeMap<usize, Vec<usize>>,
+        questions: &mut Vec<String>,
+    ) -> (Vec<Entry<usize>>, Vec<usize>) {
+        let (n, m) = (self.old.faces.len(), self.new.faces.len());
+        let mut back: Vec<Option<usize>> = vec![None; m];
+        for (a, b) in fwd.iter().enumerate() {
+            if let Some(b) = b {
+                back[*b] = Some(a);
+            }
+        }
         let mut entries = Vec::with_capacity(n);
         let mut candidate_of = vec![false; m];
         for a in 0..n {
