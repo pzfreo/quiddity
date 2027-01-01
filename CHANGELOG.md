@@ -25,6 +25,14 @@ in [docs/alpha1.md](docs/alpha1.md).
   - The part as read, its measurements, `write_step` and PMI are unchanged. So `solid_is_geometrically_valid` still says no for such a part.
   - **Not covered:** curved faces; and separate regions bounded by curves other than lines and circles that lie within 0.0004 mm of each other, which stay whole. The Rust functions `risers_with_faces` and `recognise_risers` read the part as it is and don't split.
 
+- **A step or ramp whose wall is divided into faces is one riser (For #714).** Some CAD systems write one flat wall as several faces. Divided side by side, a step's wall gave no riser at all; divided one above the other, one for each piece.
+  - **Dimension plan:** a ramp divided one above the other lost both of its dimensions along its run without a warning, and one divided side by side got one to the dividing line. Now it is planned like an undivided one.
+  - **Now:** faces in one plane that share an edge are read together, from the box around them. If their outline is no rectangle and one of them is a riser by itself, they are still read one by one, such as where a pocket's wall goes on in the step's wall.
+  - **What moves:** `risers/N` and the `shoulder:` names in the plan, which list the faces. If you saved results of a part with a divided wall, its riser will correspond as `adapted`, or as new where it wasn't read before. In our 947 test files only one, made for divided walls, changes: 12 risers become 8.
+  - **Not covered:** a wall that a hole or groove cuts into strips that don't touch; and parts that stand askew in a file with 5 decimals or fewer. There the faces of a wall no longer lie in one plane closely enough, and with 6 decimals that can happen too. They are read as before.
+
+- **A step's position in the dimension plan is exact (For #714).** It was rounded to 0.001 mm where a step is located by its wall, so a planned dimension could be off by up to 0.0001 mm. Three of the 13,633 in our 947 test files move.
+
 - **A square notch cut in from an edge is found also if it is shorter than wide (For #970).** Cut down from a face and open to one side, along the part's main directions, it was a slot only if it was at least as long as it is wide, one way or the other. A shorter one mostly gave step levels and no cut, so a drawing couldn't size or place it.
   - **Also found now:** such a notch of any length that opens in a face lying further in than the part's outermost one, such as in the floor of a step. The blind slot rule only takes one in the outermost face.
   - **What you get:** one record in `edge_open_prismatic_recesses`, and one in `section_recesses`. Such a notch is open on two sides. Where it can be read from both it is given with the smaller depth. Where the two depths are within 0.005 mm of each other, it is given as open in the larger face. A notch that was a `rectangular_blind_slots` or `pockets` record before still is, and nothing is added.

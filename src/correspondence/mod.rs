@@ -997,7 +997,8 @@ struct Run {
 /// *run*, made with the regions of faces apart (*apart*: the old prints so), with its faces as
 /// the file has them. A face of the file gets the new one that it shares most area with, by the
 /// regions matched between them, largest first, and each new face goes to one old face only;
-/// where areas are equal the lower numbers go first. A face none of whose regions is matched is
+/// where two areas are the same to the last digit the lower numbers go first, and where they differ
+/// only by rounding, that difference decides. A face none of whose regions is matched is
 /// ambiguous where one of them is, else orphaned. Everything else stays the run's, so that the
 /// whole answer rests on one motion.
 fn of_file_faces(
