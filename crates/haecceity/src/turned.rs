@@ -44,7 +44,13 @@ const CLEAR: f64 = 0.01;
 const OFF: f64 = 0.1;
 /// A sample that lies this many times further off the surface than the middle one is looked for again.
 const STRAYS: f64 = 3.0;
-/// Nearer to the axis than this many times the samples' distance from the surface, an angle is noise.
+/// Nearer to the axis than this many times the distance that nine in ten samples keep from the surface, an
+/// angle is noise, and a ring no wider is a point on the axis. Measured on 1,600 made-up files: where a
+/// file's decimals show in its samples, true points reach 8 times it. Real rims and necks begin at 17
+/// times with 4 decimals and at 180 with 5 or more, but for a few small caps whose samples are found
+/// badly. With 3 and with 30 the answers are the same but for one place in 250,000. Where no rounding
+/// shows, as on a face whose only edge is its own profile, a seam that ends at the axis tells. A rim
+/// within the noise isn't closed: the outline is read.
 const NOISE: f64 = 10.0;
 /// A step that turns further than this round the axis, as a share of the turn, is followed on its
 /// edge's curve, in at most so many steps.
