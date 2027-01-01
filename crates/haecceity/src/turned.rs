@@ -14,7 +14,8 @@
 //!    samples don't show. Then the face tells, for a face ends at such a place only where an edge of it gets
 //!    there:
 //!    - its edges, seam or not, run on at both sides of the ring: the surface goes on through it;
-//!    - on one side none does, and the seam turns back at the ring, or a rim lies on it: the face ends there;
+//!    - on one side none does, and the seam turns back at the ring, to within the noise or [`TOUCH`], or a
+//!      rim lies on it: the face ends there;
 //!    - on one side none does, and none gets there: nothing tells, and the outline is read. So it is in a
 //!      face with a point of its axis inside, which needs no seam. An edge it uses twice can be a mere
 //!      bridge from a window to a rim, and a bridge never turns back on itself.
@@ -32,7 +33,7 @@
 //!    again. If that fails, one of a seam is left out; for one of an edge used once the outline is read.
 //!    Where a piece of a seam was left out, a part that seems to have neither seam nor edge, or a neck that
 //!    none seems to pass, tells nothing, and the outline is read: an absence counts only if everything was
-//!    looked at.
+//!    looked at. That is so only where the piece can have been: between its neighbours on the edge.
 //! 9. Places of a seam within [`CLEAR`] of an edge used once or of the axis are left out.
 //! 10. Within the noise of the axis the angle tells nothing: an edge runs straight in and straight out.
 //!     Close beside the axis an edge is followed on its own curve. Further off than the noise, a rim round the axis bounds the face however small it is. If an edge lies in the
@@ -41,7 +42,7 @@
 //! Only for what a face holds and how far it goes ([`Part::held_domain`]). [`Part::domain`], its area,
 //! outline and mesh keep the outline's reading.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::brep::Part;
 use super::geom::{self, Surface, V3};
@@ -88,6 +89,8 @@ type Step = (usize, bool, [(P, V3); 2]);
 pub(crate) struct TurnedFace {
     /// Whether the turn is the surface's second parameter.
     swap: bool,
+    /// Where the turn begins, and how long it is.
+    from: f64,
     turn: f64,
     /// The length of a profile that closes on itself, else infinite.
     round: f64,
@@ -162,6 +165,36 @@ impl TurnedFace {
         } else {
             (turn, span)
         }
+    }
+
+    /// What bounds the region, in the surface's own parameters: the edges used once, on every turn that can
+    /// reach into it, and the lines where the surface falls apart.
+    pub(crate) fn bounds(&self) -> Vec<[P; 2]> {
+        let own = |p: P| if self.swap { (p.1, p.0) } else { p };
+        let turns = [-self.turn, 0.0, self.turn];
+        let rounds = if self.round.is_finite() {
+            vec![-self.round, 0.0, self.round]
+        } else {
+            vec![0.0]
+        };
+        let copies = self.edges.iter().flat_map(|&(a, b)| {
+            turns
+                .iter()
+                .flat_map(move |t| [(a, b, *t)])
+                .collect::<Vec<_>>()
+        });
+        let mut out: Vec<[P; 2]> = copies
+            .flat_map(|(a, b, t)| {
+                let at = move |p: P, r: f64| (p.0 + t, p.1 + r);
+                rounds
+                    .iter()
+                    .map(move |&r| [own(at(a, r)), own(at(b, r))])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let line = |&pole: &f64| [own((self.from, pole)), own((self.from + self.turn, pole))];
+        out.extend(self.poles.iter().map(line));
+        out
     }
 
     /// The part of the surface that the profile's parameter lies in.
@@ -301,6 +334,8 @@ impl Part {
         };
         // Every step of the outline between two samples of one edge.
         let mut steps: Vec<Step> = Vec::new();
+        // Which samples of the edge they lie between.
+        let mut which: Vec<[usize; 2]> = Vec::new();
         let mut seen: HashMap<(usize, usize), usize> = HashMap::new();
         for (lp, uv) in f.loops.iter().zip(self.uv_loops(face)?) {
             for (points, sources) in uv.points.windows(2).zip(uv.sources.windows(2)) {
@@ -315,6 +350,7 @@ impl Part {
                 let ends = [(read(points[0]), samples[i]), (read(points[1]), samples[j])];
                 *seen.entry((e, i.min(j))).or_insert(0) += 1;
                 steps.push((e, uses(e) > 1, ends));
+                which.push([i, j]);
             }
         }
         let middle = |pole: f64| {
@@ -323,9 +359,9 @@ impl Part {
         };
         let axis_points: Vec<V3> = poles.iter().map(|&pole| middle(pole)).collect();
         let beside_axis = |x: V3| axis_points.iter().any(|&axis| geom::dist(axis, x) <= touch);
-        // What isn't there tells something only if everything was looked at: whether a piece of a seam
-        // was left out, but for right beside the axis. Of an edge used once none may be.
-        let mut left_out = false;
+        // What isn't there tells something only if everything was looked at: the pieces of seams that
+        // were left out, but for right beside the axis. Of an edge used once none may be.
+        let mut left_out: Vec<(usize, usize)> = Vec::new();
         for e in self.face_edges(face) {
             for (i, ends) in self.edges[e].samples.windows(2).enumerate() {
                 let here = seen.get(&(e, i)).copied().unwrap_or(0);
@@ -333,7 +369,7 @@ impl Part {
                     if uses(e) == 1 {
                         return None;
                     }
-                    left_out = true;
+                    left_out.push((e, i));
                 }
             }
         }
@@ -349,7 +385,9 @@ impl Part {
         }
         let half = strays.len() / 2;
         let usual = *strays.select_nth_unstable_by(half, f64::total_cmp).1;
-        let usual = (STRAYS * usual.max(geom::COORD_FLOOR)).min(OFF * touch);
+        let usual = (STRAYS * usual.max(geom::COORD_FLOOR)).min(touch);
+        // A file of few decimals has all its samples further off than that share of what counts as touching.
+        let far = usual.max(OFF * touch);
         // A sample can be found at the wrong end of the turn, or, close to where the profile meets the
         // axis, on the part across it or at the axis itself. It lies off the surface there.
         let length = ends.1 - ends.0;
@@ -381,15 +419,24 @@ impl Part {
         let mut read_steps: Vec<Step> = Vec::new();
         // The place of the sample before, if it was found: the next one lies near it.
         let mut before: Option<(usize, P)> = None;
-        for (e, seam, [(a, x), (b, y)]) in steps {
+        // Where along the profile each sample of a seam was found.
+        let mut placed: HashMap<(usize, usize), f64> = HashMap::new();
+        for ((e, seam, [(a, x), (b, y)]), [i, j]) in steps.into_iter().zip(which) {
             let found = |p: P, x: V3| (off(p, x) <= usual).then_some(p);
             let a = settled(a, x, before.filter(|b| b.0 == e).map(|b| b.1));
             let b = settled(b, y, found(a, x));
             before = found(b, y).map(|b| (e, b));
             let stray = off(a, x).max(off(b, y));
-            if stray > OFF * touch {
+            if seam {
+                let ends = [(i, a, x), (j, b, y)];
+                let ends = ends.into_iter().filter(|&(_, p, x)| off(p, x) <= far);
+                placed.extend(ends.map(|(k, p, _)| ((e, k), p.1)));
+            }
+            if stray > far {
                 if seam {
-                    left_out |= !(beside_axis(x) && beside_axis(y));
+                    if !(beside_axis(x) && beside_axis(y)) {
+                        left_out.push((e, i.min(j)));
+                    }
                     continue;
                 }
                 return None;
@@ -425,6 +472,24 @@ impl Part {
                 past
             }
         };
+        // Where a piece left out may have been: in the stretches of the samples placed before and after it,
+        // and between those. With none on one side it may have been anywhere.
+        let gaps: Vec<Option<[f64; 2]>> = (left_out.iter())
+            .map(|&(e, i)| {
+                let at = |k: usize| placed.get(&(e, k)).copied();
+                let before = (0..=i).rev().find_map(at)?;
+                let after = (i + 1..self.edges[e].samples.len()).find_map(at)?;
+                Some([before, after])
+            })
+            .collect();
+        let hidden = |stretch: usize, necks: &[f64]| {
+            gaps.iter().any(|gap| {
+                gap.is_none_or(|ends| {
+                    let [a, b] = ends.map(|p| between(p, necks));
+                    a != b && (round.is_finite() || (a.min(b)..=a.max(b)).contains(&stretch))
+                })
+            })
+        };
         // Where the loop turns back on the edge it came by: the face closes to a point there.
         let turns_back: Vec<V3> = (f.loops.iter())
             .flat_map(|lp| {
@@ -438,16 +503,26 @@ impl Part {
                     })
             })
             .collect();
+        // Real seams end there but for the file's rounding, which its samples don't always show. An edge
+        // that turns back further off is a slit, and tells nothing of the neck.
+        let rounding = noise.max(TOUCH);
         let gets_there = |neck: f64| {
             turns_back.iter().any(|&end| {
-                let seams = read_steps.iter().filter(|s| s.1).flat_map(|s| s.2);
-                let last = seams
-                    .min_by(|(_, x), (_, y)| geom::dist(*x, end).total_cmp(&geom::dist(*y, end)));
-                last.is_some_and(|(p, _)| apart(p.1, neck) <= CLEAR * length)
-            }) || read_steps.iter().any(|&(e, seam, _)| {
-                let own = || read_steps.iter().filter(|s| s.0 == e).flat_map(|s| s.2);
-                !seam && own().all(|(p, x)| on_ring(p, x, neck))
-            })
+                let ring = (0..8).map(|k| point((from + turn * f64::from(k) / 8.0, neck)));
+                let mut near = ring.chain([middle(neck)]);
+                near.any(|x| geom::dist(x, end) <= rounding)
+            }) || {
+                // A rim goes all the way round. A window can have a piece of the ring for an edge.
+                let once = || read_steps.iter().filter(|s| !s.1);
+                let strays = once().filter(|s| s.2.iter().any(|&(p, x)| !on_ring(p, x, neck)));
+                let off: HashSet<usize> = strays.map(|s| s.0).collect();
+                let rims = once().filter(|s| !off.contains(&s.0));
+                let gone = rims.map(|&(_, _, [(a, _), (b, _)])| {
+                    let part = (b.0 - a.0) / turn;
+                    (part - part.round()).abs()
+                });
+                gone.sum::<f64>() > 1.0 - CLEAR
+            }
         };
         // A ring wider than the noise can be a real neck or rounding still. The surface goes on
         // through it if the face's edges, seam or not, run on at both sides of it. If on one side none
@@ -477,13 +552,17 @@ impl Part {
                     })
                 })
             };
-            let through = sides.into_iter().all(goes_on);
+            let on = sides.map(goes_on);
+            let through = on == [true, true];
             // At an end of the profile, which the lowest place is found beside, there is nothing beyond.
             let end = [ends.0, ends.1]
                 .into_iter()
                 .any(|end| (neck - end).abs() <= CLEAR * length);
             let inside = round.is_finite() || !end;
-            untold |= !through && (left_out || inside && !gets_there(neck));
+            // With nothing on either side it is a neck the face is nowhere near.
+            let asked = inside && on != [false, false];
+            let hides = |side: usize| !goes_on(side) && hidden(side, &necks);
+            untold |= !through && (sides.into_iter().any(hides) || asked && !gets_there(neck));
             2.0 * ring <= noise || !through
         });
         if untold {
@@ -504,6 +583,7 @@ impl Part {
         };
         let mut out = TurnedFace {
             swap,
+            from,
             turn,
             round,
             poles: poles.clone(),
@@ -534,7 +614,7 @@ impl Part {
                     let swing = way(a.0.0, b.0.0, turn);
                     let guess = (a.0.0 + 0.5 * swing, 0.5 * (a.0.1 + b.0.1));
                     let p = settled(guess, x, Some(a.0));
-                    if off(p, x) <= OFF * touch {
+                    if off(p, x) <= far {
                         ahead.push((middle, (p, x)));
                         continue;
                     }
@@ -612,7 +692,7 @@ impl Part {
                     out.part(0.5 * (a.1 + b.1)) == part && !(on_neck(a) && on_neck(b))
                 });
                 // Nor if a seam runs here, but too near the edges, or if a piece of one was left out.
-                if bounded || left_out || crowded.contains(&part) {
+                if bounded || hidden(part, &poles) || crowded.contains(&part) {
                     return None;
                 }
                 continue;

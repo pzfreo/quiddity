@@ -789,3 +789,8 @@ the drilled lens has a hole through its seam. `bored_ball_six_decimals.step` is 
 bore of 0.46 mm along its axis. `ball_with_a_tiny_flat.step` is a ball of 0.1 mm with a flat of 0.0043 mm at its pole.
 `dropper_with_a_slim_tube.step` is a bulb of 1,200 mm with a long slim tube, `window_bridged_to_a_rim.step.gz` a
 turned face of two lobes, one edge of which joins a window to the rim and is used both ways.
+`lip_past_a_neck.step` is a profile that turns back at a neck of 0.006 mm and ends in a lip just past it.
+`slit_short_of_a_neck.step.gz` and `window_on_a_neck.step` are faces of two lobes with a rim in the lower
+one and no seam: an edge runs into the first and back to within 0.01 mm of the neck, and the second has a
+window with a piece of the neck's ring for an edge.
+`two_lobes_in_three_decimals.step` is a whole face of two lobes and its seam, 0.2 mm in size, written with three decimals.

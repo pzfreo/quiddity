@@ -285,7 +285,7 @@ pub(super) fn reach(
 ) -> Option<Option<Bounds>> {
     let surface = &part.faces[face].surface;
     let domain = part.classification_domain(face)?;
-    let (loops, (u0, u1, v0, v1)) = (part.uv_loops(face)?, part.uv_bounds(face)?);
+    let (segments, (u0, u1, v0, v1)) = (part.held_outline(face)?, part.held_bounds(face)?);
     // What is searched must hold the whole face: where the two disagree, the range that is wider.
     let wider = |own: Span, all: Span| {
         if all.1 - all.0 > own.1 - own.0 {
@@ -296,15 +296,6 @@ pub(super) fn reach(
     };
     let (u0, u1) = wider((u0, u1), domain.u_range());
     let (v0, v1) = wider((v0, v1), domain.v_range());
-    let mut segments: Vec<Segment> = Vec::new();
-    for lp in loops {
-        segments.extend(lp.points.windows(2).map(|w| [w[0], w[1]]));
-        if let (Some(&a), Some(&b)) = (lp.points.last(), lp.points.first())
-            && a != b
-        {
-            segments.push([a, b]);
-        }
-    }
     let boundary = boundary_slack(part, face);
     let all: Vec<u32> = (0..segments.len() as u32).collect();
     let separated = |range: &dyn Fn(V3) -> (f64, f64), n: Option<V3>| hull.misses(range, n, inset);

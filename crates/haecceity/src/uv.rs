@@ -666,6 +666,24 @@ impl Part {
         Some((u0, u1, v0, v1))
     }
 
+    /// What bounds the region of [`Self::classification_domain`], from the same reading: each step of the
+    /// outline, closed, or what its own seam leaves a turned face.
+    pub(crate) fn held_outline(&self, face: usize) -> Option<Vec<[(f64, f64); 2]>> {
+        if let Some(turned) = self.held_domain(face).and_then(|d| d.turned.as_ref()) {
+            return Some(turned.bounds());
+        }
+        let mut out = Vec::new();
+        for lp in self.uv_loops(face)? {
+            out.extend(lp.points.windows(2).map(|w| [w[0], w[1]]));
+            if let (Some(&a), Some(&b)) = (lp.points.last(), lp.points.first())
+                && a != b
+            {
+                out.push([a, b]);
+            }
+        }
+        Some(out)
+    }
+
     /// Whether [`Self::held_domain`] is a turned face's own region, told by its seam.
     pub(crate) fn read_from_seam(&self, face: usize) -> bool {
         self.held_domain(face).is_some_and(|d| d.turned.is_some())

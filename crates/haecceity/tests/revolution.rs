@@ -1600,7 +1600,9 @@ fn a_turned_faces_cloud_covers_its_own_range() {
 /// What a seam must not be believed for. A bulb of 1,200 mm with a slim tube behind it is near its axis
 /// all along the tube, but comes to it nowhere there. And a face of two lobes with a rim in the lower one
 /// has its axis inside at the top and needs no seam: the edge it uses twice only joins a window to the
-/// rim, and its upper lobe has no edge at all.
+/// rim, and its upper lobe has no edge at all. So it is with a slit that ends 0.01 mm short of the neck, and
+/// with a window that has a piece of the neck's ring for an edge. In a file of three decimals the whole seam
+/// lies off the surface, and is there all the same.
 #[test]
 fn a_slim_part_and_a_bridged_window_stay_whole() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -1619,6 +1621,30 @@ fn a_slim_part_and_a_bridged_window_stay_whole() {
                 [2.2194, 0.7318, -0.9922],
                 [1.7303, 1.3812, -0.2831],
                 [1.3422, 0.6355, -0.555],
+            ],
+        ),
+        (
+            "slit_short_of_a_neck.step.gz",
+            [
+                [1.4136, 2.6176, -3.0179],
+                [1.9008, 2.9628, -2.5605],
+                [0.9838, 3.0503, -2.5455],
+            ],
+        ),
+        (
+            "window_on_a_neck.step",
+            [
+                [0.3573, -2.6506, -2.5405],
+                [0.1044, -2.2638, -2.0181],
+                [0.3644, -2.1524, -2.2091],
+            ],
+        ),
+        (
+            "two_lobes_in_three_decimals.step",
+            [
+                [-0.662, 0.1178, -1.1027],
+                [-0.1829, 0.0916, -0.561],
+                [-0.3785, 0.2978, -0.604],
             ],
         ),
     ] {
@@ -1640,5 +1666,25 @@ fn a_whole_turned_face_is_boxed_whole() {
     for (i, right) in [2.2584, 1.6128, 4.0349].into_iter().enumerate() {
         let side = bounds.max[i] - bounds.min[i];
         assert!((side - right).abs() < 1e-4, "{side}, not {right}");
+    }
+}
+
+/// A profile that turns back at a neck and ends in a lip just past it: started from the best place of its
+/// seam's region alone, the search for the box's lowest x ended at the lip, 0.0095 mm short.
+#[test]
+fn a_box_starts_from_the_outlines_places_too() {
+    let file = "tests/fixtures/lip_past_a_neck.step";
+    let part = haecceity::read_step_file(Path::new(file)).unwrap();
+    let bounds = part.face_bounds(0);
+    for (i, (low, high)) in [
+        (-4.637_555, -2.625_815),
+        (0.437_537, 2.688_545),
+        (0.230_372, 2.479_877),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!((bounds.min[i] - low).abs() < 1e-4, "{:?}", bounds.min);
+        assert!((bounds.max[i] - high).abs() < 1e-4, "{:?}", bounds.max);
     }
 }
