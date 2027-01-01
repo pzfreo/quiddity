@@ -8,11 +8,11 @@
 //!
 //! The rules:
 //! 1. Only a turned spline face with an edge used both ways. Any other keeps its outline's reading.
-//! 2. Where the profile meets its axis the surface falls apart into parts. A file's few decimals leave a
-//!    small ring there instead of a point, so it is looked for wherever the profile comes near
-//!    ([`TOUCH`], [`TOUCH_SHARE`]). It is a point if the ring is no wider than the file's own noise
-//!    ([`NOISE`]), measured by how far the edges' samples lie off the surface, or if a seam ends there
-//!    and no edge used once is near. Any other ring is a real neck: the surface goes on through it.
+//! 2. Where the profile comes near its axis ([`TOUCH`], [`TOUCH_SHARE`]) the surface can fall apart into
+//!    parts. It does if the ring left there is no wider than the file's own noise ([`NOISE`]), measured by
+//!    how far the edges' samples lie off the surface. A wider one can be a real neck, or rounding that the
+//!    samples don't show. Then the face tells: it goes on through the ring only if its edges, seam or not,
+//!    run on at both sides of it.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
 //! 4. From there the edges used once are counted: past an odd number of them a point is off the face.
 //! 5. A part with neither seam nor edge isn't of the face.
@@ -355,45 +355,47 @@ impl Part {
         let most = offs.len() * 9 / 10;
         let most = *offs.select_nth_unstable_by(most, f64::total_cmp).1;
         let noise = (NOISE * most.max(geom::COORD_FLOOR)).min(touch);
-        // A ring wider than that is a neck, and the surface goes on through it, unless a seam ends
-        // there with no edge used once as near: the face closes to a point then, however wide the ring.
         let middle = |pole: f64| {
             let across = [from, from + 0.5 * turn].map(|t| point((t, pole)));
             geom::scale(geom::add(across[0], across[1]), 0.5)
         };
-        let seam_ends: Vec<V3> = (self.face_edges(face).into_iter())
-            .filter(|&e| uses(e) > 1)
-            .flat_map(|e| [self.edges[e].start, self.edges[e].end])
-            .collect();
-        let mut zones: Vec<(V3, f64)> = Vec::new();
-        poles.retain(|&pole| {
-            let axis = middle(pole);
-            let nearest = |points: &mut dyn Iterator<Item = V3>| {
-                points.fold(f64::INFINITY, |d, x| d.min(geom::dist(axis, x)))
-            };
-            let once = read_steps.iter().filter(|s| !s.1).flat_map(|s| s.2);
-            let once = nearest(&mut once.map(|(_, x)| x));
-            let end = nearest(&mut seam_ends.iter().copied());
-            let ring = (0..8)
-                .map(|k| geom::dist(axis, point((from + turn * f64::from(k) / 8.0, pole))))
-                .fold(0.0, f64::max);
-            let closes = 2.0 * ring.max(end);
-            let zone = if 2.0 * ring <= noise {
-                noise
-            } else if end <= touch && 2.0 * closes <= once {
-                closes.max(noise)
+        // Between two such places, whether an edge of the face runs there at all.
+        let between = |p: f64, necks: &[f64]| {
+            let past = necks.iter().filter(|&&neck| neck < p).count();
+            if round.is_finite() {
+                past % necks.len()
             } else {
-                return false;
+                past
+            }
+        };
+        // A ring wider than the noise can be a real neck or rounding still. The surface goes on
+        // through it only if the face does: if on either side of it no edge of the face runs on, seam
+        // or not, the face ends there, for a full turn needs its seam. That takes no length.
+        let necks = poles.clone();
+        poles.retain(|&neck| {
+            let axis = middle(neck);
+            let ring = (0..8)
+                .map(|k| geom::dist(axis, point((from + turn * f64::from(k) / 8.0, neck))))
+                .fold(0.0, f64::max);
+            let place = necks.iter().position(|&n| n == neck).unwrap_or(0);
+            let sides = [
+                place,
+                (place + 1) % (necks.len() + usize::from(round.is_infinite())),
+            ];
+            let goes_on = |side: usize| {
+                let mut ends = read_steps.iter().flat_map(|s| s.2);
+                ends.any(|(p, x)| {
+                    between(p.1, &necks) == side && geom::dist(axis, x) > 4.0 * ring + noise
+                })
             };
-            zones.push((axis, zone));
-            true
+            2.0 * ring <= noise || !sides.into_iter().all(goes_on)
         });
         if poles.is_empty() {
             return None;
         }
         let at_pole = |p: P, x: V3| {
-            poles.iter().zip(&zones).any(|(&pole, &(axis, zone))| {
-                geom::dist(axis, x) <= zone && (p.1 - pole).abs() < 0.1 * length
+            poles.iter().any(|&pole| {
+                geom::dist(middle(pole), x) <= noise && (p.1 - pole).abs() < 0.1 * length
             })
         };
         let count = if round.is_finite() {
