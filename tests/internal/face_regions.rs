@@ -102,9 +102,7 @@ const UNSEEN: &[&str] = &[
 /// Families that no fixture here gives after its coplanar faces were joined.
 const UNSEEN_JOINED: &[&str] = &[
     "helical_springs",
-    "cylindrical_profiles",
     "internal_bevels",
-    "paired_ramp_steps",
     "oblique_through_steps",
     "polygonal_oblique_through_steps",
     "circular_blind_steps",
