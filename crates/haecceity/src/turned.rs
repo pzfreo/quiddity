@@ -11,10 +11,16 @@
 //! 2. Where the profile comes near its axis ([`TOUCH`], [`TOUCH_SHARE`]) the surface can fall apart into
 //!    parts. It does if the ring left there is no wider than the file's own noise ([`NOISE`]), measured by
 //!    how far the edges' samples lie off the surface. A wider one can be a real neck, or rounding that the
-//!    samples don't show. Then the face tells: one that goes all the way round can't pass a neck without an
-//!    edge of its own going on beyond it. So the surface goes on through the ring only if edges, seam or
-//!    not, run on at both sides of it. For a seam that is by [`CLEAR`] at least: nearer to the ring the two
-//!    sides can lie on each other, and a place be found on either. An edge used once has to be off it.
+//!    samples don't show. Then the face tells, for a face ends at such a place only where an edge of it gets
+//!    there:
+//!    - its edges, seam or not, run on at both sides of the ring: the surface goes on through it;
+//!    - on one side none does, and the seam turns back at the ring, or a rim lies on it: the face ends there;
+//!    - on one side none does, and none gets there: nothing tells, and the outline is read. So it is in a
+//!      face with a point of its axis inside, which needs no seam. An edge it uses twice can be a mere
+//!      bridge from a window to a rim, and a bridge never turns back on itself.
+//!
+//!    That a seam runs on counts from [`CLEAR`] on: nearer to the ring the two sides can lie on each other,
+//!    and a place be found on either. An edge used once has to be off the ring.
 //!    If a file cuts the seam short at such a neck though the face goes on, only the part with the seam is
 //!    held. But for the neck's width that is the file of that part alone, and the outline holds nothing.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
@@ -390,10 +396,35 @@ impl Part {
                 past
             }
         };
+        // Where the loop turns back on the edge it came by: the face closes to a point there.
+        let turns_back: Vec<V3> = (f.loops.iter())
+            .flat_map(|lp| {
+                let next = lp.edges.iter().cycle().skip(1);
+                let pairs = lp.edges.iter().zip(next);
+                pairs
+                    .filter(|(a, b)| a.0 == b.0 && a.1 != b.1)
+                    .map(|(&(e, way), _)| {
+                        let edge = &self.edges[e];
+                        if way { edge.end } else { edge.start }
+                    })
+            })
+            .collect();
+        let gets_there = |neck: f64| {
+            turns_back.iter().any(|&end| {
+                let seams = read_steps.iter().filter(|s| s.1).flat_map(|s| s.2);
+                let last = seams
+                    .min_by(|(_, x), (_, y)| geom::dist(*x, end).total_cmp(&geom::dist(*y, end)));
+                last.is_some_and(|(p, _)| apart(p.1, neck) <= CLEAR * length)
+            }) || read_steps.iter().any(|&(e, seam, _)| {
+                let own = || read_steps.iter().filter(|s| s.0 == e).flat_map(|s| s.2);
+                !seam && own().all(|(p, x)| on_ring(p, x, neck))
+            })
+        };
         // A ring wider than the noise can be a real neck or rounding still. The surface goes on
-        // through it only if the face does: if on either side of it no edge of the face runs on, seam
-        // or not, the face ends there, for a full turn needs its seam. That takes no length.
+        // through it if the face's edges, seam or not, run on at both sides of it. If on one side none
+        // does, the face ends there, provided an edge of it gets there. If none does, nothing tells.
         let necks = poles.clone();
+        let mut untold = false;
         poles.retain(|&neck| {
             let axis = middle(neck);
             let ring = (0..8)
@@ -417,8 +448,15 @@ impl Part {
                     })
                 })
             };
-            2.0 * ring <= noise || !sides.into_iter().all(goes_on)
+            let through = sides.into_iter().all(goes_on);
+            // At an end of the profile there is nothing beyond.
+            let inside = round.is_finite() || (neck > ends.0 && neck < ends.1);
+            untold |= !through && inside && !gets_there(neck);
+            2.0 * ring <= noise || !through
         });
+        if untold {
+            return None;
+        }
         if poles.is_empty() {
             return None;
         }
