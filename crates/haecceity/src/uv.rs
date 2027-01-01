@@ -658,13 +658,17 @@ impl Part {
     /// The ranges to look for the region of [`Self::held_domain`] in: a turned face's own where its
     /// seam tells the region. [`Self::uv_bounds`] come from the outline, and can miss such a face.
     pub(crate) fn held_bounds(&self, face: usize) -> Option<(f64, f64, f64, f64)> {
-        match self.held_domain(face) {
-            Some(domain) if domain.turned.is_some() => {
-                let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
-                Some((u0, u1, v0, v1))
-            }
-            _ => self.uv_bounds(face),
+        if !self.read_from_seam(face) {
+            return self.uv_bounds(face);
         }
+        let domain = self.held_domain(face)?;
+        let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
+        Some((u0, u1, v0, v1))
+    }
+
+    /// Whether [`Self::held_domain`] is a turned face's own region, told by its seam.
+    pub(crate) fn read_from_seam(&self, face: usize) -> bool {
+        self.held_domain(face).is_some_and(|d| d.turned.is_some())
     }
 
     /// The region of a ball's, cone's or torus's face whose boundary passes beside a pole or apex,

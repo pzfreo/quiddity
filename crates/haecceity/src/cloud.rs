@@ -11,6 +11,7 @@ use super::geom::{self, Bounds, Curve, Surface, V3};
 use super::mass::across_seam;
 use super::nurbs::{self, Bezier};
 use super::sampling::rational_pieces;
+use super::uv::FaceDomain;
 
 /// The angle between neighbouring samples' directions, as `tessellate`'s angular tolerance.
 const ANGULAR_DEFLECTION: f64 = 0.1;
@@ -87,8 +88,9 @@ pub struct FaceProbe<'a> {
     edge_tree: KdTree,
     /// Each edge's curve in pieces, each with a box that holds it.
     edges: Vec<(usize, Vec<(Bounds, Bezier)>)>,
-    grid_tree: KdTree,
-    grid_at: Vec<(f64, f64)>,
+    /// The grid samples, with their surface parameters. A turned face read from its seam has two
+    /// grids: where a search ends hangs on its start, so the outline's reading gives starts too.
+    grids: Vec<(KdTree, Vec<(f64, f64)>)>,
 }
 
 impl<'a> FaceProbe<'a> {
@@ -106,30 +108,34 @@ impl<'a> FaceProbe<'a> {
             edges.push((e, pieces.into_iter().map(|b| (hull(&b), b)).collect()));
         }
         let edge_tree = KdTree::new(&points);
-        let (mut points, mut grid_at) = (Vec::new(), Vec::new());
         let f = &part.faces[face];
-        if let (Some((u0, u1, v0, v1)), Some(domain)) =
-            (part.held_bounds(face), part.held_domain(face))
-        {
-            let n = 48;
-            for i in 0..=n {
-                for j in 0..=n {
-                    let u = u0 + (u1 - u0) * i as f64 / n as f64;
-                    let v = v0 + (v1 - v0) * j as f64 / n as f64;
-                    if domain.contains(u, v) {
-                        points.push(f.surface.value(u, v));
-                        grid_at.push((u, v));
+        let grid = |bounds: Option<(f64, f64, f64, f64)>, domain: Option<&FaceDomain>| {
+            let (mut points, mut grid_at) = (Vec::new(), Vec::new());
+            if let (Some((u0, u1, v0, v1)), Some(domain)) = (bounds, domain) {
+                let n = 48;
+                for i in 0..=n {
+                    for j in 0..=n {
+                        let u = u0 + (u1 - u0) * i as f64 / n as f64;
+                        let v = v0 + (v1 - v0) * j as f64 / n as f64;
+                        if domain.contains(u, v) {
+                            points.push(f.surface.value(u, v));
+                            grid_at.push((u, v));
+                        }
                     }
                 }
             }
+            (KdTree::new(&points), grid_at)
+        };
+        let mut grids = vec![grid(part.held_bounds(face), part.held_domain(face))];
+        if part.read_from_seam(face) {
+            grids.push(grid(part.uv_bounds(face), part.domain(face)));
         }
         FaceProbe {
             part,
             face,
             edge_tree,
             edges,
-            grid_tree: KdTree::new(&points),
-            grid_at,
+            grids,
         }
     }
 
@@ -140,17 +146,26 @@ impl<'a> FaceProbe<'a> {
     /// has several feet, the distance can be to another than the nearest, and so too large.
     pub fn distance(&self, q: V3) -> f64 {
         let surface = &self.part.faces[self.face].surface;
-        let hint = (!self.grid_at.is_empty()).then(|| self.grid_at[self.grid_tree.nearest(q).0]);
+        let mut hints: Vec<Option<(f64, f64)>> = self
+            .grids
+            .iter()
+            .map(|(tree, at)| (!at.is_empty()).then(|| at[tree.nearest(q).0]))
+            .collect();
+        hints.dedup();
         // A search that ends where a closed surface's parameters do goes on from their other end,
         // once for each parameter that closes (#994).
-        let feet = std::iter::successors(surface.parameters(q, hint), |&foot| {
-            let spans = self.part.face_closed_spans(self.face);
-            let other = across_seam(surface.chart()?.domain(), spans, foot)?;
-            surface.parameters(q, Some(other))
-        });
-        let domain = self.part.held_domain(self.face);
-        let on_surface = feet
+        let feet = |hint| {
+            std::iter::successors(surface.parameters(q, hint), |&foot| {
+                let spans = self.part.face_closed_spans(self.face);
+                let other = across_seam(surface.chart()?.domain(), spans, foot)?;
+                surface.parameters(q, Some(other))
+            })
             .take(3)
+        };
+        let domain = self.part.held_domain(self.face);
+        let on_surface = hints
+            .into_iter()
+            .flat_map(feet)
             .filter(|&(u, v)| domain.is_some_and(|domain| domain.contains(u, v)))
             .map(|(u, v)| geom::dist(q, surface.value(u, v)))
             .min_by(f64::total_cmp);
