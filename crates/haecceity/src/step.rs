@@ -250,12 +250,17 @@ impl Reader<'_> {
 
     /// The point in place, or `None` when a coordinate is too large to calculate with.
     fn point(&self, r: &m::CartesianPointRef) -> Option<V3> {
+        self.any_point(r).filter(geom::usable_point)
+    }
+
+    /// The point in place, however large: for a caller that says what is wrong with it.
+    fn any_point(&self, r: &m::CartesianPointRef) -> Option<V3> {
         let m::CartesianPointRef::CartesianPoint(i) = r else {
             return None;
         };
         let c = &self.model.get(m::CartesianPointId(i.0))?.coordinates;
         let get = |k: usize| c.get(k).copied().unwrap_or(0.0) * self.to_mm;
-        Some(self.place_point([get(0), get(1), get(2)])).filter(geom::usable_point)
+        Some(self.place_point([get(0), get(1), get(2)]))
     }
 
     fn direction(&self, r: &m::DirectionRef) -> Option<V3> {
@@ -915,7 +920,7 @@ impl Reader<'_> {
         else {
             return None;
         };
-        self.point(&m::CartesianPointRef::CartesianPoint(*c))
+        self.any_point(&m::CartesianPointRef::CartesianPoint(*c))
     }
 
     /// The pcurves the file gives for this face's edges, by edge index, in the surface's
@@ -1190,7 +1195,7 @@ impl Reader<'_> {
         let basis = face.surface().basis_surface()?;
         let surface = match basis.kind() {
             SurfaceKind::LinearExtrusion(s) => self.ellipse_extrusion(heights?, s, d)?,
-            SurfaceKind::Revolution(s) if !self.sound_splines(&s.swept_curve) => return None,
+            SurfaceKind::Revolution(s) if !self.sound_profile(&s.swept_curve) => return None,
             SurfaceKind::Revolution(_)
             | SurfaceKind::BSplineWithKnots(_)
             | SurfaceKind::Bezier(_)
@@ -1611,7 +1616,17 @@ impl Reader<'_> {
         let nurbs = match face.surface().kind() {
             SurfaceKind::Revolution(m::SurfaceOfRevolution { swept_curve, .. })
             | SurfaceKind::LinearExtrusion(m::SurfaceOfLinearExtrusion { swept_curve, .. })
-                if !self.sound_splines(swept_curve) =>
+                if !self.sound_profile(swept_curve) =>
+            {
+                None
+            }
+            SurfaceKind::Revolution(m::SurfaceOfRevolution {
+                axis_position: m::Axis1PlacementRef::Axis1Placement(i),
+                ..
+            }) if self
+                .model
+                .get(m::Axis1PlacementId(i.0))
+                .is_some_and(|axis| self.point(&axis.location).is_none()) =>
             {
                 None
             }
@@ -1825,7 +1840,7 @@ impl Reader<'_> {
                     return None;
                 };
                 let frame = self.frame3(*p)?;
-                let (major, minor) = (self.size(h.semi_axis)?, self.size(h.semi_imag_axis)?);
+                let (major, minor) = (h.semi_axis * self.to_mm, h.semi_imag_axis * self.to_mm);
                 (major > 0.0 && minor > 0.0).then_some(geom::Conic::Hyperbola(geom::Hyperbola {
                     frame,
                     major,
@@ -1836,7 +1851,7 @@ impl Reader<'_> {
                 let m::Axis2PlacementRef::Axis2Placement3d(at) = &p.position else {
                     return None;
                 };
-                let focal_dist = self.size(p.focal_dist)?;
+                let focal_dist = p.focal_dist * self.to_mm;
                 (focal_dist > 0.0).then_some(geom::Conic::Parabola {
                     frame: self.frame3(*at)?,
                     focal_dist,
@@ -1846,10 +1861,56 @@ impl Reader<'_> {
         }
     }
 
-    /// Whether every B-spline that a curve is made of is well formed in the file itself. step-io
-    /// cuts a trimmed or composite curve out of a malformed one without a word, and the piece
-    /// looks sound but need not be the curve the file means.
-    fn sound_splines(&self, curve: &m::CurveRef) -> bool {
+    /// Whether a circle, ellipse, hyperbola or parabola has only lengths and a place that can be
+    /// calculated with ([`geom::usable`]); `None` for any other curve.
+    fn sound_conic(&self, curve: &m::CurveRef) -> Option<bool> {
+        let model = self.model;
+        let (position, lengths) = match curve {
+            m::CurveRef::Circle(i) => {
+                let c = model.get(m::CircleId(i.0))?;
+                (&c.position, [c.radius, c.radius])
+            }
+            m::CurveRef::Ellipse(i) => {
+                let e = model.get(m::EllipseId(i.0))?;
+                (&e.position, [e.semi_axis_1, e.semi_axis_2])
+            }
+            m::CurveRef::Hyperbola(i) => {
+                let h = model.get(m::HyperbolaId(i.0))?;
+                (&h.position, [h.semi_axis, h.semi_imag_axis])
+            }
+            m::CurveRef::Parabola(i) => {
+                let p = model.get(m::ParabolaId(i.0))?;
+                (&p.position, [p.focal_dist, p.focal_dist])
+            }
+            _ => return None,
+        };
+        let placed = match position {
+            m::Axis2PlacementRef::Axis2Placement3d(i) => {
+                let at = model.get(m::Axis2Placement3dId(i.0))?;
+                self.point(&at.location).is_some()
+            }
+            _ => true,
+        };
+        Some(placed && lengths.iter().all(|&x| self.size(x).is_some()))
+    }
+
+    /// Whether a surface's profile is sound ([`Self::sound_curve`]). A profile that is a line has
+    /// no end of its own: it is cut where the face's edges lie, measured from the line's point.
+    fn sound_profile(&self, curve: &m::CurveRef) -> bool {
+        if let m::CurveRef::Line(i) = curve
+            && let Some(line) = self.model.get(m::LineId(i.0))
+        {
+            return self.point(&line.pnt).is_some();
+        }
+        self.sound_curve(curve)
+    }
+
+    /// Whether every B-spline that a curve is made of is well formed in the file itself, and every
+    /// conic of a size and at a place that can be calculated with. step-io cuts a trimmed or
+    /// composite curve out of a malformed one without a word, and projects an edge's vertices
+    /// onto a conic that misses them: the piece looks sound but need not be the curve the file
+    /// means. So where this is false the curve has failed, and no other form of it may be tried.
+    fn sound_curve(&self, curve: &m::CurveRef) -> bool {
         let model = self.model;
         let spline = |r: &m::CurveRef| {
             let r = match r {
@@ -1859,6 +1920,9 @@ impl Reader<'_> {
                 },
                 r => r,
             };
+            if let Some(sound) = self.sound_conic(r) {
+                return sound;
+            }
             if !matches!(
                 r,
                 m::CurveRef::BSplineCurveWithKnots(_) | m::CurveRef::Complex(_)
@@ -1935,10 +1999,7 @@ impl Reader<'_> {
         };
         // Nothing can stand in for a vertex.
         if !(geom::usable_point(&start) && geom::usable_point(&end)) {
-            return Err(StepError::Unsupported(format!(
-                "a vertex has a coordinate beyond {:e} mm",
-                geom::LARGEST
-            )));
+            return Err(StepError::Unsupported(far_vertex()));
         }
         let (Some(v0), Some(v1)) = (edge.start(), edge.end()) else {
             return Err(StepError::Unsupported(
@@ -1963,24 +2024,23 @@ impl Reader<'_> {
         };
         let raw = raw_edge_curve(self.model, edge);
         let conic = self.conic(edge);
-        let curve = self
-            .curve(&raw)
-            .or_else(|| conic.as_ref()?.arc(start, end))
-            .or_else(|| {
-                // Our conic arc checks that the vertices actually lie on the curve.
-                // A failed check must not be bypassed by a conversion that projects
-                // them onto it: that would claim a displaced boundary was resolved.
-                if conic.is_some() || !self.sound_splines(&raw) {
-                    None
-                } else {
-                    // A whole curve NurbsCurve::new refuses is malformed. The bounded form would
-                    // cut a sound-looking piece out of it that need not reach both vertices.
-                    match edge.curve().to_nurbs() {
-                        Some(whole) => to_curve(whole),
-                        None => edge.to_nurbs().and_then(to_curve),
-                    }
-                }
-            });
+        let curve = self.curve(&raw).or_else(|| {
+            if !self.sound_curve(&raw) {
+                return None;
+            }
+            // Our conic arc checks that the vertices actually lie on the curve.
+            // A failed check must not be bypassed by a conversion that projects
+            // them onto it: that would claim a displaced boundary was resolved.
+            if let Some(conic) = &conic {
+                return conic.arc(start, end);
+            }
+            // A whole curve NurbsCurve::new refuses is malformed. The bounded form would
+            // cut a sound-looking piece out of it that need not reach both vertices.
+            match edge.curve().to_nurbs() {
+                Some(whole) => to_curve(whole),
+                None => edge.to_nurbs().and_then(to_curve),
+            }
+        });
         let resolved = curve.is_some();
         // A closed edge has no chord to stand in for its curve.
         if !resolved && vertices.0 == vertices.1 {
@@ -2002,7 +2062,7 @@ impl Reader<'_> {
                 }
             );
             let kind = kind.split('(').next().unwrap_or_default();
-            return Err(unresolved_closed_curve(kind, self.sound_splines(&raw)));
+            return Err(unresolved_closed_curve(kind, self.sound_curve(&raw)));
         }
         // An open edge's curve no form resolves is replaced by its chord, which keeps the loop
         // closed where dropping the edge would open it; the part records the substitution.
@@ -2245,9 +2305,15 @@ fn on_edge(id: u64, e: StepError) -> StepError {
     }
 }
 
+fn far_vertex() -> String {
+    format!("a vertex has a coordinate beyond {:e} mm", geom::LARGEST)
+}
+
 fn unresolved_closed_curve(kind: &str, sound: bool) -> StepError {
     let why = if sound {
         ""
+    } else if matches!(kind, "Circle" | "Ellipse" | "Hyperbola" | "Parabola") {
+        ": it has a length or a place too large to calculate with"
     } else {
         ": its B-spline has knots, poles, weights or a degree that can't be used"
     };
@@ -3487,6 +3553,13 @@ fn build_any(
                     return Err(StepError::Incomplete(format!(
                         "face #{} has a loop with no edges or vertex",
                         ids.id(face.key())?
+                    )));
+                }
+                if !vertex.iter().all(geom::usable_point) {
+                    return Err(StepError::Unsupported(format!(
+                        "face #{}: {}",
+                        ids.id(face.key())?,
+                        far_vertex()
                     )));
                 }
                 loops.push(Loop { edges, vertex });
@@ -5192,9 +5265,105 @@ mod tests {
         );
         let rim = error("#25 = CIRCLE('',#26,10.)", "#25 = CIRCLE('',#26,1.E200)");
         assert!(
-            rim.ends_with(" edge #21: a closed edge's curve (Circle) does not resolve"),
+            rim.contains(
+                " edge #21: a closed edge's curve (Circle) does not resolve: it has a length"
+            ),
             "{rim}"
         );
+        // A ball's own vertex belongs to no edge.
+        let file = std::fs::read_to_string(fixture("parts/frames/sphere.step")).unwrap();
+        let id = file.split_once("VERTEX_LOOP('',").unwrap().1;
+        let id = id.split_once(')').unwrap().0;
+        let point = file
+            .split_once(&format!("{id} = VERTEX_POINT('',"))
+            .unwrap()
+            .1;
+        let point = format!(
+            "{} = CARTESIAN_POINT('',(",
+            point.split_once(')').unwrap().0
+        );
+        let (before, after) = file.split_once(&point).unwrap();
+        let rest = after.split_once(',').unwrap().1;
+        let error = read_step(format!("{before}{point}1.E200,{rest}").as_bytes()).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains(" face #")
+                && error.ends_with(": a vertex has a coordinate beyond 1e30 mm"),
+            "{error}"
+        );
+    }
+
+    /// A number too large never gives another shape without a word: whichever length or point of a
+    /// file has it, the read fails, the edge or face is unresolved, or the answers are those of
+    /// the sound file. A conic with such a length was taken for no conic, and step-io's conversion,
+    /// which projects the vertices onto it, was tried instead.
+    #[test]
+    fn a_number_too_large_is_told_of_wherever_it_is() {
+        let haecceity = "../../crates/haecceity/tests/fixtures";
+        let mut wrong = Vec::new();
+        let mut told = std::collections::BTreeMap::<&str, usize>::new();
+        for name in [
+            "parabola_cut_cone.step".to_string(),
+            "hyperbola_cut_cone.step".to_string(),
+            "large_block_small_fillets.step".to_string(),
+            format!("{haecceity}/parabola_prism_oblique.step"),
+            format!("{haecceity}/hyperbola_prism_slanted.step"),
+            format!("{haecceity}/revolved/occt/cup.step"),
+            format!("{haecceity}/revolved/occt/waist.step"),
+            format!("{haecceity}/offset/elliptic-cylinder-grown.step"),
+        ] {
+            let file = std::fs::read_to_string(fixture(&name)).unwrap();
+            let sound = read_step(file.as_bytes()).unwrap();
+            assert!(sound.unresolved_faces().is_empty() && sound.unresolved_edges().is_empty());
+            let (plain, mass) = (sound.bounds(), sound.solid_mass(0));
+            let mut at = 0;
+            for record in file.split_inclusive(';') {
+                let start = at;
+                at += record.len();
+                let Some(kind) = [
+                    "CIRCLE",
+                    "ELLIPSE",
+                    "HYPERBOLA",
+                    "PARABOLA",
+                    "OFFSET_SURFACE",
+                    "CARTESIAN_POINT",
+                ]
+                .into_iter()
+                .find(|kind| record.contains(&format!("{kind}("))) else {
+                    continue;
+                };
+                // Each number of the record but those of a list of names.
+                let numbers = record.split([',', '(', ')']).filter(|t| t.contains('.'));
+                let numbers = numbers.filter(|t| t.trim().parse::<f64>().is_ok());
+                // One coordinate of a point is enough.
+                let count = if kind == "CARTESIAN_POINT" { 1 } else { 9 };
+                for number in numbers.take(count) {
+                    let from = start + (number.as_ptr() as usize - record.as_ptr() as usize);
+                    let mut text = file.clone();
+                    text.replace_range(from..from + number.len(), "1.E31");
+                    let Ok(part) = read_step(text.as_bytes()) else {
+                        *told.entry(kind).or_default() += 1;
+                        continue;
+                    };
+                    if !part.unresolved_faces().is_empty() || !part.unresolved_edges().is_empty() {
+                        *told.entry(kind).or_default() += 1;
+                        continue;
+                    }
+                    let b = part.bounds();
+                    let off = (0..3)
+                        .map(|k| (b.min[k] - plain.min[k]).abs() + (b.max[k] - plain.max[k]).abs());
+                    let moved = off.fold(0., f64::max) > 1e-6;
+                    let volume = part.solid_mass(0).map_or(mass, Some);
+                    let apart =
+                        |v: (f64, f64)| mass.is_some_and(|m| (v.0 - m.0).abs() > 1e-6 * m.0);
+                    if moved || volume.is_some_and(apart) {
+                        wrong.push(format!("{name}: {} {volume:?} {b:?}", record.trim()));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!(told.len(), 6, "{told:?}");
     }
 
     /// A line trimmed out to a number that stands for "no end" is the line itself: the edge and the
