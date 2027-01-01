@@ -356,34 +356,44 @@ impl Part {
         let most = *offs.select_nth_unstable_by(most, f64::total_cmp).1;
         let noise = (NOISE * most.max(geom::COORD_FLOOR)).min(touch);
         // A ring wider than that is a neck, and the surface goes on through it, unless a seam ends
-        // there with no edge used once near: the face closes to a point then, however wide the ring.
-        let mut zones: Vec<f64> = Vec::new();
+        // there with no edge used once as near: the face closes to a point then, however wide the ring.
+        let middle = |pole: f64| {
+            let across = [from, from + 0.5 * turn].map(|t| point((t, pole)));
+            geom::scale(geom::add(across[0], across[1]), 0.5)
+        };
+        let seam_ends: Vec<V3> = (self.face_edges(face).into_iter())
+            .filter(|&e| uses(e) > 1)
+            .flat_map(|e| [self.edges[e].start, self.edges[e].end])
+            .collect();
+        let mut zones: Vec<(V3, f64)> = Vec::new();
         poles.retain(|&pole| {
-            let axis = point((from, pole));
-            let near = |seam: bool| {
-                let ends = read_steps.iter().filter(|s| s.1 == seam).flat_map(|s| s.2);
-                ends.map(|(_, x)| geom::dist(axis, x))
-                    .fold(f64::INFINITY, f64::min)
+            let axis = middle(pole);
+            let nearest = |points: &mut dyn Iterator<Item = V3>| {
+                points.fold(f64::INFINITY, |d, x| d.min(geom::dist(axis, x)))
             };
-            let ring = (1..8)
+            let once = read_steps.iter().filter(|s| !s.1).flat_map(|s| s.2);
+            let once = nearest(&mut once.map(|(_, x)| x));
+            let end = nearest(&mut seam_ends.iter().copied());
+            let ring = (0..8)
                 .map(|k| geom::dist(axis, point((from + turn * f64::from(k) / 8.0, pole))))
                 .fold(0.0, f64::max);
-            let zone = if ring <= noise {
+            let closes = 2.0 * ring.max(end);
+            let zone = if 2.0 * ring <= noise {
                 noise
-            } else if near(true) <= 2.0 * ring && near(false) > touch {
-                2.0 * ring
+            } else if end <= touch && 2.0 * closes <= once {
+                closes.max(noise)
             } else {
                 return false;
             };
-            zones.push(zone);
+            zones.push((axis, zone));
             true
         });
         if poles.is_empty() {
             return None;
         }
         let at_pole = |p: P, x: V3| {
-            poles.iter().zip(&zones).any(|(&pole, &zone)| {
-                geom::dist(point((from, pole)), x) <= zone && (p.1 - pole).abs() < 0.1 * length
+            poles.iter().zip(&zones).any(|(&pole, &(axis, zone))| {
+                geom::dist(axis, x) <= zone && (p.1 - pole).abs() < 0.1 * length
             })
         };
         let count = if round.is_finite() {
