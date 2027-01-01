@@ -1548,43 +1548,52 @@ fn a_small_bore_on_the_axis_stays_open() {
     }
 }
 
-/// A ball of 0.1 mm with a flat of 0.0043 mm at its pole. Its outline's parameter range is a sliver at
-/// the other pole: distances started there, and the face's points all lay there.
-#[test]
-fn a_turned_face_is_looked_for_in_its_own_range() {
+/// A ball of 0.1 mm with a flat of 0.0043 mm at its pole, and ways from its centre over the rest. Its
+/// outline's parameter range is a sliver at the other pole.
+fn ball_with_a_tiny_flat() -> (haecceity::Part, [f64; 3], Vec<[f64; 3]>) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let ball = haecceity::read_step_file(&dir.join("ball_with_a_tiny_flat.step")).unwrap();
     let Surface::Freeform { surface, .. } = &ball.faces[0].surface else {
         panic!("a spline face");
     };
-    let (u0, _, v0, v1) = surface.domain();
-    let poles = [surface.value(u0, v0), surface.value(u0, v1)];
+    // It is turned in its second parameter.
+    let (u0, u1, v0, _) = surface.domain();
+    let poles = [surface.value(u0, v0), surface.value(u1, v0)];
     let centre = geom::scale(geom::add(poles[0], poles[1]), 0.5);
     let axis = geom::unit(geom::sub(poles[1], poles[0])).unwrap();
     let across = geom::unit(geom::cross(axis, [axis[1], axis[2], axis[0]])).unwrap();
+    let other = geom::cross(axis, across);
+    let ways = (0..40).map(|k| {
+        let (sin, cos) = f64::from(k % 8).sin_cos();
+        let side = geom::add(geom::scale(across, cos), geom::scale(other, sin));
+        let lean = [0.3_f64, 0.9, 1.6, 2.2, 2.9][k as usize / 8];
+        geom::sub(geom::scale(side, lean.sin()), geom::scale(axis, lean.cos()))
+    });
+    let ways = ways.collect();
+    (ball, centre, ways)
+}
+
+/// Distances started in that sliver, and came out as those to the pole.
+#[test]
+fn a_distance_starts_in_the_turned_faces_own_range() {
+    let (ball, centre, ways) = ball_with_a_tiny_flat();
     let probe = FaceProbe::new(&ball, 0);
+    for way in ways {
+        let off = probe.distance(geom::add(centre, geom::scale(way, 0.06)));
+        assert!((off - 0.01).abs() < 1e-5, "{way:?}: {off}");
+    }
+}
+
+/// And the face's points all lay there.
+#[test]
+fn a_turned_faces_cloud_covers_its_own_range() {
+    let (ball, centre, ways) = ball_with_a_tiny_flat();
     let cloud = ball.face_cloud(0, 1e-3);
-    for turn in 0..8 {
-        let (sin, cos) = f64::from(turn).sin_cos();
-        let side = geom::add(
-            geom::scale(across, cos),
-            geom::scale(geom::cross(axis, across), sin),
-        );
-        for lean in [0.3_f64, 0.9, 1.6, 2.2, 2.9] {
-            let way = geom::add(
-                geom::scale(axis, -lean.cos()),
-                geom::scale(side, lean.sin()),
-            );
-            let on = geom::add(centre, geom::scale(way, 0.05));
-            let off = geom::add(centre, geom::scale(way, 0.06));
-            assert!(
-                (probe.distance(off) - 0.01).abs() < 1e-5,
-                "{turn}, {lean}: {}",
-                probe.distance(off)
-            );
-            let nearest = cloud.iter().map(|&p| geom::dist(p, on)).fold(1.0, f64::min);
-            assert!(nearest < 0.02, "{turn}, {lean}: {nearest}");
-        }
+    for way in ways {
+        let on = geom::add(centre, geom::scale(way, 0.05));
+        let near = cloud.iter().map(|&p| geom::dist(p, on));
+        let near = near.fold(f64::INFINITY, f64::min);
+        assert!(near < 0.02, "{way:?}: {near}");
     }
 }
 
