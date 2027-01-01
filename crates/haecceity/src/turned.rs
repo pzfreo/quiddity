@@ -41,6 +41,8 @@
 //! Only for what a face holds and how far it goes ([`Part::held_domain`]). [`Part::domain`], its area,
 //! outline and mesh keep the outline's reading.
 
+use std::collections::HashMap;
+
 use super::brep::Part;
 use super::geom::{self, Surface, V3};
 
@@ -299,6 +301,7 @@ impl Part {
         };
         // Every step of the outline between two samples of one edge.
         let mut steps: Vec<Step> = Vec::new();
+        let mut seen: HashMap<(usize, usize), usize> = HashMap::new();
         for (lp, uv) in f.loops.iter().zip(self.uv_loops(face)?) {
             for (points, sources) in uv.points.windows(2).zip(uv.sources.windows(2)) {
                 let (Some((place, i)), Some((other, j))) = (sources[0], sources[1]) else {
@@ -310,19 +313,28 @@ impl Part {
                 let e = lp.edges[place].0;
                 let samples = &self.edges[e].samples;
                 let ends = [(read(points[0]), samples[i]), (read(points[1]), samples[j])];
+                *seen.entry((e, i.min(j))).or_insert(0) += 1;
                 steps.push((e, uses(e) > 1, ends));
             }
         }
+        let middle = |pole: f64| {
+            let across = [from, from + 0.5 * turn].map(|t| point((t, pole)));
+            geom::scale(geom::add(across[0], across[1]), 0.5)
+        };
+        let axis_points: Vec<V3> = poles.iter().map(|&pole| middle(pole)).collect();
+        let beside_axis = |x: V3| axis_points.iter().any(|&axis| geom::dist(axis, x) <= touch);
         // What isn't there tells something only if everything was looked at: whether a piece of a seam
-        // was left out. Of an edge used once none may be.
+        // was left out, but for right beside the axis. Of an edge used once none may be.
         let mut left_out = false;
         for e in self.face_edges(face) {
-            let all = uses(e) * self.edges[e].samples.len().saturating_sub(1);
-            if steps.iter().filter(|s| s.0 == e).count() < all {
-                if uses(e) == 1 {
-                    return None;
+            for (i, ends) in self.edges[e].samples.windows(2).enumerate() {
+                let here = seen.get(&(e, i)).copied().unwrap_or(0);
+                if here < uses(e) && !(beside_axis(ends[0]) && beside_axis(ends[1])) {
+                    if uses(e) == 1 {
+                        return None;
+                    }
+                    left_out = true;
                 }
-                left_out = true;
             }
         }
         // How far from the surface the samples lie: what the file's coordinates are good for.
@@ -335,14 +347,14 @@ impl Part {
         if strays.is_empty() {
             return None;
         }
-        let middle = strays.len() / 2;
-        let usual = *strays.select_nth_unstable_by(middle, f64::total_cmp).1;
+        let half = strays.len() / 2;
+        let usual = *strays.select_nth_unstable_by(half, f64::total_cmp).1;
         let usual = (STRAYS * usual.max(geom::COORD_FLOOR)).min(OFF * touch);
         // A sample can be found at the wrong end of the turn, or, close to where the profile meets the
         // axis, on the part across it or at the axis itself. It lies off the surface there.
         let length = ends.1 - ends.0;
         let near_axis = poles.clone();
-        let settled = |p: P, x: V3| {
+        let settled = |p: P, x: V3, near: Option<P>| {
             if off(p, x) <= usual {
                 return p;
             }
@@ -357,7 +369,7 @@ impl Part {
                 .filter(|p| round.is_finite() || (ends.0..=ends.1).contains(&p.1))
                 .min_by(|&a, &b| off(a, x).total_cmp(&off(b, x)));
             let other = (from + turn - (p.0 - from), p.1);
-            let seeds = [Some(other), beside].into_iter().flatten();
+            let seeds = [near, Some(other), beside].into_iter().flatten();
             let seeds = seeds.map(|p| Some(read(p))).chain([None]);
             let found = seeds.filter_map(|seed| f.surface.parameters(x, seed));
             let found = found.map(read).chain([p]);
@@ -367,12 +379,17 @@ impl Part {
         };
         let mut offs: Vec<f64> = Vec::new();
         let mut read_steps: Vec<Step> = Vec::new();
+        // The place of the sample before, if it was found: the next one lies near it.
+        let mut before: Option<(usize, P)> = None;
         for (e, seam, [(a, x), (b, y)]) in steps {
-            let (a, b) = (settled(a, x), settled(b, y));
+            let found = |p: P, x: V3| (off(p, x) <= usual).then_some(p);
+            let a = settled(a, x, before.filter(|b| b.0 == e).map(|b| b.1));
+            let b = settled(b, y, found(a, x));
+            before = found(b, y).map(|b| (e, b));
             let stray = off(a, x).max(off(b, y));
             if stray > OFF * touch {
                 if seam {
-                    left_out = true;
+                    left_out |= !(beside_axis(x) && beside_axis(y));
                     continue;
                 }
                 return None;
@@ -388,10 +405,6 @@ impl Part {
         let most = offs.len() * 9 / 10;
         let most = *offs.select_nth_unstable_by(most, f64::total_cmp).1;
         let noise = (NOISE * most.max(geom::COORD_FLOOR)).min(touch);
-        let middle = |pole: f64| {
-            let across = [from, from + 0.5 * turn].map(|t| point((t, pole)));
-            geom::scale(geom::add(across[0], across[1]), 0.5)
-        };
         // How far apart two places of the profile are, round it where it closes.
         let apart = |p: f64, q: f64| {
             if round.is_finite() {
@@ -520,7 +533,7 @@ impl Part {
                     let (middle, x) = (0.5 * (t + s), curve.value(0.5 * (t + s)));
                     let swing = way(a.0.0, b.0.0, turn);
                     let guess = (a.0.0 + 0.5 * swing, 0.5 * (a.0.1 + b.0.1));
-                    let p = settled(guess, x);
+                    let p = settled(guess, x, Some(a.0));
                     if off(p, x) <= OFF * touch {
                         ahead.push((middle, (p, x)));
                         continue;
