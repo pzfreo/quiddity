@@ -480,9 +480,10 @@ recognised as a face of its own, and the fingerprints have one key more, `region
 part it is absent. `regions.faces` has an entry for each region of such a face: its `index` (the
 first region has the face's number, the others follow the last face), the `face` it is in, its
 `area`, `centroid` and `neighbours` (by region where a neighbour has several). `regions.features`
-gives for each feature on such a face, by id, the regions it is on. With these `correspond` matches
-the features as if the file had separate faces; `faces`, and every face number in the result, stay
-the file's. Two features on two regions of one face can have the same `face_key()`. The
+gives for each feature on such a face, by id, the regions it is on. With these `correspond` makes
+one run as if the file had separate faces, and the whole answer rests on its motion. `faces`, and every
+face number in the result, stay the file's: a face gets the new face that it shares most area with by
+its matched regions, and each new face goes to one old face. Two features on two regions of one face can have the same `face_key()`. The
 version doesn't change: readers before 0.7.8 ignore the key and answer as before. Fingerprints whose
 `regions` contradict their `faces` or `features` are refused as `Malformed`.
 

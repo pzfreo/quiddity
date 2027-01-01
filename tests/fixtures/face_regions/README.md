@@ -22,6 +22,8 @@ connected; some systems still write faces that share a plane as one.
   revision, the uprights at both ends of the last piece are rounded and its bevel goes on round them.
 - `channel_with_a_groove` is an 80 x 40 x 30 mm channel with 2 mm walls and a groove 10 mm wide and 0.5 mm
   deep down the inside of one. The wall's inside on both sides of the groove is one face.
+- `bar_before_rounding` is an 80 x 20 x 16 mm bar whose upper edge is cut in two, both pieces with a 2 mm
+  bevel, all one face. In `bar_with_rounded_end` the uprights at one end are rounded.
 - The same names with `_apart` have these faces as separate ones.
 
 The tests are in `src/regions.rs`.

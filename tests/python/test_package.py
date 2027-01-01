@@ -531,6 +531,9 @@ def test_a_split_face_is_told_by_every_call():
         messages = told(lambda: call(str(path)))
         assert len(messages) == 1, messages
         assert "face 2: its loops bound 2 separate regions" in messages[0]
+    assert len(told(lambda: quiddity.correspond(str(path), str(path)))) == 1
+    other = REGIONS / "comb_three_teeth_as_one_face.step.gz"
+    assert len(told(lambda: quiddity.correspond(str(path), str(other)))) == 2
     run = cli("evidence", path)
     assert run.returncode == 0 and b"2 separate regions" in run.stderr
 

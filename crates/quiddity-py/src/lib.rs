@@ -82,7 +82,8 @@ fn run<T: Send>(py: Python<'_>, work: impl FnOnce() -> Result<T, Fail> + Send) -
 /// (Only the command line tells the other warnings.)
 fn warned<T>(py: Python<'_>, (value, mut warnings): (T, Vec<String>)) -> PyResult<T> {
     warnings.retain(|w| serve::is_unread_geometry(w) || serve::is_region_warning(w));
-    warnings.dedup();
+    let mut told = std::collections::HashSet::new();
+    warnings.retain(|w| told.insert(w.clone()));
     let category = py.get_type::<PyUserWarning>();
     for warning in &warnings {
         // A path can't hold a NUL; were there one, the text up to it is told.

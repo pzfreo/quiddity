@@ -247,7 +247,7 @@ impl Owners {
     /// recognition as it was made goes along, for what is read from it and the part together.
     pub fn recognition(self, part: &Part, cut: Part, recognition: Recognition) -> Recognition {
         let mut own = recognition.clone();
-        own.fingerprints.regions = Some(self.fingerprints(&recognition.fingerprints));
+        own.fingerprints.regions = self.fingerprints(&recognition.fingerprints);
         for feature in &mut own.fingerprints.features {
             self.put_back(&mut feature.faces);
         }
@@ -265,14 +265,14 @@ impl Owners {
     }
 
     /// What tells the regions apart in *prints*, the copy's: see [`RegionFingerprints`].
-    fn fingerprints(&self, prints: &Fingerprints) -> RegionFingerprints {
+    fn fingerprints(&self, prints: &Fingerprints) -> Option<RegionFingerprints> {
         let region = |f: &usize| !self.regions(self.of(*f)).is_empty();
         let faces = prints.faces.iter().filter(|f| region(&f.index));
         let features = prints.features.iter().filter_map(|f| {
             let own: Vec<usize> = f.faces.iter().copied().filter(|f| region(f)).collect();
             (!own.is_empty()).then(|| (f.id.clone(), own))
         });
-        RegionFingerprints {
+        let all = RegionFingerprints {
             faces: faces
                 .map(|f| RegionFingerprint {
                     index: f.index,
@@ -283,7 +283,8 @@ impl Owners {
                 })
                 .collect(),
             features: features.collect(),
-        }
+        };
+        (!all.faces.is_empty()).then_some(all)
     }
 
     fn groups(&self, groups: &mut [ContinuityGroup]) {
@@ -884,6 +885,90 @@ mod tests {
         }
     }
 
+    /// What a correspondence says of moving, in itself: a feature on whole faces has moved if one of
+    /// them has, and nothing stayed where it was in a part that was moved.
+    fn agrees(old: &Fingerprints, found: &crate::correspondence::Correspondence) {
+        let cut: std::collections::BTreeSet<usize> = (old.regions.iter())
+            .flat_map(|r| r.faces.iter().map(|f| f.face))
+            .collect();
+        for (e, f) in found.features.iter().zip(&old.features) {
+            let told: Vec<bool> = (f.faces.iter())
+                .filter_map(|&i| found.faces[i].moved)
+                .collect();
+            if let Some(moved) = e.moved
+                && !told.is_empty()
+                && !f.faces.iter().any(|i| cut.contains(i))
+            {
+                assert_eq!(
+                    moved,
+                    told.contains(&true),
+                    "{}: {:?}",
+                    e.old,
+                    found.alignment
+                );
+            }
+        }
+    }
+
+    /// The next revision moved and turned: with the joined face as with separate ones the same
+    /// motion, and features and faces that agree on it.
+    #[test]
+    fn a_moved_revision_has_one_motion_for_features_and_faces() {
+        let turns: [(f64, f64, [f64; 3]); 4] = [
+            (0.0, 0.0, [0.0; 3]),
+            (90.0, 0.0, [40.0, -7.0, 3.0]),
+            (37.0, 61.0, [-12.5, 80.0, 33.0]),
+            (180.0, 90.0, [5.0, 5.0, -90.0]),
+        ];
+        for (old, new) in [
+            ("bevels_before_rounding", "bevels_round_a_corner"),
+            ("bevels_round_a_corner", "bevels_before_rounding"),
+            ("three_bevels_in_line", "four_bevels_in_line"),
+            ("four_bevels_in_line", "three_bevels_in_line"),
+            ("bar_before_rounding", "bar_with_rounded_end"),
+            ("bar_with_rounded_end", "bar_before_rounding"),
+            // Alike end for end, so the motion is one of several.
+            ("round_slots_in_line", "round_slots_in_line"),
+        ] {
+            for (a, b, [x, y, z]) in turns {
+                let ((s, c), (t, d)) = (a.to_radians().sin_cos(), b.to_radians().sin_cos());
+                let motion = [[c, -s * d, s * t, x], [s, c * d, -c * t, y], [0.0, t, d, z]];
+                let found = ["", "_apart"].map(|suffix| {
+                    let old = prints(&format!("{old}{suffix}"));
+                    let new = part(&format!("face_regions/{new}{suffix}.step.gz"));
+                    let new = new.transformed(&motion).unwrap();
+                    let new = crate::correspondence::recognise(&new).fingerprints;
+                    let found = correspond(&old, &new).unwrap();
+                    agrees(&old, &found);
+                    let stored = |p: &Fingerprints| -> Fingerprints {
+                        serde_json::from_str(&serde_json::to_string(p).unwrap()).unwrap()
+                    };
+                    for (a, b) in [(&stored(&old), &new), (&old, &stored(&new))] {
+                        assert_eq!(correspond(a, b).unwrap(), found);
+                    }
+                    found
+                });
+                let [one, apart] = &found;
+                let what = format!("{old} to {new} turned {a} {b}");
+                assert_eq!(one.alignment.found, apart.alignment.found, "{what}");
+                assert_eq!(one.self_fit, apart.self_fit, "{what}");
+                let moved = |c: &crate::correspondence::Correspondence| {
+                    let mut all: Vec<_> = (c.features.iter())
+                        .map(|e| {
+                            let family = e.old.split('/').next().unwrap().to_owned();
+                            (family, e.class, e.moved)
+                        })
+                        .map(|t| format!("{t:?}"))
+                        .collect();
+                    all.sort();
+                    all
+                };
+                assert_eq!(moved(one), moved(apart), "{what}");
+                assert_eq!(one.verdict, apart.verdict, "{what}");
+            }
+        }
+    }
+
     /// An old bevel that is gone and a new feature of another family, each on its own region of the
     /// same face, are not one feature, also where an older quiddity measured the old part.
     #[test]
@@ -897,6 +982,8 @@ mod tests {
             let bevels = old.features.iter_mut().filter(bevel);
             let gone = bevels.min_by(|a, b| place(a).total_cmp(&place(b))).unwrap();
             gone.sizes.values_mut().for_each(|size| *size *= 20.0);
+            gone.position.as_mut().unwrap()[0] += 500.0;
+            gone.traits.insert("turned".into(), "true".into());
             let gone = gone.id.clone();
             let bevels = new.features.iter_mut().filter(bevel);
             let other = bevels.max_by(|a, b| place(a).total_cmp(&place(b))).unwrap();
@@ -922,7 +1009,16 @@ mod tests {
         let good = prints("three_bevels_in_line");
         let n = good.faces.len();
         type Edit = fn(&mut RegionFingerprints, usize);
-        let edits: [(&str, Edit); 10] = [
+        let edits: [(&str, Edit); 14] = [
+            ("another edge than the face", |r, _| {
+                r.faces[0].neighbours[0].1 = "concave".into()
+            }),
+            ("a negative area", |r, _| r.faces[0].area = Some(-3.0)),
+            ("no number", |r, _| r.faces[1].centroid[2] = f64::NAN),
+            ("no face", |r, _| {
+                r.faces.clear();
+                r.features.clear();
+            }),
             ("index past the last", |r, n| r.faces[1].index = n + 40),
             ("index of a whole face", |r, n| {
                 r.faces[1].index = (r.faces[0].face + 1) % n

@@ -225,6 +225,25 @@ along = lambda n: slanted(n) and abs(n[0]) < 1e-6
 both(round_a_corner(False), "bevels_before_rounding", along)
 both(round_a_corner(True), "bevels_round_a_corner", along)
 
+
+
+def bar(radius):
+    """An 80 x 20 x 16 mm bar, its upper edge cut in two and bevelled, 2 mm. With *radius* the
+    uprights at one end are rounded."""
+    block = Box(80, 20, 16, align=corner)
+    block = block - Location((32, -1, 10)) * Box(6, 22, 7, align=corner)
+    near = lambda a, b: abs(a - b) < 1e-6
+    if radius:
+        end = [e for e in block.edges() if near(e.center().X, 80)]
+        block = fillet([e for e in end if abs(e.tangent_at(0.5).Z) > 0.9], radius)
+    at = [(e, e.start_point(), e.end_point()) for e in block.edges()]
+    top = [e for e, a, b in at if near(a.Z, 16) and near(b.Z, 16) and near(a.Y, 20) and near(b.Y, 20)]
+    return exported(chamfer(top, 2))
+
+
+both(bar(0), "bar_before_rounding", slanted)
+both(bar(4), "bar_with_rounded_end", slanted)
+
 # An 80 x 40 x 30 mm channel with 2 mm walls and a groove, 0.5 mm deep, down the inside of one.
 channel = Box(80, 40, 2, align=corner)
 for y in (0, 38):

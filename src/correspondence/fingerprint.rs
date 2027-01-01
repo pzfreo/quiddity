@@ -103,6 +103,13 @@ impl Fingerprints {
         out
     }
 
+    /// The file's face that face *i* of [`Self::apart`] is, or is a region of.
+    pub(super) fn face_of(&self, i: usize) -> usize {
+        let regions = self.regions.iter().flat_map(|r| &r.faces);
+        let mut own = regions.filter(|r| r.index == i);
+        own.next().map_or(i, |r| r.face)
+    }
+
     /// These fingerprints as of a part with its regions as separate faces; `None` where no face
     /// has several. The reason where [`Self::regions`] contradicts the faces or the features.
     pub(crate) fn apart(&self) -> Result<Option<Self>, String> {
@@ -114,7 +121,17 @@ impl Fingerprints {
         // The regions by their numbers, and each face's.
         let mut by_index: BTreeMap<usize, &RegionFingerprint> = BTreeMap::new();
         let mut of_face: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        if regions.faces.is_empty() {
+            return Err("give regions of no face".into());
+        }
         for r in &regions.faces {
+            let measured = r.area.is_none_or(|a| a.is_finite() && a > 0.0);
+            if !measured || !r.centroid.iter().all(|x| x.is_finite()) {
+                return Err(format!(
+                    "give region {} no proper area or centroid",
+                    r.index
+                ));
+            }
             let first = r.index == r.face;
             if r.face >= n || r.index >= total || (r.index < n && !first) {
                 return Err(format!("give region {} of face {}", r.index, r.face));
@@ -138,19 +155,28 @@ impl Fingerprints {
         // A face's neighbours are its regions' together, and two regions meet both ways.
         for (face, own) in &of_face {
             let mut met = Vec::new();
+            let whole = &self.faces[*face].neighbours;
             for &i in own {
                 for (g, arc) in &by_index[&i].neighbours {
                     let back = by_index.get(g).is_none_or(|other| {
                         other.face != *face && other.neighbours.contains(&(i, arc.clone()))
                     });
-                    if *g >= total || !back {
+                    // One region alone meets a neighbour as its face does.
+                    let others = (own.iter().filter(|&&j| j != i)).any(|j| {
+                        by_index[j]
+                            .neighbours
+                            .iter()
+                            .any(|(h, _)| owner(*h) == owner(*g))
+                    });
+                    let alike =
+                        others || by_index.contains_key(g) || whole.contains(&(*g, arc.clone()));
+                    if *g >= total || !back || !alike {
                         return Err(format!("give region {i} neighbour {g}"));
                     }
                     met.push(owner(*g));
                 }
             }
-            let whole = self.faces[*face].neighbours.iter().map(|(g, _)| *g);
-            if sorted(met) != sorted(whole.collect()) {
+            if sorted(met) != sorted(whole.iter().map(|(g, _)| *g).collect()) {
                 return Err(format!(
                     "give face {face} other neighbours than its regions"
                 ));
