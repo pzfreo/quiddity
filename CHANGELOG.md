@@ -6,6 +6,45 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **A recess whose wall a round hole cuts is read as one without the hole (For #714).** The hole leaves two strips of the wall, and each was read as a wall of its own. So there were slices instead of the recess, two channels for one slot for example, or nothing at all.
+  - **Now:** the strips count as one wall if the hole is all that parts them: both end on the same round cut, the wall opposite covers the gap and the hole doesn't reach it, and nothing stands in between. If one of a wall's gaps can't be closed so, none is. Two pockets with material left between them stay two, and so do two keyways of one bore.
+  - **Which recesses:** slots, pockets, channels, blind slots open at one edge, four-walled and other rings of walls, and openings right through the part (`section_passages`). The floor may have a round. A counterbored or countersunk hole counts as one hole. It also holds for several holes in a wall, holes in both walls at different places, a hole drawn as two half cylinders, and a round bulge that isn't a through-hole.
+  - **What is given is whole:** such a recess is as long as both of its walls and open where it says so, and a ring of walls has whole walls and reaches a flat floor. A pocket with a chamfer along its floor is a ring that ends at the chamfer, so with a hole in its wall it isn't read.
+  - **If the hole takes most of the floor,** the pocket is still a pocket where some of the floor is left beside the hole.
+  - **What moves:** `faces` lists all strips of a wall, and later numbers in `pockets`, `slots`, `channels` and `section_recesses` move where records go or come. In our 947 test files three parts change: two lose false pockets, and one of them gets the right channel instead; in the third a slot names its side walls too, and its `deferred:slots:` name in the plan with them. No planned dimension changes.
+  - **Without a hole, too:** a pocket a few mm long whose walls are drawn in several pieces could be given as a ring of walls only (`prismatic_pockets`), because its ends were compared after rounding to 0.01 mm. It is in `pockets` now, like the same pocket with undivided walls.
+  - **Not covered:** cuts with flat sides, cuts that are only conical, holes across the wall, two holes that overlap, and a hole that reaches the recess's corner, such as a corner relief, or cuts two opposite walls at one place; a corner notch whose wall the hole cuts; a pocket with a chamfered floor; and a pocket with a round floor whose hole also takes from the round of a second wall near a corner. Those two aren't read.
+
+## 0.7.8-rc.1 (2027-01-01)
+
+**A release candidate, for users of 0.7.7 to try.** More notches, steps and touching parts are read right, and several wrong answers are gone that came without a warning. What is still wrong is listed below; the worst of it is not new.
+
+- **What you must do.** Nothing for most. Manifests written by 0.7.7 must be made again, as after every release. Make saved results again for parts where one flat STEP face holds several separate areas, or where a step's wall is divided into faces.
+- **If a Python program of yours turns warnings into errors:** it now also stops at a part where one flat face holds several separate areas, or where a flat face's outlines cross or touch.
+- **What you gain.**
+  - A part where one flat STEP face holds several separate areas is read as if they were separate faces. Before, one such face could cost it all its features.
+  - Short square notches cut in from an edge are found, and steps and ramps whose wall is divided into faces. Such a ramp has its two dimensions again.
+  - Depths of holes and counterbores are given unrounded too, in the new key `exact_depth`.
+  - Balls without a full seam, such as a bead with a bore or a ball with a flat, are read on the right side: points, shared volumes, boxes and drawings. Points beside the tip of a cone or the pole of a ball are, too.
+  - More pairs of solids that only touch get their shared volume of 0, such as a nut on a rod, and more with round walls that dip into flat ones get a volume.
+  - `Part::bounds` no longer stops the program on threads with very short spline edges.
+  - New in Rust, only on request: features from a triangle mesh.
+- **What reads differently.**
+  - **Two openings in line with a floor or skin between them** are two slots now, where the floor is thicker than 0.001 mm. Up to 1% of material used to count as nothing, so there can be two short slots for one long one.
+  - **A short notch** is in `edge_open_prismatic_recesses` and `section_recesses`, and some of the `step_levels` it gave before are gone.
+  - **Sizes from a mesh are estimates:** status `estimated_from_mesh`, never `verified`.
+  - Later numbers of `risers`, and the names in the dimension plan that list a wall's faces, can move for a part with a divided wall.
+- **What is still wrong, without a warning.** All of it is so in 0.7.7 too.
+  - **Thin closed outlines:** if a file writes the edge of a thin blade or foil as one closed spline and cuts it into several edges, a volume can come out up to three times too large, with the solid called valid. It begins where the two sides are nearer together than about 1/300 of the outline's length, at a sharp end already at 1/30. No edge in our 6,322 readable test files is affected (For #858).
+  - **Turned parts that come to a point on their axis,** written as splines, such as rounded tips and lenses: points inside can read as outside, and boxes and distances can be wrong (#983, #956).
+  - **A pocket or slot with a hole that cuts into its wall** can be missing, or be given as two thin false ones (#714). So can one whose corner a hole takes away.
+  - **Spline faces that close on themselves:** a hole in one can count as material, and a piece of a ring can get an area several times too large (#858).
+  - **Meshes:** about 1 part in 40 gets a small hole in its mesh, even with every face meshed. Ask `mesh::open_edges` over the whole part.
+  - **A hole that just touches a wall:** if the file writes the flat faces beside it as one face, the part can have no features. Here a warning names the face, but its reason is wrong (#986).
+- **What is still missing.** Many solids that touch at rounded edges or at cones, balls and tori still get no shared volume. No answer means not known, never zero.
+- **Compared with 0.7.7** on 7,216 test files: 85 read differently, all made-up parts and each for a reason listed below. Nothing 0.7.7 had right was lost there, apart from the `step_levels` of short notches named above.
+- **Time.** As 0.7.7 on five large parts: reading, recognition, face measurements, datums and plan together take between 0.1% fewer and 0.3% more instructions. A small part can take longer: a stepped shaft takes 8.6 billion instead of 5.0, about 0.4 seconds more, because a volume that can't be measured is tried a second way.
+
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
   - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
   - **Face numbers are the file's.** Every region is given under the number of the one face it is in, each number once in a list. So two features can name the same face, and in `face_accounting` a face counts as claimed if one of its regions is. A warning names each face that was split.
@@ -23,18 +62,9 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Dimension plan:** a ramp divided one above the other lost both of its dimensions along its run without a warning, and one divided side by side got one to the dividing line. Now it is planned like an undivided one.
   - **Now:** faces in one plane that share an edge are read together, from the box around them. If their outline is no rectangle and one of them is a riser by itself, they are still read one by one, such as where a pocket's wall goes on in the step's wall.
   - **What moves:** `risers/N` and the `shoulder:` names in the plan, which list the faces. If you saved results of a part with a divided wall, its riser will correspond as `adapted`, or as new where it wasn't read before. In our 947 test files only one, made for divided walls, changes: 12 risers become 8.
-  - **Not covered:** a divided step wall with a pocket flush below it, which still gives one riser for each piece; a wall that a hole or groove cuts into strips that don't touch; and parts that stand askew in a file with 5 decimals or fewer. There the faces of a wall no longer lie in one plane closely enough, and with 6 decimals that can happen too. They are read as before.
+  - **Not covered:** a wall that a hole or groove cuts into strips that don't touch; and parts that stand askew in a file with 5 decimals or fewer. There the faces of a wall no longer lie in one plane closely enough, and with 6 decimals that can happen too. They are read as before.
 
 - **A step's position in the dimension plan is exact (For #714).** It was rounded to 0.001 mm where a step is located by its wall, so a planned dimension could be off by up to 0.0001 mm. Three of the 13,633 in our 947 test files move.
-
-- **A recess whose wall a round hole cuts is read as one without the hole (For #714).** The hole leaves two strips of the wall, and each was read as a wall of its own. So there were slices instead of the recess, two channels for one slot for example, or nothing at all.
-  - **Now:** the strips count as one wall if the hole is all that parts them: both end on the same round cut, the wall opposite covers the gap and the hole doesn't reach it, and nothing stands in between. If one of a wall's gaps can't be closed so, none is. Two pockets with material left between them stay two, and so do two keyways of one bore.
-  - **Which recesses:** slots, pockets, channels, blind slots open at one edge, four-walled and other rings of walls, and openings right through the part (`section_passages`). The floor may have a round. A counterbored or countersunk hole counts as one hole. It also holds for several holes in a wall, holes in both walls at different places, a hole drawn as two half cylinders, and a round bulge that isn't a through-hole.
-  - **What is given is whole:** such a recess is as long as both of its walls and open where it says so, and a ring of walls has whole walls and reaches a flat floor. A pocket with a chamfer along its floor is a ring that ends at the chamfer, so with a hole in its wall it isn't read.
-  - **If the hole takes most of the floor,** the pocket is still a pocket where some of the floor is left beside the hole.
-  - **What moves:** `faces` lists all strips of a wall, and later numbers in `pockets`, `slots`, `channels` and `section_recesses` move where records go or come. In our 947 test files three parts change: two lose false pockets, and one of them gets the right channel instead; in the third a slot names its side walls too, and its `deferred:slots:` name in the plan with them. No planned dimension changes.
-  - **Without a hole, too:** a pocket a few mm long whose walls are drawn in several pieces could be given as a ring of walls only (`prismatic_pockets`), because its ends were compared after rounding to 0.01 mm. It is in `pockets` now, like the same pocket with undivided walls.
-  - **Not covered:** cuts with flat sides, cuts that are only conical, holes across the wall, two holes that overlap, and a hole that reaches the recess's corner, such as a corner relief, or cuts two opposite walls at one place; a corner notch whose wall the hole cuts; a pocket with a chamfered floor; and a pocket with a round floor whose hole also takes from the round of a second wall near a corner. Those two aren't read.
 
 - **A square notch cut in from an edge is found also if it is shorter than wide (For #970).** Cut down from a face and open to one side, along the part's main directions, it was a slot only if it was at least as long as it is wide, one way or the other. A shorter one mostly gave step levels and no cut, so a drawing couldn't size or place it.
   - **Also found now:** such a notch of any length that opens in a face lying further in than the part's outermost one, such as in the floor of a step. The blind slot rule only takes one in the outermost face.
