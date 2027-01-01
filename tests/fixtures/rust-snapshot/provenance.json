@@ -412,7 +412,11 @@
     "tests/fixtures/edge_breaks/vslot.step": "c4b60beafd1bc3378e9b2308a6cdc8b01694a62a073f4226564cb5a565b33d80",
     "tests/fixtures/edge_open_pocket_floor_hole.step": "91ed4b52d481870cb527ee359a62e1ec3790562e67c1f2651723faa09951cfcd",
     "tests/fixtures/edge_sewn_boxes.step": "23f6ec36286720920d87282631d22ecb46f5f85ed7caabb98089172266384cf4",
-    "tests/fixtures/face_regions/README.md": "93b131034a5dca48151f980f12cd98e7a8fefac7938e6acba8fb9b930056efc9",
+    "tests/fixtures/face_regions/README.md": "f6e02bab45a605acd886588e90ce9d91dabe7c44eb12d9b23dd95a8e2cbb61e3",
+    "tests/fixtures/face_regions/bar_before_rounding.step.gz": "e216898addfc0ac31e2bc4ffc9ccd939ebe98bc11a5ef40cb1e6b838677a698b",
+    "tests/fixtures/face_regions/bar_before_rounding_apart.step.gz": "e0283e88cc60707a2a2643cbab6d3e39cb0ef4ff2e0ce71fb28fdc2564c2aa93",
+    "tests/fixtures/face_regions/bar_with_rounded_end.step.gz": "db660f78f43d7746d063693db32b85ce5ea65ed3dfbe265b661239777fd8955e",
+    "tests/fixtures/face_regions/bar_with_rounded_end_apart.step.gz": "a74fb5c6e45587c25964d4e7a3802ecb14f091612eb9729a4a8ae051537e9777",
     "tests/fixtures/face_regions/bevels_before_rounding.step.gz": "5eccd14749b0db115fc711e304110452669d2ac6e71ec947730fda8cdb0ecbb6",
     "tests/fixtures/face_regions/bevels_before_rounding_apart.step.gz": "da27fee3697191926fb2ce3e1ac1d919ab00948b52c97c384221842ea0ebec26",
     "tests/fixtures/face_regions/bevels_round_a_corner.step.gz": "09bdc1d4f15dd4048a95e4de4fcf515b8f1114110609af29c5b63e65914bccdb",
@@ -424,8 +428,8 @@
     "tests/fixtures/face_regions/comb_three_teeth_as_one_face.step.gz": "4f21627240d57fe3020225714f05fe978a1947969a0b7b8e4e8dbf46db99faf6",
     "tests/fixtures/face_regions/four_bevels_in_line.step.gz": "437705f786b64034b7dce2fb6dee01d17610c447a758f4f8e8264e972362161d",
     "tests/fixtures/face_regions/four_bevels_in_line_apart.step.gz": "91cd1e7e00c8761c417aa3c517e11b3caf8f1e6e8b82003000e723c51fb7b1b7",
-    "tests/fixtures/face_regions/open_pocket_with_post.step.gz": "ea79902597366d2140826ba50730c76598d2c0f8d7fdaceba78b8c7050645727",
-    "tests/fixtures/face_regions/open_pocket_with_post_apart.step.gz": "0b32494c9ef8c82c08a7e198638ad95b976b5e23426dcee098034bff3f9c8ca5",
+    "tests/fixtures/face_regions/open_pocket_with_post.step.gz": "1e6b0acd37e135d5d22e5048eac3a31d4385bad5b175e56db398068498599824",
+    "tests/fixtures/face_regions/open_pocket_with_post_apart.step.gz": "02e175bcc801055b4bc8944f9e4566d41b66c5059e7452a9a4c602b3e0ddc418",
     "tests/fixtures/face_regions/round_slots_in_line.step.gz": "7d97d5e4e7e5bdbc6db74cb64282d6bc770125f7262875d032608bf573345cce",
     "tests/fixtures/face_regions/round_slots_in_line_apart.step.gz": "c90d5c4154e09ed31af0eeb61bff8cf000b386334d56298548a4083cb56d8b1e",
     "tests/fixtures/face_regions/three_bevels_in_line.step.gz": "1a55dbeaecbb5f8ff6c0a562180b4869ec569250a9bd90488f91e82c2afda277",
@@ -1033,5 +1037,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "f5b8b80490754a654bcd522a8698e44249a22f32"
+  "source_commit": "82523fdf85a352ee34c8bf4941825efe7f3ee97b"
 }
