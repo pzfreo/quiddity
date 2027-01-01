@@ -121,11 +121,12 @@ struct Round {
 /// is left out; the caller chooses.
 pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
     // A face of several regions is measured, and its recesses are read, on the copy with them apart.
-    let cut = (recognition.features.owners.is_some())
-        .then(|| crate::regions::Regions::of(part).cut)
-        .flatten();
+    let cut = recognition.copy.as_deref();
     let mut flats = flats(part);
-    if let Some((copy, owners)) = &cut {
+    if let Some(crate::regions::Recognised {
+        part: copy, owners, ..
+    }) = cut
+    {
         flats.retain(|f| owners.regions(f.face).is_empty());
         flats.extend((0..part.faces.len()).filter_map(|face| {
             let regions = owners.regions(face);
@@ -148,7 +149,7 @@ pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
             .collect();
     let ends = match &cut {
         None => Recesses::of(part, &records, &flats, &rounds),
-        Some((copy, owners)) => Recesses::of_regions(copy, owners),
+        Some(copy) => Recesses::of_regions(copy),
     };
     let axes = axis_groups(&rounds, |_| true);
     let turned = turned(&records, &flats, &rounds).map(|(axis, ids)| Turned {
@@ -163,7 +164,7 @@ pub fn candidates(part: &Part, recognition: &Recognition) -> DatumCandidates {
     let mut planes = plane_groups(&all, &ends);
     for group in &mut planes {
         for (&face, area) in group.faces.iter().zip(&mut group.face_areas) {
-            let whole = (cut.as_ref()).is_none_or(|(_, owners)| owners.regions(face).is_empty());
+            let whole = cut.is_none_or(|copy| copy.owners.regions(face).is_empty());
             if whole && part.face_has_hole_overlap(face) {
                 *area = f64::NAN;
                 group.area = f64::NAN;
@@ -365,10 +366,10 @@ struct Recesses {
 impl Recesses {
     /// [`Recesses::of`] where a face bounds several regions: read on the copy that was
     /// recognised, by its own numbers, since only one of them may be the recess's. The face is a
-    /// recess face when all of its regions are. Such a part is recognised a second time.
-    fn of_regions(copy: &Part, owners: &crate::regions::Owners) -> Self {
-        let recognition = crate::correspondence::recognise(copy);
-        let mut records = crate::recognition::document(&recognition, copy.faces.len()).records;
+    /// recess face when all of its regions are.
+    fn of_regions(read: &crate::regions::Recognised) -> Self {
+        let (copy, owners) = (&read.part, &read.owners);
+        let mut records = crate::recognition::document(&read.recognition, copy.faces.len()).records;
         records.retain(|r| !r.is_refusal());
         let read = Recesses::of(copy, &records, &flats(copy), &rounds(copy));
         let recess = owners.whole(&read.recess);

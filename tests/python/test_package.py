@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import warnings
 from collections import Counter
 
 import pytest
@@ -512,3 +513,41 @@ def test_the_command_line_tells_of_a_face_that_could_not_be_read(command):
     assert run.returncode == 0 and json.loads(run.stdout)
     assert b"geometry did not resolve (faces [1], edges [])" in run.stderr
     assert b"did not resolve" not in cli(*command, PLATE).stderr
+
+
+REGIONS = FIXTURES / "face_regions"
+
+
+def told(call):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        call()
+    return [str(w.message) for w in caught]
+
+
+def test_a_split_face_is_told_by_every_call():
+    path = REGIONS / "open_pocket_with_post.step.gz"
+    for call in [quiddity.recognise, quiddity.recognise_with_evidence, quiddity.evidence, quiddity.fingerprints]:
+        messages = told(lambda: call(str(path)))
+        assert len(messages) == 1, messages
+        assert "face 2: its loops bound 2 separate regions" in messages[0]
+    run = cli("evidence", path)
+    assert run.returncode == 0 and b"2 separate regions" in run.stderr
+
+
+@pytest.mark.filterwarnings("ignore::UserWarning")
+def test_stored_fingerprints_keep_the_regions():
+    """A bevel's continuation in a face of several is the same from STEP and from JSON."""
+    old, new = (REGIONS / f"bevels_{n}.step.gz" for n in ["before_rounding", "round_a_corner"])
+    expected = quiddity.correspond(str(old), str(new))
+    assert len(expected["continuations"]) == 1
+    a, b = quiddity.fingerprints(str(old)), quiddity.fingerprints(str(new))
+    assert "regions" in a and "regions" not in quiddity.fingerprints(str(PLATE))
+    forms = [lambda d: d, json.dumps, lambda d: json.dumps(d).encode()]
+    for form in forms:
+        assert quiddity.correspond(form(a), str(new)) == expected
+        assert quiddity.correspond(str(old), form(b)) == expected
+        assert quiddity.correspond(form(a), form(b)) == expected
+    a["regions"]["faces"].pop()
+    with pytest.raises(quiddity.QuiddityError):
+        quiddity.correspond(a, str(new))

@@ -241,6 +241,23 @@ pub fn is_unread_geometry(warning: &str) -> bool {
     warning.contains(UNREAD)
 }
 
+/// What to tell of a part's flat faces that bound several regions: one warning for each that
+/// recognition splits, and for each that it can't.
+pub fn region_warnings(path: &str, part: &Part) -> Vec<String> {
+    told_of_regions(path, &crate::regions::Regions::of(part).notes)
+}
+
+pub(crate) fn told_of_regions(path: &str, notes: &[String]) -> Vec<String> {
+    let notes = notes.iter();
+    notes.map(|n| format!("{path}: warning: {n}")).collect()
+}
+
+/// Whether a warning is about a face of several regions ([`region_warnings`]).
+pub fn is_region_warning(warning: &str) -> bool {
+    use crate::regions::{SPLIT, WHOLE};
+    warning.contains(SPLIT) || warning.ends_with(WHOLE)
+}
+
 const UNREAD: &str = "geometry did not resolve";
 
 /// How many faces or edges a warning names.
@@ -419,12 +436,7 @@ pub(crate) fn recognition_warnings(
             .iter()
             .map(|repair| format!("{path}: warning: {repair}")),
     );
-    warnings.extend(
-        recognition
-            .face_notes
-            .iter()
-            .map(|note| format!("{path}: warning: {note}")),
-    );
+    warnings.extend(told_of_regions(path, &recognition.face_notes));
     if let Some(bodies) = document.bodies.as_ref().filter(|b| b.solids > 1) {
         warnings.push(format!(
             "{path}: warning: {} solids recognised together as one part; records may pair \

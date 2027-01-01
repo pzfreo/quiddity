@@ -27,10 +27,7 @@ impl Input {
     /// [`crate::correspondence::recognise`] on this same *part*: the input then equals
     /// `from_recognition`'s. Passing a recognition of a different part, or one made with other
     /// options ([`crate::correspondence::recognise_with`]), is the caller's error; the
-    /// face accounting read from it would then not be this part's. Where a face bounds several
-    /// separate regions, *recognition* has the file's face numbers and the planner needs those of
-    /// the copy with the regions apart: such a part is recognised a second time, and
-    /// *recognition* is not read.
+    /// face accounting read from it would then not be this part's.
     pub fn from_recognition_with(
         part: &crate::Part,
         recognition: &crate::correspondence::Recognition,
@@ -47,11 +44,20 @@ impl Input {
         datums: Vec<Datum>,
         policy: Policy,
     ) -> Result<Self, String> {
-        let Some((cut, owners)) = crate::regions::Regions::of(part).cut else {
-            return Self::build(part, recognition, datums, policy);
+        // What was recognised on the copy goes with a recognition; without one the copy is made.
+        let carried = recognition.and_then(|r| r.copy.as_deref());
+        let cut = match carried {
+            Some(_) => None,
+            None => crate::regions::Regions::of(part).cut,
         };
-        // The copy's own recognition: *recognition* has the file's numbers.
-        let input = Self::build(&cut, None, datums, policy)?;
+        let (input, owners) = match (carried, &cut) {
+            (Some(copy), _) => {
+                let read = Some(&copy.recognition);
+                (Self::build(&copy.part, read, datums, policy)?, &copy.owners)
+            }
+            (None, Some((cut, owners))) => (Self::build(cut, None, datums, policy)?, owners),
+            (None, None) => return Self::build(part, recognition, datums, policy),
+        };
         let mut value = serde_json::to_value(&input).map_err(|e| e.to_string())?;
         owners.put_back_in(&mut value);
         serde_json::from_value(value).map_err(|e| e.to_string())

@@ -21,6 +21,7 @@ mod replace;
 mod treatments;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,7 +39,7 @@ pub use align::Motion;
 pub use congruent::{congruent, congruent_with};
 pub use fingerprint::{
     FINGERPRINT_VERSION, FaceFingerprint, FeatureFingerprint, Fingerprints, PRODUCER,
-    READABLE_VERSIONS, fingerprint,
+    READABLE_VERSIONS, RegionFingerprint, RegionFingerprints, fingerprint,
 };
 pub use treatments::{ChamferTrim, Continuation, end_chamfer_trims};
 
@@ -71,6 +72,9 @@ pub struct Recognition {
     /// What to tell of faces that bound several regions ([`crate::regions`]).
     #[serde(skip)]
     pub(crate) face_notes: Vec<String>,
+    /// Where a face bounds several regions: what was recognised on the copy with them apart.
+    #[serde(skip)]
+    pub(crate) copy: Option<Arc<crate::regions::Recognised>>,
     /// Which faces were fitted to a triangle mesh ([`crate::mesh`]); empty where none was.
     #[serde(skip)]
     pub(crate) estimated_faces: Vec<bool>,
@@ -147,7 +151,10 @@ pub(crate) fn recognise_with_k_factor(part: &Part, k_factor: KFactor) -> Recogni
     let part = part.recognition_part();
     let regions = Regions::of(part);
     let mut recognition = match regions.cut {
-        Some((cut, owners)) => owners.recognition(part, recognise_copy(&cut, k_factor)),
+        Some((cut, owners)) => {
+            let recognition = recognise_copy(&cut, k_factor);
+            owners.recognition(part, cut, recognition)
+        }
         None => recognise_copy(part, k_factor),
     };
     recognition.face_notes = regions.notes;
@@ -193,6 +200,7 @@ fn normalisation_refused(part: &Part) -> Recognition {
         budget: crate::recognition::Budget::of(part),
         body_evidence: BTreeMap::new(),
         face_notes: Vec::new(),
+        copy: None,
         estimated_faces: Vec::new(),
     }
 }
@@ -227,6 +235,7 @@ fn publish(
             budget: crate::recognition::Budget::of(part),
             body_evidence,
             face_notes: Vec::new(),
+            copy: None,
             estimated_faces: Vec::new(),
         }
     } else {
@@ -242,6 +251,7 @@ fn publish(
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
             face_notes: Vec::new(),
+            copy: None,
             estimated_faces: Vec::new(),
         }
     }
@@ -296,7 +306,7 @@ fn joint_analysis(
         Some((cut, owners)) => {
             let (recognition, evidence) = joint_analysis_of_copy(&cut, k_factor);
             let evidence = evidence.map(|document| owners.evidence(part, document));
-            (owners.recognition(part, recognition), evidence)
+            (owners.recognition(part, cut, recognition), evidence)
         }
         None => joint_analysis_of_copy(part, k_factor),
     };
@@ -378,6 +388,7 @@ pub(crate) fn caller_space_recognise(part: &Part) -> Recognition {
             budget: crate::recognition::Budget::of(part),
             body_evidence: BTreeMap::new(),
             face_notes: Vec::new(),
+            copy: None,
             estimated_faces: Vec::new(),
         }
     })
@@ -959,6 +970,42 @@ pub fn correspond_with(
     new: &Fingerprints,
     th: &Thresholds,
 ) -> Result<Correspondence, CorrespondError> {
+    let (mut whole, told) = correspond_faces(old, new, th)?;
+    let apart = |which, prints: &Fingerprints| {
+        let apart = prints.apart();
+        apart.map_err(|reason| CorrespondError::Malformed { which, reason })
+    };
+    let (a, b) = (apart(Revision::Old, old)?, apart(Revision::New, new)?);
+    if a.is_none() && b.is_none() {
+        return Ok(whole);
+    }
+    // A face of several regions is one face of the file, but not one place for the features on
+    // it: these are matched with the regions apart, and the faces as the file has them.
+    let (regions, own) =
+        correspond_faces(a.as_ref().unwrap_or(old), b.as_ref().unwrap_or(new), th)?;
+    whole
+        .questions
+        .splice(..told, regions.questions.into_iter().take(own));
+    let same = whole.new_faces.is_empty() && whole.faces.iter().all(|e| e.class == Class::Carried);
+    whole.verdict = match (same, regions.verdict, whole.verdict) {
+        (false, _, _) | (_, Verdict::Changed, _) => Verdict::Changed,
+        (true, other, Verdict::Changed) => other,
+        (true, _, verdict) => verdict,
+    };
+    whole.features = regions.features;
+    whole.new_features = regions.new_features;
+    whole.replacements = regions.replacements;
+    whole.continuations = regions.continuations;
+    Ok(whole)
+}
+
+/// [`correspond_with`] with every face as one place, and how many of the questions are about
+/// features.
+fn correspond_faces(
+    old: &Fingerprints,
+    new: &Fingerprints,
+    th: &Thresholds,
+) -> Result<(Correspondence, usize), CorrespondError> {
     let merged = |f: &Fingerprints| {
         (f.can_merge_legacy_families()
             && f.features.iter().any(|feature| {
@@ -1014,6 +1061,7 @@ pub fn correspond_with(
     let coincident = chosen.coincident_faces();
     let mut questions = Vec::new();
     let (mut features, mut new_features) = chosen.match_features(&coincident, &mut questions);
+    let told = questions.len();
     let (mut faces, new_faces) = chosen.match_faces(&features, &coincident, &mut questions);
     // Pairing needs the face map, which is made from the per-family matches above.
     let chosen_map = face_map(&faces);
@@ -1104,7 +1152,7 @@ pub fn correspond_with(
         &chosen_map,
         chosen.value_rel(th.same_rel),
     );
-    Ok(Correspondence {
+    let found = Correspondence {
         self_fit,
         replacements,
         continuations,
@@ -1118,7 +1166,8 @@ pub fn correspond_with(
         questions,
         alternatives,
         edges,
-    })
+    };
+    Ok((found, told))
 }
 
 /// Which revision's fingerprints a [`CorrespondError`] is about.

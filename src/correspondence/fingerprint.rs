@@ -46,6 +46,35 @@ pub struct Fingerprints {
     pub scale: f64,
     pub features: Vec<FeatureFingerprint>,
     pub faces: Vec<FaceFingerprint>,
+    /// What tells the regions of a face apart where a flat face bounds several: absent in every
+    /// other part, and in fingerprints made before 0.7.8.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regions: Option<RegionFingerprints>,
+}
+
+/// The regions of the flat faces that bound several, each of which was recognised as a face of
+/// its own. With them [`Fingerprints::faces`] and the features are read as if the file had
+/// separate faces: the first region has the face's number, the others follow the last face.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RegionFingerprints {
+    /// Every region of these faces, by `index`.
+    pub faces: Vec<RegionFingerprint>,
+    /// For each feature on such a face, by id, its regions.
+    pub features: BTreeMap<String, Vec<usize>>,
+}
+
+/// One region: what differs from its face.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct RegionFingerprint {
+    pub index: usize,
+    /// The file's face it is a region of.
+    pub face: usize,
+    pub area: Option<f64>,
+    pub centroid: V3,
+    /// As [`FaceFingerprint::neighbours`], by region where a neighbour has several.
+    pub neighbours: Vec<(usize, String)>,
 }
 
 impl Fingerprints {
@@ -74,6 +103,120 @@ impl Fingerprints {
         out
     }
 
+    /// These fingerprints as of a part with its regions as separate faces; `None` where no face
+    /// has several. The reason where [`Self::regions`] contradicts the faces or the features.
+    pub(crate) fn apart(&self) -> Result<Option<Self>, String> {
+        let Some(regions) = &self.regions else {
+            return Ok(None);
+        };
+        let n = self.faces.len();
+        let total = n + regions.faces.iter().filter(|r| r.index >= n).count();
+        // The regions by their numbers, and each face's.
+        let mut by_index: BTreeMap<usize, &RegionFingerprint> = BTreeMap::new();
+        let mut of_face: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for r in &regions.faces {
+            let first = r.index == r.face;
+            if r.face >= n || r.index >= total || (r.index < n && !first) {
+                return Err(format!("give region {} of face {}", r.index, r.face));
+            }
+            if by_index.insert(r.index, r).is_some() {
+                return Err(format!("give region {} twice", r.index));
+            }
+            of_face.entry(r.face).or_default().push(r.index);
+        }
+        for (face, own) in &of_face {
+            if own.len() < 2 || !own.contains(face) || self.faces[*face].surface != "plane" {
+                return Err(format!("give face {face} regions {own:?}"));
+            }
+        }
+        let owner = |i: usize| by_index.get(&i).map_or(i, |r| r.face);
+        let sorted = |mut all: Vec<usize>| {
+            all.sort_unstable();
+            all.dedup();
+            all
+        };
+        // A face's neighbours are its regions' together, and two regions meet both ways.
+        for (face, own) in &of_face {
+            let mut met = Vec::new();
+            for &i in own {
+                for (g, arc) in &by_index[&i].neighbours {
+                    let back = by_index.get(g).is_none_or(|other| {
+                        other.face != *face && other.neighbours.contains(&(i, arc.clone()))
+                    });
+                    if *g >= total || !back {
+                        return Err(format!("give region {i} neighbour {g}"));
+                    }
+                    met.push(owner(*g));
+                }
+            }
+            let whole = self.faces[*face].neighbours.iter().map(|(g, _)| *g);
+            if sorted(met) != sorted(whole.collect()) {
+                return Err(format!(
+                    "give face {face} other neighbours than its regions"
+                ));
+            }
+        }
+        let mut out = self.clone();
+        out.regions = None;
+        for i in n..total {
+            let face = &self.faces[by_index[&i].face];
+            out.faces.push(FaceFingerprint {
+                index: i,
+                ..face.clone()
+            });
+        }
+        for (&i, r) in &by_index {
+            let own = &mut out.faces[i];
+            own.area = r.area;
+            own.centroid = r.centroid;
+            own.support = Some(r.centroid);
+            own.normal = r.area.and(own.axis);
+            own.neighbours.clone_from(&r.neighbours);
+        }
+        // The other faces meet the regions, not the face.
+        for h in (0..n).filter(|h| !of_face.contains_key(h)) {
+            let meets = |g: &usize| of_face.contains_key(g);
+            if !out.faces[h].neighbours.iter().any(|(g, _)| meets(g)) {
+                continue;
+            }
+            let regions = by_index.iter().flat_map(|(&i, r)| {
+                let own = r.neighbours.iter().filter(|(g, _)| *g == h);
+                own.map(move |(_, arc)| (i, arc.clone()))
+            });
+            let regions: Vec<_> = regions.collect();
+            let own = &mut out.faces[h].neighbours;
+            own.retain(|(g, _)| !meets(g));
+            own.extend(regions);
+            own.sort();
+        }
+        let kinds: Vec<String> = out.faces.iter().map(|f| f.surface.clone()).collect();
+        for face in &mut out.faces {
+            let met = face.neighbours.iter();
+            face.adjacency = met.map(|(g, arc)| format!("{}:{arc}", kinds[*g])).collect();
+            face.adjacency.sort();
+        }
+        for id in regions.features.keys() {
+            if !self.features.iter().any(|f| &f.id == id) {
+                return Err(format!("give regions of {id}, which is no feature"));
+            }
+        }
+        for feature in &mut out.features {
+            let own = regions.features.get(&feature.id);
+            let own = own.map_or(&[][..], Vec::as_slice);
+            let on: Vec<usize> = (feature.faces.iter().copied())
+                .filter(|f| of_face.contains_key(f))
+                .collect();
+            let known = own.iter().all(|i| by_index.contains_key(i));
+            if !known || sorted(own.iter().map(|&i| owner(i)).collect()) != sorted(on) {
+                return Err(format!("give {} regions {own:?}", feature.id));
+            }
+            feature.faces.retain(|f| !of_face.contains_key(f));
+            feature.faces.extend(own);
+            feature.faces = sorted(std::mem::take(&mut feature.faces));
+        }
+        Ok(Some(out))
+    }
+
     pub(super) fn can_merge_legacy_families(&self) -> bool {
         matches!(
             self.fingerprint_version.as_str(),
@@ -88,6 +231,7 @@ impl Fingerprints {
             scale,
             features: Vec::new(),
             faces: Vec::new(),
+            regions: None,
         }
     }
 }
@@ -1564,6 +1708,7 @@ fn fingerprint_with_axes(
         scale,
         features: out,
         faces,
+        regions: None,
     }
 }
 

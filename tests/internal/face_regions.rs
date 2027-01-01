@@ -615,7 +615,11 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
             ..
         } = recognise_with_evidence(&many);
         let apart = recognition.clone();
-        let recognition = owners().recognition(&one, recognition);
+        let recognition = {
+            let order: Vec<usize> = (0..many.faces.len()).collect();
+            let copy = many.with_faces_in_order(&order).unwrap();
+            owners().recognition(&one, copy, recognition)
+        };
         let document = crate::recognition::document(&recognition, count);
         let input = crate::dimensioning::Input::from_recognition_with(
             &many,
@@ -658,12 +662,19 @@ fn joined_coplanar_faces_give_what_separate_ones_give() {
         for (key, a, b) in beside(&one, (&many, &apart), &owners()) {
             differences(&a, &b, key, &mut found);
         }
-        let last = last_face("", &ours);
+        let prints: crate::correspondence::Fingerprints =
+            serde_json::from_value(ours["output"]["fingerprints"].clone()).unwrap();
+        // The regions' own numbers, of which this is the only place: with them the prints are those
+        // of separate faces again.
+        let mut named = ours.clone();
+        named["output"]["fingerprints"]["regions"].take();
+        let rebuilt = json_of(prints.apart().unwrap().unwrap());
+        let separate = json_of(&apart.fingerprints);
+        differences(&rebuilt, &separate, "apart", &mut found);
+        let last = last_face("", &named);
         if last >= count {
             found.push(format!("a face {last} of {count}"));
         }
-        let prints: crate::correspondence::Fingerprints =
-            serde_json::from_value(ours["output"]["fingerprints"].clone()).unwrap();
         let own = correspond(&prints, &prints).unwrap();
         if own.faces.len() != count || own.faces.iter().any(|e| e.new.is_none_or(|f| f >= count)) {
             found.push("does not correspond to itself".into());

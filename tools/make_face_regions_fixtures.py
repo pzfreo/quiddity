@@ -14,7 +14,17 @@ import re
 import tempfile
 from pathlib import Path
 
-from build123d import Align, Box, Cylinder, Location, Rotation, chamfer, export_step, fillet
+from build123d import (
+    Align,
+    Box,
+    Cylinder,
+    GeomType,
+    Location,
+    Rotation,
+    chamfer,
+    export_step,
+    fillet,
+)
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 OUT = FIXTURES / "face_regions"
@@ -96,7 +106,8 @@ def exported(shape):
     with tempfile.TemporaryDirectory() as tmp:
         step = Path(tmp) / "shape.step"
         export_step(shape, str(step))
-        return step.read_text()
+        # One statement to a line: the patterns here read whole ones.
+        return re.sub(r"\n +", "", step.read_text())
 
 
 def both(text, name, wanted):
@@ -189,6 +200,37 @@ def bevels(count, radius):
 slanted = lambda n: n[1] > 0.1 and n[2] > 0.1
 both(bevels(3, 0), "three_bevels_in_line", slanted)
 both(bevels(4, 3), "four_bevels_in_line", slanted)
+
+def round_a_corner(corner):
+    """Three bevels in line on a 100 mm long block. With *corner* both uprights of the last piece
+    are rounded, 8 mm, and its bevel goes on round them and along the sides."""
+    block = Box(100, 40, 20, align=(Align.MIN,) * 3)
+    for x in (30, 70):
+        block = block - Location((x, -1, 8)) * Box(6, 42, 20, align=(Align.MIN,) * 3)
+    near = lambda a, b: abs(a - b) < 1e-6
+    if corner:
+        at = [(e, e.center()) for e in block.edges()]
+        ends = [e for e, c in at if near(c.Y, 40) and (near(c.X, 76) or near(c.X, 100))]
+        block = fillet([e for e in ends if abs(e.tangent_at(0.5).Z) > 0.9], 8)
+    top = [e for e in block.edges() if near(e.start_point().Z, 20) and near(e.end_point().Z, 20)]
+    pick = [e for e in top if near(e.start_point().Y, 40) and near(e.end_point().Y, 40)]
+    if corner:
+        pick += [e for e in top if e.geom_type == GeomType.CIRCLE]
+        for x in (76, 100):
+            pick += [e for e in top if near(e.start_point().X, x) and near(e.end_point().X, x)]
+    return exported(chamfer(pick, 3))
+
+
+along = lambda n: slanted(n) and abs(n[0]) < 1e-6
+both(round_a_corner(False), "bevels_before_rounding", along)
+both(round_a_corner(True), "bevels_round_a_corner", along)
+
+# An 80 x 40 x 30 mm channel with 2 mm walls and a groove, 0.5 mm deep, down the inside of one.
+channel = Box(80, 40, 2, align=corner)
+for y in (0, 38):
+    channel = channel + Location((0, y, 0)) * Box(80, 2, 30, align=corner)
+channel = channel - Location((35, 1.5, 2)) * Box(10, 1, 30, align=corner)
+both(exported(channel), "channel_with_a_groove", lambda n: abs(n[1]) == 1)
 
 comb = gzip.decompress((FIXTURES / "fine_pitch_comb.step.gz").read_bytes()).decode()
 # The ends of the three teeth at one side.

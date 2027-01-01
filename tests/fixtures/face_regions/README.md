@@ -18,6 +18,10 @@ connected; some systems still write faces that share a plane as one.
 - `three_bevels_in_line` is a 100 x 40 x 20 mm block whose upper edge is cut in four, three of the pieces
   with a 3 mm bevel, all one face. `four_bevels_in_line` is its next revision: the fourth piece is
   bevelled in the same face, and the corner it ends at is rounded.
+- `bevels_before_rounding` is such a block with three bevelled pieces. In `bevels_round_a_corner`, its next
+  revision, the uprights at both ends of the last piece are rounded and its bevel goes on round them.
+- `channel_with_a_groove` is an 80 x 40 x 30 mm channel with 2 mm walls and a groove 10 mm wide and 0.5 mm
+  deep down the inside of one. The wall's inside on both sides of the groove is one face.
 - The same names with `_apart` have these faces as separate ones.
 
 The tests are in `src/regions.rs`.

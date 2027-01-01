@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use crate::correspondence::Recognition;
+use crate::correspondence::{Fingerprints, Recognition, RegionFingerprint, RegionFingerprints};
 use crate::evidence_view::EvidenceDocument;
 use crate::kernel::brep::{Part, UnclearLoops};
 use crate::recognition::{ContinuityGroup, FaceAccounting, RecognitionDocument};
@@ -17,6 +17,19 @@ use crate::recognition::{ContinuityGroup, FaceAccounting, RecognitionDocument};
 /// For each face recognition worked on, the file's face it is (a region of).
 #[derive(Clone, Debug)]
 pub(crate) struct Owners(Arc<[usize]>);
+
+/// What was recognised on the copy of a part with its regions apart, by the copy's numbers.
+#[derive(Debug)]
+pub(crate) struct Recognised {
+    pub part: Part,
+    pub recognition: Recognition,
+    pub owners: Owners,
+}
+
+/// What every line of [`Regions::notes`] about a face that was cut says.
+pub(crate) const SPLIT: &str = "separate regions, so it was recognised";
+/// What every one about a face left whole ends with.
+pub(crate) const WHOLE: &str = "so it was not split into its regions";
 
 /// A part's flat faces read for their regions, before the first recogniser.
 pub(crate) struct Regions {
@@ -55,8 +68,8 @@ impl Regions {
         let read = part.face_regions();
         let cut = read.cut.iter().map(|(face, count)| {
             format!(
-                "face {face}: its loops bound {count} separate regions, so it was recognised as \
-                 {count} faces, all given as face {face}"
+                "face {face}: its loops bound {count} {SPLIT} as {count} faces, all given as face \
+                 {face}"
             )
         });
         let unclear = read.unclear.iter().map(|(face, why)| {
@@ -65,7 +78,7 @@ impl Regions {
                 UnclearLoops::Misplaced => "its loops run the wrong way for the regions they bound",
                 _ => "its loops cross, touch or lie too close together to tell",
             };
-            format!("face {face}: {why}, so it was not split into its regions")
+            format!("face {face}: {why}, {WHOLE}")
         });
         Self {
             notes: cut.chain(unclear).collect(),
@@ -191,6 +204,8 @@ impl Owners {
                 if changed && ascending {
                     items.sort_by_key(Value::as_u64);
                     items.dedup();
+                } else if changed && items.iter().all(|i| i["first_face"].is_u64()) {
+                    join_pairs(items);
                 } else if changed {
                     let mut kept: Vec<Value> = Vec::with_capacity(items.len());
                     for item in std::mem::take(items) {
@@ -227,18 +242,48 @@ impl Owners {
         }
     }
 
-    /// *recognition* of the cut copy as that of *part*: the features' faces and the faces'
-    /// own fingerprints are the file's. What a feature measures stays that of its regions.
-    pub fn recognition(self, part: &Part, mut recognition: Recognition) -> Recognition {
-        for feature in &mut recognition.fingerprints.features {
+    /// *recognition* of the *cut* copy as that of *part*: the features' faces and the faces'
+    /// own fingerprints are the file's. What a feature measures stays that of its regions. The
+    /// recognition as it was made goes along, for what is read from it and the part together.
+    pub fn recognition(self, part: &Part, cut: Part, recognition: Recognition) -> Recognition {
+        let mut own = recognition.clone();
+        own.fingerprints.regions = Some(self.fingerprints(&recognition.fingerprints));
+        for feature in &mut own.fingerprints.features {
             self.put_back(&mut feature.faces);
         }
-        recognition.fingerprints.faces =
+        own.fingerprints.faces =
             crate::correspondence::fingerprint(part, &Default::default()).faces;
-        recognition.bodies = crate::recognition::Bodies::of(part);
-        recognition.budget = crate::recognition::Budget::of(part);
-        recognition.features.owners = Some(self);
-        recognition
+        own.bodies = crate::recognition::Bodies::of(part);
+        own.budget = crate::recognition::Budget::of(part);
+        own.features.owners = Some(self.clone());
+        own.copy = Some(Arc::new(Recognised {
+            part: cut,
+            recognition,
+            owners: self,
+        }));
+        own
+    }
+
+    /// What tells the regions apart in *prints*, the copy's: see [`RegionFingerprints`].
+    fn fingerprints(&self, prints: &Fingerprints) -> RegionFingerprints {
+        let region = |f: &usize| !self.regions(self.of(*f)).is_empty();
+        let faces = prints.faces.iter().filter(|f| region(&f.index));
+        let features = prints.features.iter().filter_map(|f| {
+            let own: Vec<usize> = f.faces.iter().copied().filter(|f| region(f)).collect();
+            (!own.is_empty()).then(|| (f.id.clone(), own))
+        });
+        RegionFingerprints {
+            faces: faces
+                .map(|f| RegionFingerprint {
+                    index: f.index,
+                    face: self.of(f.index),
+                    area: f.area,
+                    centroid: f.centroid,
+                    neighbours: f.neighbours.clone(),
+                })
+                .collect(),
+            features: features.collect(),
+        }
     }
 
     fn groups(&self, groups: &mut [ContinuityGroup]) {
@@ -303,6 +348,42 @@ impl Owners {
         document.face_sources.truncate(part.faces.len());
         document.budget = crate::recognition::Budget::of(part);
         document
+    }
+}
+
+/// Wall pairs of the same two faces as one, where their thicknesses agree as recognition compares
+/// them. Each run of thicknesses in which every one agrees with the next is one pair, with the
+/// least of them: neither the run nor the least depends on the order the pairs come in.
+fn join_pairs(items: &mut Vec<Value>) {
+    let mut groups: Vec<([u64; 2], Vec<Value>)> = Vec::new();
+    for mut item in std::mem::take(items) {
+        let mut faces = ["first_face", "second_face"].map(|k| item[k].as_u64().unwrap_or(0));
+        faces.sort_unstable();
+        item["first_face"] = faces[0].into();
+        item["second_face"] = faces[1].into();
+        match groups.iter_mut().find(|(own, _)| *own == faces) {
+            Some((_, pairs)) => pairs.push(item),
+            None => groups.push((faces, vec![item])),
+        }
+    }
+    let thickness = |v: &Value| v["thickness"].as_f64();
+    for (_, mut pairs) in groups {
+        pairs.sort_by(|a, b| {
+            let [a, b] = [a, b].map(|v| thickness(v).unwrap_or(f64::INFINITY));
+            a.total_cmp(&b)
+        });
+        let mut last: Option<Option<f64>> = None;
+        for pair in pairs {
+            let own = thickness(&pair);
+            let same = last.is_some_and(|last| match (last, own) {
+                (Some(a), Some(b)) => crate::features::thin_walls::same_thickness(a, b),
+                (a, b) => a == b,
+            });
+            last = Some(own);
+            if !same {
+                items.push(pair);
+            }
+        }
     }
 }
 
@@ -753,6 +834,227 @@ mod tests {
         };
         assert_eq!(one.iter().filter(|r| fitted(r)).count(), 1, "{one:?}");
         assert_eq!(one, apart);
+    }
+
+    /// Where each old bevel that goes on is, and the bevels that continue it, by their places.
+    fn continued(old: &Fingerprints, new: &Fingerprints) -> Vec<String> {
+        let at = |prints: &Fingerprints, id: &str| {
+            let feature = prints.features.iter().find(|f| f.id == id).unwrap();
+            format!("{:.2?}", feature.position.unwrap())
+        };
+        let found = correspond(old, new).unwrap().continuations;
+        let mut all: Vec<String> = found
+            .iter()
+            .map(|c| {
+                let mut on: Vec<_> = c.extensions.iter().map(|e| at(new, e)).collect();
+                on.sort();
+                format!("{} {} {on:?}", at(old, &c.old), at(new, &c.anchor))
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
+    fn prints(name: &str) -> Fingerprints {
+        let part = part(&format!("face_regions/{name}.step.gz"));
+        crate::correspondence::recognise(&part).fingerprints
+    }
+
+    /// Of three bevels in one face only the last goes on round its rounded corners. Each revision
+    /// with the joined face or separate ones, made here or read from JSON: the same answer.
+    #[test]
+    fn a_bevel_goes_on_from_its_own_region_only() {
+        let all = |name: &str| {
+            [name.to_owned(), format!("{name}_apart")].map(|n| {
+                let made = prints(&n);
+                let read = serde_json::from_str(&serde_json::to_string(&made).unwrap()).unwrap();
+                assert_eq!(made, read);
+                [made, read]
+            })
+        };
+        let (old, new) = (all("bevels_before_rounding"), all("bevels_round_a_corner"));
+        assert!(old[0][0].regions.is_some() && old[1][0].regions.is_none());
+        let right = continued(&old[1][0], &new[1][0]);
+        assert_eq!(right.len(), 1, "{right:?}");
+        assert!(right[0].starts_with("[88.00, "), "{right:?}");
+        for a in old.iter().flatten() {
+            for b in new.iter().flatten() {
+                assert_eq!(continued(a, b), right);
+            }
+        }
+    }
+
+    /// An old bevel that is gone and a new feature of another family, each on its own region of the
+    /// same face, are not one feature, also where an older quiddity measured the old part.
+    #[test]
+    fn features_on_two_regions_are_not_paired_across_families() {
+        for suffix in ["", "_apart"] {
+            let mut old = prints(&format!("three_bevels_in_line{suffix}"));
+            let mut new = prints(&format!("four_bevels_in_line{suffix}"));
+            old.producer = Some("quiddity 0.7.5".into());
+            let place = |f: &crate::correspondence::FeatureFingerprint| f.position.unwrap()[0];
+            let bevel = |f: &&mut crate::correspondence::FeatureFingerprint| f.family == "chamfers";
+            let bevels = old.features.iter_mut().filter(bevel);
+            let gone = bevels.min_by(|a, b| place(a).total_cmp(&place(b))).unwrap();
+            gone.sizes.values_mut().for_each(|size| *size *= 20.0);
+            let gone = gone.id.clone();
+            let bevels = new.features.iter_mut().filter(bevel);
+            let other = bevels.max_by(|a, b| place(a).total_cmp(&place(b))).unwrap();
+            let was = std::mem::replace(&mut other.id, "angled_steps/0".into());
+            other.family = "angled_steps".into();
+            if let Some(regions) = &mut new.regions {
+                let own = regions.features.remove(&was).unwrap();
+                regions.features.insert("angled_steps/0".into(), own);
+            }
+            let found = correspond(&old, &new).unwrap();
+            let entry = found.features.iter().find(|e| e.old == gone).unwrap();
+            assert_ne!(entry.new.as_deref(), Some("angled_steps/0"), "{suffix}");
+            assert!(
+                found.new_features.contains(&"angled_steps/0".into()),
+                "{suffix}"
+            );
+        }
+    }
+
+    /// What is said of the regions has to fit the faces and features, or the file is refused.
+    #[test]
+    fn regions_that_contradict_the_faces_are_refused() {
+        let good = prints("three_bevels_in_line");
+        let n = good.faces.len();
+        type Edit = fn(&mut RegionFingerprints, usize);
+        let edits: [(&str, Edit); 10] = [
+            ("index past the last", |r, n| r.faces[1].index = n + 40),
+            ("index of a whole face", |r, n| {
+                r.faces[1].index = (r.faces[0].face + 1) % n
+            }),
+            ("twice", |r, _| r.faces[2].index = r.faces[1].index),
+            ("no such face", |r, n| r.faces[1].face = n + 5),
+            ("one region only", |r, _| r.faces.truncate(1)),
+            ("cut off", |r, _| drop(r.faces.pop())),
+            ("no such neighbour", |r, n| {
+                r.faces[0].neighbours[0].0 = n + 90
+            }),
+            ("a neighbour less", |r, _| r.faces[1].neighbours.clear()),
+            ("no such feature", |r, _| {
+                drop(r.features.insert("holes/77".into(), vec![0]))
+            }),
+            ("a feature's other region", |r, n| {
+                let own = r.features.values_mut().next().unwrap();
+                *own = vec![n + 70];
+            }),
+        ];
+        for (what, edit) in edits {
+            let mut bad = good.clone();
+            edit(bad.regions.as_mut().unwrap(), n);
+            for (a, b) in [(&bad, &good), (&good, &bad)] {
+                let found = correspond(a, b);
+                assert!(
+                    matches!(
+                        found,
+                        Err(crate::correspondence::CorrespondError::Malformed { .. })
+                    ),
+                    "{what}"
+                );
+            }
+        }
+        let mut none = good.clone();
+        none.regions.as_mut().unwrap().features.clear();
+        assert!(correspond(&none, &good).is_err());
+    }
+
+    /// Both sides of the grooved wall give the pair of its faces once, in every position.
+    #[test]
+    fn two_regions_give_one_wall_pair_in_every_position() {
+        let one = part("face_regions/channel_with_a_groove.step.gz");
+        let pairs = |part: &Part| {
+            let found = crate::correspondence::recognise(part);
+            let document = document(&found, part.faces.len());
+            let wall = document
+                .records
+                .iter()
+                .find(|r| r.family == "thin_wall_bodies");
+            wall.unwrap().parameters["face_pairs"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(pairs(&one).len(), 3, "{:?}", pairs(&one));
+        for degrees in [7.3_f64, 31.7, 58.9, 101.3, 222.2, 300.1] {
+            let (s, c) = degrees.to_radians().sin_cos();
+            let (t, d) = (degrees * 0.7).to_radians().sin_cos();
+            let turned = one
+                .transformed(&[
+                    [c, -s * d, s * t, 17.3],
+                    [s, c * d, -c * t, -5.1],
+                    [0.0, t, d, 211.7],
+                ])
+                .unwrap();
+            assert_eq!(pairs(&turned).len(), 3, "{degrees}");
+        }
+    }
+
+    #[test]
+    fn wall_pairs_join_by_their_thickness_in_any_order() {
+        let pair = |a: u64, b: u64, t: Option<f64>| serde_json::json!({"first_face": a, "second_face": b, "thickness": t});
+        // 2.0000, 2.0005 and 2.0010 agree one with the next, the ends don't.
+        let all = [
+            pair(4, 1, Some(2.0005)),
+            pair(1, 4, Some(2.001)),
+            pair(1, 4, Some(3.0)),
+            pair(1, 4, Some(2.0)),
+            pair(1, 4, None),
+        ];
+        for turn in 0..all.len() {
+            let mut items = all.to_vec();
+            items.rotate_left(turn);
+            join_pairs(&mut items);
+            let right = [Some(2.0), Some(3.0), None].map(|t| pair(1, 4, t));
+            assert_eq!(items, right);
+        }
+    }
+
+    /// Whatever the recognition was asked for, the placements are those of its records.
+    #[test]
+    fn placements_are_of_the_records_given() {
+        let one = part("face_regions/open_pocket_with_post.step.gz");
+        let mut other = RecognitionOptions::default();
+        other.set_k_factor(0.33).unwrap();
+        let mut all = vec![RecognitionOptions::default(), other];
+        for limit in [20, 200, 2000] {
+            all.push(RecognitionOptions {
+                integration_budget: Some(limit),
+                ..Default::default()
+            });
+        }
+        for options in all {
+            let found = crate::correspondence::recognise_with(&one, &options);
+            let records = document(&found, one.faces.len()).records;
+            let records = records.iter().filter(|r| !r.is_refusal()).map(|r| &r.id);
+            let placed = crate::placement::placements(&one, &found);
+            let placed = placed.iter().map(|p| &p.record);
+            assert!(records.eq(placed), "{options:?}");
+        }
+    }
+
+    #[test]
+    fn a_split_face_is_told_wherever_it_is_read() {
+        let name = "tests/fixtures/face_regions/open_pocket_with_post.step.gz";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        let (path, options) = (path.to_str().unwrap(), RecognitionOptions::default());
+        let bytes = std::fs::read(path).unwrap();
+        let (_, both) =
+            crate::file_api::recognise_with_evidence_all_warned(path, bytes, &options).unwrap();
+        let (_, evidence) =
+            crate::file_api::evidence_file_all_warned(path, None, false, &options).unwrap();
+        for told in [both, evidence] {
+            let [told] = &told[..] else {
+                panic!("{told:?}")
+            };
+            assert!(
+                crate::serve::is_region_warning(told) && told.contains("face 2"),
+                "{told}"
+            );
+        }
     }
 
     #[test]

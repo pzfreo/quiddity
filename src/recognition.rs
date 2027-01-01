@@ -639,14 +639,30 @@ pub(crate) fn working_families(features: &Features) -> Vec<(String, Vec<Value>)>
 /// The document of *recognition*, a part of *face_count* faces: each record with its
 /// fingerprint's faces (or source evidence's defining faces for a refusal).
 pub fn document(recognition: &Recognition, face_count: usize) -> RecognitionDocument {
-    match &recognition.features.owners {
-        Some(owners) => owners.document(recognised_document(recognition, owners.len()), face_count),
-        None => recognised_document(recognition, face_count),
+    let marked = |face: usize| recognition.estimated_faces.get(face) == Some(&true);
+    let Some(copy) = &recognition.copy else {
+        return recognised_document(recognition, face_count, marked);
+    };
+    // Made on the copy, by its numbers, and put back as a whole. A region has its face's mark.
+    let made = recognised_document(&copy.recognition, copy.part.faces.len(), |region| {
+        marked(copy.owners.of(region))
+    });
+    RecognitionDocument {
+        source_sha256: recognition.source_sha256.clone(),
+        mesh_estimated: recognition.estimated_faces.contains(&true),
+        input_repairs: recognition.input_repairs.clone(),
+        bodies: recognition.bodies.clone(),
+        budget: budget(recognition),
+        ..copy.owners.document(made, face_count)
     }
 }
 
 /// [`document`] of the faces recognition worked on.
-fn recognised_document(recognition: &Recognition, face_count: usize) -> RecognitionDocument {
+fn recognised_document(
+    recognition: &Recognition,
+    face_count: usize,
+    marked: impl Fn(usize) -> bool,
+) -> RecognitionDocument {
     let working = recognition.features.working();
     let faces: BTreeMap<&str, &Vec<usize>> = recognition
         .fingerprints
@@ -721,12 +737,7 @@ fn recognised_document(recognition: &Recognition, face_count: usize) -> Recognit
                 sorted(&all)
             };
             // On fitted faces nothing is proved of the part itself, only of what was fitted.
-            // The marks are by the part's own faces: a region has its face's.
-            let owners = recognition.features.owners.as_ref();
-            let estimated = |f: &usize| {
-                let face = owners.map_or(*f, |o| o.of(*f));
-                recognition.estimated_faces.get(face) == Some(&true)
-            };
+            let estimated = |f: &usize| marked(*f);
             let status = record_status(&recognition.features, family, n, parameters, &families);
             let evidence_status = match status {
                 EvidenceStatus::Verified if faces.iter().any(estimated) => {
@@ -780,17 +791,21 @@ fn recognised_document(recognition: &Recognition, face_count: usize) -> Recognit
         run_mode: working.run_mode,
         input_repairs: recognition.input_repairs.clone(),
         bodies: recognition.bodies.clone(),
-        budget: recognition.budget.clone().map(|mut budget| {
-            budget.frame_refused = matches!(
-                recognition.frame,
-                RecordFrame::Refused {
-                    reason: crate::frames::FrameRefusal::IntegrationBudget
-                }
-            );
-            budget
-        }),
+        budget: budget(recognition),
         mesh_estimated: recognition.estimated_faces.contains(&true),
     }
+}
+
+/// The caller's integration budget, and whether the frame was refused for it.
+fn budget(recognition: &Recognition) -> Option<Budget> {
+    let mut budget = recognition.budget.clone()?;
+    budget.frame_refused = matches!(
+        recognition.frame,
+        RecordFrame::Refused {
+            reason: crate::frames::FrameRefusal::IntegrationBudget
+        }
+    );
+    Some(budget)
 }
 
 /// *faces* ascending, each once.

@@ -111,9 +111,7 @@ pub(super) fn continuations(
                 added(&f.id)
                     && !f.faces.is_empty()
                     && f.faces.iter().all(|&i| {
-                        // Two flat chamfers can be regions of one face: sharing it proves nothing.
-                        !mapped.contains(&i)
-                            && reached.contains(&i)
+                        reached.contains(&i)
                             && (touches_fillet(i)
                                 || new.faces[i]
                                     .neighbours
