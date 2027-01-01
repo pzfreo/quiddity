@@ -650,8 +650,8 @@ fn least(
         if before.is_some_and(|j| wide[j] < wide[k]) || after.is_some_and(|j| wide[j] <= wide[k]) {
             continue;
         }
-        // Level on both sides: a point of the axis lies nowhere near.
-        let level = |j: Option<usize>| j.is_some_and(|j| wide[j] <= 1.1 * wide[k]);
+        // As wide beside it on either side, or up to an end: slim, but no place of the axis.
+        let level = |j: Option<usize>| j.is_none_or(|j| wide[j] <= 1.1 * wide[k]);
         if level(before) && level(after) {
             continue;
         }
