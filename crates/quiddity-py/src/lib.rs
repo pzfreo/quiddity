@@ -78,10 +78,12 @@ fn run<T: Send>(py: Python<'_>, work: impl FnOnce() -> Result<T, Fail> + Send) -
 
 /// What work gave, after a ``UserWarning`` at the caller where the reader could not resolve some of
 /// the geometry: what is told of such a part can be wrong. One for a part, and the same one never
-/// twice in a call. (Only the command line tells the other warnings.)
+/// twice in a call. Another for each face of several regions: its number stands for all of them.
+/// (Only the command line tells the other warnings.)
 fn warned<T>(py: Python<'_>, (value, mut warnings): (T, Vec<String>)) -> PyResult<T> {
-    warnings.retain(|w| serve::is_unread_geometry(w));
-    warnings.dedup();
+    warnings.retain(|w| serve::is_unread_geometry(w) || serve::is_region_warning(w));
+    let mut told = std::collections::HashSet::new();
+    warnings.retain(|w| told.insert(w.clone()));
     let category = py.get_type::<PyUserWarning>();
     for warning in &warnings {
         // A path can't hold a NUL; were there one, the text up to it is told.
@@ -268,8 +270,9 @@ fn recognise_with_evidence(
             }
             Input::Bytes(bytes) => ("<bytes>".to_owned(), bytes),
         };
-        let told = file_api::recognise_with_evidence_warned(&path, bytes, &options);
-        api_step(told.map(|(json, warning)| (json, warning.into_iter().collect())))
+        api_step(file_api::recognise_with_evidence_all_warned(
+            &path, bytes, &options,
+        ))
     })?;
     warned(py, told)
 }
@@ -290,9 +293,12 @@ fn evidence(
     let told = run(py, || {
         // Evidence reads only the recognition caches: no second copy of the geometry (#527).
         let part = input.load(part)?.into_recognition_part();
-        let warning = serve::unread_geometry(input.name(), &part);
+        let mut warnings: Vec<String> = serve::unread_geometry(input.name(), &part)
+            .into_iter()
+            .collect();
+        warnings.extend(serve::region_warnings(input.name(), &part));
         let json = api(file_api::evidence_with(&part, framed, &options))?;
-        Ok((json, warning.into_iter().collect()))
+        Ok((json, warnings))
     })?;
     warned(py, told)
 }

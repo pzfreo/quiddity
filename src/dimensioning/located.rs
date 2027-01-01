@@ -35,6 +35,7 @@ type Key = (usize, Option<[u64; 3]>);
 
 struct Hole {
     id: FeatureId,
+    /// Those that PMI is matched on.
     faces: Vec<usize>,
     point: Point,
     axis: Point,
@@ -87,6 +88,17 @@ fn holes(part: &crate::Part, recognition: &crate::correspondence::Recognition) -
         .into_iter()
         .flatten()
         .filter_map(|faces| {
+            let mut listed = faces.clone();
+            let mut faces = faces.clone();
+            if let Some(owners) = &recognition.features.owners {
+                owners.put_back(&mut listed);
+                // PMI on a face of several regions need not be on the hole's own: only the faces
+                // the hole has whole are matched.
+                faces = owners
+                    .whole(&faces.into_iter().collect())
+                    .into_iter()
+                    .collect();
+            }
             let (point, axis) = faces
                 .iter()
                 .find_map(|&f| match &part.faces.get(f)?.surface {
@@ -96,8 +108,8 @@ fn holes(part: &crate::Part, recognition: &crate::correspondence::Recognition) -
                     _ => None,
                 })?;
             Some(Hole {
-                id: super::recognition::face_id("hole", faces),
-                faces: faces.clone(),
+                id: crate::regions::face_id("hole", &listed),
+                faces,
                 point,
                 axis,
             })

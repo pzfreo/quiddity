@@ -17,6 +17,10 @@ use crate::kernel::geom::{self, COORD_FLOOR, Surface, V3};
 use crate::kernel::py;
 
 const PAIR_REL_TOL: f64 = 3e-4;
+/// Whether two measured distances are one wall's thickness, as [`body_pairs`] groups them.
+pub(crate) fn same_thickness(a: f64, b: f64) -> bool {
+    (a - b).abs() <= length_tol(a.min(b), PAIR_REL_TOL)
+}
 const SPLINE_BLEND_REL_TOL: f64 = 5e-3;
 const OPPOSED_NORMAL_COS: f64 = -0.9999;
 const MIN_PAIRED_AREA_FRAC: f64 = 0.85;

@@ -36,6 +36,9 @@ with open("part.step", "rb") as stream:
 Where the reader could not resolve a face or an edge, `recognise`, `recognise_product`, `recognise_products`,
 `recognise_with_evidence`, `evidence`, `fingerprints` and `correspond` raise a `UserWarning` that names it, at the line of the call: results beside it can be
 wrong or missing. `warnings.simplefilter("error", UserWarning)` stops at such a part.
+They raise one too for each flat face that bounds several separate regions: it is recognised as
+several faces, all given under its number, or stays whole where its loops cross, touch or don't
+close.
 
 Every geometry argument accepts a string path or STEP bytes. A string is always a
 path, never inline STEP text. Path inputs also accept the existing `.step.gz` /

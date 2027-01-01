@@ -1231,7 +1231,7 @@ fn finish(
                 let named = floor_start
                     .filter(|p| &p.support.faces == faces)
                     .map_or_else(
-                        || super::recognition::face_id("faces", faces),
+                        || crate::regions::face_id("faces", faces),
                         |p| p.support.feature.clone(),
                     );
                 format!("a stated depth from {named} replaces the generated depth from the face")

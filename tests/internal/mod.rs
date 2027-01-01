@@ -18,6 +18,8 @@ mod cylindrical_profiles;
 mod effective_surfaces;
 #[path = "evidence.rs"]
 mod evidence;
+#[path = "face_regions.rs"]
+mod face_regions;
 #[path = "fillet_convexity.rs"]
 mod fillet_convexity;
 #[path = "frames.rs"]

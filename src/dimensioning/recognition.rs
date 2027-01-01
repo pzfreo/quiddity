@@ -1,20 +1,7 @@
 use super::*;
 use crate::features::{hole_patterns::HolePattern, holes::Bottom};
 use crate::kernel::geom::{Surface, add, dot, norm, scale, sub};
-
-pub(super) fn face_id(role: &str, faces: &[usize]) -> String {
-    let mut faces = faces.to_vec();
-    faces.sort_unstable();
-    faces.dedup();
-    format!(
-        "{role}:{}",
-        faces
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    )
-}
+use crate::regions::face_id;
 
 #[cfg(test)]
 thread_local! {
@@ -32,7 +19,7 @@ impl Input {
         datums: Vec<Datum>,
         policy: Policy,
     ) -> Result<Self, String> {
-        Self::build(part, None, datums, policy)
+        Self::of_regions(part, None, datums, policy)
     }
 
     /// [`Input::from_recognition`] for a caller that already holds *part*'s recognition, so
@@ -47,7 +34,33 @@ impl Input {
         datums: Vec<Datum>,
         policy: Policy,
     ) -> Result<Self, String> {
-        Self::build(part, Some(recognition), datums, policy)
+        Self::of_regions(part, Some(recognition), datums, policy)
+    }
+
+    /// [`Input::build`], where a face that bounds several regions is planned as recognised.
+    fn of_regions(
+        part: &crate::Part,
+        recognition: Option<&crate::correspondence::Recognition>,
+        datums: Vec<Datum>,
+        policy: Policy,
+    ) -> Result<Self, String> {
+        // What was recognised on the copy goes with a recognition; without one the copy is made.
+        let carried = recognition.and_then(|r| r.copy.as_deref());
+        let cut = match carried {
+            Some(_) => None,
+            None => crate::regions::Regions::of(part).cut,
+        };
+        let (input, owners) = match (carried, &cut) {
+            (Some(copy), _) => {
+                let read = Some(&copy.recognition);
+                (Self::build(&copy.part, read, datums, policy)?, &copy.owners)
+            }
+            (None, Some((cut, owners))) => (Self::build(cut, None, datums, policy)?, owners),
+            (None, None) => return Self::build(part, recognition, datums, policy),
+        };
+        let mut value = serde_json::to_value(&input).map_err(|e| e.to_string())?;
+        owners.put_back_in(&mut value);
+        serde_json::from_value(value).map_err(|e| e.to_string())
     }
 
     fn build(

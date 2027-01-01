@@ -517,6 +517,11 @@ impl IntegralOrigin {
             self.placement,
         ))
     }
+
+    /// The same placement of a source with its faces cut as this part's are.
+    pub(super) fn with_source(&self, cut: impl FnOnce(&Part) -> Part) -> Self {
+        Self::new(cut(&self.source), self.placement)
+    }
 }
 
 #[cfg(test)]
