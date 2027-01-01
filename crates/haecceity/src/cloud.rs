@@ -31,7 +31,8 @@ impl Part {
         if matches!(surface, Surface::Plane { .. }) {
             return out;
         }
-        let (Some((u0, u1, v0, v1)), Some(domain)) = (self.uv_bounds(face), self.held_domain(face))
+        let (Some((u0, u1, v0, v1)), Some(domain)) =
+            (self.held_bounds(face), self.held_domain(face))
         else {
             return out;
         };
@@ -108,7 +109,7 @@ impl<'a> FaceProbe<'a> {
         let (mut points, mut grid_at) = (Vec::new(), Vec::new());
         let f = &part.faces[face];
         if let (Some((u0, u1, v0, v1)), Some(domain)) =
-            (part.uv_bounds(face), part.held_domain(face))
+            (part.held_bounds(face), part.held_domain(face))
         {
             let n = 48;
             for i in 0..=n {

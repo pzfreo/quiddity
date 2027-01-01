@@ -785,4 +785,5 @@ rounded pit, a turned spline, from the top to 0.5 mm above the centre, and a fla
 made by scripts for #983, the last one with Open CASCADE. Their profile runs from its axis back to it.
 The tips are cones with a rounded end whose arc is centred 0.00001 mm off the axis; the
 lens is that arc alone; the lobe is one of the two parts of a profile that touches its axis in between;
-the drilled lens has a hole through its seam.
+the drilled lens has a hole through its seam. `bored_ball_six_decimals.step` is a ball of 100 mm with a
+bore of 0.46 mm along its axis.

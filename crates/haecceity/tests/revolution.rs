@@ -1527,6 +1527,27 @@ fn a_seam_tells_which_part_of_a_turned_surface_a_face_is() {
     assert!(asked > 150, "{asked}");
 }
 
+/// A ball of 100 mm with a bore of 0.46 mm along its axis, six decimals. The ball was read as the
+/// other part of its surface. Its rim round the axis is small and real: what is in the bore is
+/// outside, and what is beside it inside.
+#[test]
+fn a_small_bore_on_the_axis_stays_open() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ball = haecceity::read_step_file(&dir.join("bored_ball_six_decimals.step")).unwrap();
+    let solid = Classifier::new(&ball);
+    for (p, right) in [
+        ([-15.3745, 135.9005, -48.2706], State::In),
+        ([-35.8705, 89.645, -114.028], State::In),
+        ([5.3435, 136.0318, -86.9031], State::In),
+        ([5.0461, 135.8103, -87.4634], State::In),
+        ([4.8458, 135.5599, -87.1303], State::Out),
+        ([5.4201, 135.9067, -87.1935], State::Out),
+        ([5.0734, 135.6869, -87.3513], State::Out),
+    ] {
+        assert_eq!(solid.classify(p), right, "{p:?}");
+    }
+}
+
 /// A stretched ball, one face with its seam: its box took in little more than the seam. The right
 /// sides are OpenCascade's, 7.9.
 #[test]
