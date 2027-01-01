@@ -171,10 +171,8 @@ pub(crate) fn end_cap_cover(
 /// A footprint across a recess's depth: (axis, span), width first.
 pub(crate) type Footprint = [(usize, (f64, f64)); 2];
 
-internal_entry! {
-/// The faces capping each depth end of a record's footprint, low end first
-/// (`_floor_end_faces`); an end left open has none.
-pub fn floor_end_faces<R: Recess>(faces: &[Face], s: &R) -> (Vec<usize>, Vec<usize>) {
+/// A record's footprint and its area.
+pub(crate) fn footprint<R: Recess>(s: &R) -> (Footprint, f64) {
     let foot = [
         (
             s.width_axis(),
@@ -185,7 +183,15 @@ pub fn floor_end_faces<R: Recess>(faces: &[Face], s: &R) -> (Vec<usize>, Vec<usi
         ),
         (s.long_axis(), (s.lo(), s.hi())),
     ];
-    let foot_area = 1.0 * (foot[0].1.1 - foot[0].1.0) * (foot[1].1.1 - foot[1].1.0);
+    let area = 1.0 * (foot[0].1.1 - foot[0].1.0) * (foot[1].1.1 - foot[1].1.0);
+    (foot, area)
+}
+
+internal_entry! {
+/// The faces capping each depth end of a record's footprint, low end first
+/// (`_floor_end_faces`); an end left open has none.
+pub fn floor_end_faces<R: Recess>(faces: &[Face], s: &R) -> (Vec<usize>, Vec<usize>) {
+    let (foot, foot_area) = footprint(s);
     (
         end_cap_faces(faces, &foot, foot_area, s.depth_axis(), s.d_lo(), 1.0),
         end_cap_faces(faces, &foot, foot_area, s.depth_axis(), s.d_hi(), -1.0),

@@ -33,7 +33,7 @@ use super::placed::{Grid, Placed};
 use super::policy::round_measurement;
 use super::recess_faces::{
     Cylinder, FLOOR_TOL, Face, Footprint, MERGE_TOL, center, cylinder_faces, end_cap_cover,
-    fills_end, has_floor, overlap_len, planar_faces, union_bb,
+    fills_end, footprint, has_floor, overlap_len, planar_faces, union_bb,
 };
 use super::recess_obround::{
     CompetingCaps, extend_obround_proposals, pockets_from_ends, slots_from_ends,
@@ -697,6 +697,20 @@ impl<'c, 'a> Scan<'c, 'a> {
         })
     }
 
+    /// Whether a floor caps either depth end of a slot between two walls ([`has_floor`]), which may be a
+    /// wall that a cut parts.
+    fn slot_has_floor(&self, walls: [&Wall; 2], s: &Slot) -> bool {
+        if self.joined.get().is_none_or(Vec::is_empty) {
+            return has_floor(&self.faces, s);
+        }
+        let (foot, area) = footprint(s);
+        [(s.d_lo(), 1.0), (s.d_hi(), -1.0)].into_iter().any(|end| {
+            !self
+                .end_caps(walls, &foot, area, s.depth_axis(), end)
+                .is_empty()
+        })
+    }
+
     /// Whether the nearest wall across from *wall* is a piece of a divided one that is no plain
     /// rectangle.
     fn faces_a_piece(&self, wall: &Face, axis: usize) -> bool {
@@ -1349,7 +1363,7 @@ pub fn slot_proposals(
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
                 if let Some(s) = scan.candidate(&walls[i], &walls[j], axis)
-                    && !has_floor(&scan.faces, &s)
+                    && !scan.slot_has_floor([&walls[i], &walls[j]], &s)
                 {
                     let slice = scan.slice_of(&cut, [&walls[i], &walls[j]], &box_of(&s));
                     let proposal = Proposal {

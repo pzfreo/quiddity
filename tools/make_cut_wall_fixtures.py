@@ -125,8 +125,8 @@ PARTS = {
     ),
     "round_floor_countersunk": less(
         floor_edges(BRepFilletAPI_MakeFillet, plate(box(12, 8, 14, 20, 24, 40)), 1, 14),
-        hole(20, 15, 3.3),
-        BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20, 15, 22), gp_Dir(0, 0, 1)), 1.65, 3.65, 2).Shape(),
+        hole(20.8, 15, 3.3),
+        BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20.8, 15, 22), gp_Dir(0, 0, 1)), 1.65, 3.65, 2).Shape(),
     ),
     "round_floor_counterbored": less(
         floor_edges(BRepFilletAPI_MakeFillet, plate(box(12, 8, 14, 20, 24, 40)), 1, 14),
@@ -143,7 +143,7 @@ PARTS = {
         plate(box(12, 4, 18, 20.5, 26, 40), box(14, 2, 15, 20, 28, 40)), hole(20, 16, 4), hole(12, 18.5, 4)
     ),
     "small_divided_pocket": less(
-        box(0, 0, 0, 40, 30, 24), box(8.674, 8.73, 22.5, 10.2, 11.52, 40), box(10.2, 8.73, 22.5, 11.768, 11.52, 40)
+        box(0, 0, 0, 40, 30, 24), box(8.676, 8.73, 22.5, 10.2, 11.52, 40), box(10.2, 8.73, 22.5, 11.768, 11.52, 40)
     ),
     "round_floor_square": less(
         floor_edges(BRepFilletAPI_MakeFillet, plate(box(10, 7, 16, 20, 17, 40)), 1, 16), hole(20, 12, 3)
