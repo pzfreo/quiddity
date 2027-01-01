@@ -13,7 +13,7 @@ import tempfile
 from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
@@ -122,6 +122,28 @@ PARTS = {
     ),
     "round_floor_below_the_cut": less(
         floor_edges(BRepFilletAPI_MakeFillet, plate(box(10, 7, 14, 18, 21, 40)), 1, 14), hole(19.6, 14, 4)
+    ),
+    "round_floor_countersunk": less(
+        floor_edges(BRepFilletAPI_MakeFillet, plate(box(12, 8, 14, 20, 24, 40)), 1, 14),
+        hole(20, 15, 3.3),
+        BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(20, 15, 22), gp_Dir(0, 0, 1)), 1.65, 3.65, 2).Shape(),
+    ),
+    "round_floor_counterbored": less(
+        floor_edges(BRepFilletAPI_MakeFillet, plate(box(12, 8, 14, 20, 24, 40)), 1, 14),
+        hole(20, 15, 3.3),
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(20, 15, 20), gp_Dir(0, 0, 1)), 3, 20).Shape(),
+    ),
+    "divided_across_the_cut": less(
+        box(0, 0, 0, 40, 30, 24), box(8, 6, 18, 13, 22, 40), box(8, 6, 16, 13, 22, 18), hole(13, 14, 2)
+    ),
+    "opening_with_a_wall_mostly_gone": less(
+        plate(box(15.5, 6.5, -1, 24, 17, 40)), hole(15.5, 11.5, 2), hole(18, 6.5, 2.4), hole(21, 6.5, 5)
+    ),
+    "staggered_holes": less(
+        plate(box(12, 4, 18, 20.5, 26, 40), box(14, 2, 15, 20, 28, 40)), hole(20, 16, 4), hole(12, 18.5, 4)
+    ),
+    "small_divided_pocket": less(
+        box(0, 0, 0, 40, 30, 24), box(8.67, 8.73, 22.5, 11.77, 10.77, 40), box(8.67, 10.77, 22.5, 11.77, 11.522, 40)
     ),
     "round_floor_square": less(
         floor_edges(BRepFilletAPI_MakeFillet, plate(box(10, 7, 16, 20, 17, 40)), 1, 16), hole(20, 12, 3)

@@ -7,7 +7,8 @@ The first are 15 x 13 x 20 mm blocks.
   hole 2 mm. `pocket_turned_6_decimals`: the same turned by 37 degrees about (1, 2, 3), moved and written
   with six decimals. `pocket_cut_by_two_halves`: the hole is drawn as two half cylinders. `channel` and
   `through_slot`: open at both ends, and right through.
-- `pocket_barely_cut`: 2 x 3 mm, the hole cuts 0.02 mm deep into the wall.
+- `pocket_barely_cut`: 2 x 3 mm, the hole cuts 0.02 mm deep into the wall. It was 2 x 2 mm at first, where the
+  hole also just touches both end walls; that one waits for a change to how faces are split into regions (#986).
 - `pocket_cut_in_both_walls`: 9 mm long, one hole in each long wall, at different places.
 - In two, a 2.4 mm hole 0.3 mm off centre of a 2 x 2 mm pocket cuts three walls and takes most of the floor.
   `pocket_floor_mostly_gone` is 1 mm deep, `pocket_end_walls_cut` 4 mm.
@@ -19,7 +20,16 @@ The others are 40 x 30 x 24 mm blocks.
 
 - `round_floor`: a 12 x 16 x 5 mm pocket with a 1 mm round along its floor, a 4 mm hole in a long wall. In
   `round_floor_below_the_cut` (8 x 14 x 10) the hole enters so little that the round runs on below it.
-  `round_floor_square` is 10 x 10 mm, and `chamfered_floor` (8 x 16 x 10) has a chamfer in place of the round.
+  `round_floor_countersunk` and `round_floor_counterbored` (8 x 16 x 10) have a 3.3 mm screw hole with a
+  countersink or a counterbore. `round_floor_square` is 10 x 10 mm, and `chamfered_floor` (8 x 16 x 10) has a
+  chamfer in place of the round: both are square rings of walls that end above the floor.
+- `divided_across_the_cut`: a 5 x 16 x 8 mm pocket whose walls are drawn in two pieces, one above the other,
+  with a 2 mm hole.
+- `opening_with_a_wall_mostly_gone`: an 8.5 x 10.5 mm opening right through. One hole cuts a long wall, two that
+  overlap leave only the ends of a short one.
+- `staggered_holes`: a 6 x 26 x 9 mm pocket in a wider one, 8.5 x 22 x 6, and a hole in each long wall, so that
+  the gaps overlap along the walls.
+- `small_divided_pocket` has no hole: 2.792 x 3.1 x 1.5 mm, drawn in two parts.
 - `blind_slot`: 8 x 20 x 12 mm, open at one edge of the block, a 4 mm hole in a side.
 - `pocket_beside_a_groove`: a 9 x 12 x 8 mm pocket below a shallower groove, a 3 mm hole in an end wall.
 - `recess_across_a_groove` has no hole and no divided wall: a shallow recess that a deeper groove crosses.

@@ -33,7 +33,7 @@ use super::placed::{Grid, Placed};
 use super::policy::round_measurement;
 use super::recess_faces::{
     Cylinder, FLOOR_TOL, Face, Footprint, MERGE_TOL, center, cylinder_faces, end_cap_cover,
-    fills_end, footprint, has_floor, overlap_len, planar_faces, union_bb,
+    fills_end, has_floor, overlap_len, planar_faces, union_bb,
 };
 use super::recess_obround::{
     CompetingCaps, extend_obround_proposals, pockets_from_ends, slots_from_ends,
@@ -316,10 +316,19 @@ impl<'c, 'a> Scan<'c, 'a> {
     fn walls_by_axis(&self) -> Vec<(usize, Vec<Wall>)> {
         let mut by_axis: Vec<(usize, Vec<Wall>)> = Vec::new();
         let mut grouped = BTreeSet::new();
+        // Strips beside a countersunk cut: walls only once they are joined.
+        let mut loose = BTreeSet::new();
         for f in &self.faces {
-            let (true, Some(axis)) = (f.wall, f.axis) else {
+            let Some(axis) = f.axis else {
                 continue;
             };
+            let sunk = !f.wall && self.is_beside_a_sink(f.node);
+            if !f.wall && !sunk {
+                continue;
+            }
+            if sunk {
+                loose.insert(f.node);
+            }
             if grouped.contains(&f.node) {
                 continue;
             }
@@ -335,20 +344,82 @@ impl<'c, 'a> Scan<'c, 'a> {
                 self.join_cut_walls(walls, *axis);
             }
         }
+        for (_, walls) in &mut by_axis {
+            walls.retain(|w| !w.cuts.is_empty() || !w.members.iter().any(|m| loose.contains(m)));
+        }
         self.joined.get_or_init(|| {
             (by_axis.iter().flat_map(|(_, walls)| walls))
                 .filter(|w| !w.cuts.is_empty())
-                .map(|w| Joined {
-                    strips: w.members.iter().copied().collect(),
-                    space: w.face.bb,
-                    cuts: (self.cylinders.iter())
+                .map(|w| {
+                    let cuts = (self.cylinders.iter())
                         .filter(|c| w.cuts.iter().any(|&k| same_cylinder(c, &self.cylinders[k])))
-                        .map(|c| c.node)
-                        .collect(),
+                        .flat_map(|c| self.hole_faces(c))
+                        .collect();
+                    Joined {
+                        strips: w.members.iter().copied().collect(),
+                        space: w.face.bb,
+                        cuts,
+                    }
                 })
                 .collect()
         });
         by_axis
+    }
+
+    /// Whether a planar face has only straight edges but for those a hollow cone cuts into it, and has
+    /// one of those.
+    fn is_beside_a_sink(&self, face: usize) -> bool {
+        use crate::kernel::geom::{Curve, Surface};
+        let part = self.ctx.part;
+        let sink = |e: usize| {
+            part.edge_faces()[e].iter().any(|&f| {
+                matches!(part.faces[f].surface, Surface::Cone { .. })
+                    && self.graph.arc(face, f) == Some(Arc::Convex)
+            })
+        };
+        let (sunk, rest): (Vec<usize>, Vec<usize>) =
+            part.face_edges(face).into_iter().partition(|&e| sink(e));
+        let straight = |&e: &usize| matches!(part.edges[e].curve, Curve::Line { .. });
+        !sunk.is_empty() && !rest.is_empty() && rest.iter().all(straight)
+    }
+
+    /// The faces of the hole that a cut belongs to: those that go on from it round the same axis, as a
+    /// counterbore's or a countersink's do, and the flat rings between them.
+    fn hole_faces(&self, cut: &Cylinder) -> BTreeSet<usize> {
+        let part = self.ctx.part;
+        let round = |f: usize| {
+            use crate::kernel::geom::Surface::{Cone, Cylinder};
+            let (Cylinder { frame, .. } | Cone { frame, .. }) = &part.faces[f].surface else {
+                return false;
+            };
+            frame.z[cut.axis].abs() >= 1.0 - 1e-9
+                && (0..3).all(|k| {
+                    k == cut.axis || (frame.origin[k] - cut.location[k]).abs() <= COORD_FLOOR
+                })
+        };
+        // A ring lies across the axis, between two of the round faces and within the wider.
+        let ring = |f: usize| {
+            let across = graph::normal(part, f).is_some_and(|n| n[cut.axis].abs() >= 1.0 - 1e-9);
+            let near = self.graph.neighbours(f);
+            let (b, mut space) = (part.face_bounds(f), Bounds::empty());
+            let rounds = near.iter().filter(|&&o| round(o));
+            rounds.for_each(|&o| space.merge(&part.face_bounds(o)));
+            across
+                && (0..3).filter(|&k| k != cut.axis).all(|k| {
+                    b.min[k] >= space.min[k] - COORD_FLOOR && b.max[k] <= space.max[k] + COORD_FLOOR
+                })
+        };
+        let mut out = BTreeSet::from([cut.node]);
+        let mut pending = vec![cut.node];
+        while let Some(at) = pending.pop() {
+            for &f in self.graph.neighbours(at).iter() {
+                if !out.contains(&f) && (round(f) || (round(at) && ring(f))) {
+                    out.insert(f);
+                    pending.push(f);
+                }
+            }
+        }
+        out
     }
 
     /// Strips of one wall that only round cuts into it part are one wall (#714), where that makes the
@@ -371,27 +442,16 @@ impl<'c, 'a> Scan<'c, 'a> {
             }
             first
         };
-        loop {
-            let first = groups(&gaps);
-            let whole = |i: usize, across: usize| {
-                let strips = || (0..walls.len()).filter(|&j| first[j] == first[i]);
-                let bounds =
-                    strips().fold(walls[i].face.bb, |b, j| union_bb(&b, &walls[j].face.bb));
-                let ends = (bounds.min[across], bounds.max[across]);
-                !strips().any(|j| self.ends_at_a_cut(&walls[j], axis, across, ends))
-            };
-            let before = gaps.len();
-            let kept: Vec<Gap> = (gaps.iter())
-                .filter(|g| {
-                    whole(g.strips[0], g.across) && g.opposite.iter().any(|&o| whole(o, g.across))
-                })
-                .cloned()
-                .collect();
-            gaps = kept;
-            if gaps.len() == before {
-                break;
-            }
-        }
+        let first = groups(&gaps);
+        let whole = |i: usize, across: usize| {
+            let strips = || (0..walls.len()).filter(|&j| first[j] == first[i]);
+            let bounds = strips().fold(walls[i].face.bb, |b, j| union_bb(&b, &walls[j].face.bb));
+            let ends = (bounds.min[across], bounds.max[across]);
+            !strips().any(|j| self.ends_at_a_cut(&walls[j], axis, across, ends))
+        };
+        gaps.retain(|g| {
+            whole(g.strips[0], g.across) && g.opposite.iter().any(|&o| whole(o, g.across))
+        });
         if gaps.is_empty() {
             return;
         }
@@ -624,49 +684,6 @@ impl<'c, 'a> Scan<'c, 'a> {
         })
     }
 
-    /// Whether a floor caps either depth end of a slot between two walls ([`has_floor`]).
-    fn slot_has_floor(&self, walls: [&Wall; 2], s: &Slot) -> bool {
-        if self.joined.get().is_none_or(Vec::is_empty) {
-            return has_floor(&self.faces, s);
-        }
-        // A face that goes on from where a wall ends, beyond the slot's depth and not round an outer
-        // edge, is a floor's round or a wall below: no open end.
-        let depth = s.depth_axis();
-        let goes_on = |w: &Wall| {
-            let bb = &w.face.bb;
-            let ends = [
-                (bb.min[depth], s.d_lo(), -1.0),
-                (bb.max[depth], s.d_hi(), 1.0),
-            ];
-            let part = self.ctx.part;
-            let meets_at = |n: usize, end: f64| {
-                let edges = w.members.iter().flat_map(|&m| part.shared_edges(m, n));
-                edges.into_iter().any(|e| {
-                    let edge = &part.edges[e];
-                    ([edge.start, edge.end].iter()).all(|p| (p[depth] - end).abs() <= WALL_SLACK)
-                })
-            };
-            self.wall_neighbours(w).iter().any(|&n| {
-                let (lo, hi) = self.graph.span(n, depth);
-                matches!(self.wall_arc(w, n), Some(Arc::Smooth | Arc::Concave))
-                    && ends.iter().any(|&(at, end, out)| {
-                        (at - end) * out <= COORD_FLOOR
-                            && (if out < 0.0 { at - lo } else { hi - at }) > COORD_FLOOR
-                            && meets_at(n, at)
-                    })
-            })
-        };
-        if walls.iter().any(|w| !w.cuts.is_empty()) && walls.into_iter().any(goes_on) {
-            return true;
-        }
-        let (foot, area) = footprint(s);
-        [(s.d_lo(), 1.0), (s.d_hi(), -1.0)].into_iter().any(|end| {
-            !self
-                .end_caps(walls, &foot, area, s.depth_axis(), end)
-                .is_empty()
-        })
-    }
-
     /// Whether the nearest wall across from *wall* is a piece of a divided one that is no plain
     /// rectangle.
     fn faces_a_piece(&self, wall: &Face, axis: usize) -> bool {
@@ -885,6 +902,45 @@ impl<'c, 'a> Scan<'c, 'a> {
         prism_is_empty(self.ctx, self.solid, &probe, COORD_FLOOR)
     }
 
+    /// Whether a reading with a wall that a round cut parts (#714) is one whole recess: neither wall
+    /// ends it at another cut, and it is open where it says so. That is at the end that *open_sign*
+    /// names, or for a slot (`None`) at both, where a flat ledge may stand in less than half, as in any
+    /// slot ([`has_floor`]). Any other reading is not asked.
+    fn cut_recess_is_whole(
+        &self,
+        walls: [&Wall; 2],
+        spans: &Spans,
+        long_axis: usize,
+        depth_axis: usize,
+        open_sign: Option<i32>,
+    ) -> bool {
+        if walls.iter().all(|w| w.cuts.is_empty()) {
+            return true;
+        }
+        let axis = 3 - long_axis - depth_axis;
+        let at_a_cut = |w: &&Wall| self.ends_at_a_cut(w, axis, long_axis, spans[long_axis]);
+        if walls.iter().any(at_a_cut) {
+            return false;
+        }
+        let foot = [(axis, spans[axis]), (long_axis, spans[long_axis])];
+        let area = foot.iter().map(|(_, (lo, hi))| hi - lo).product();
+        let (lo, hi) = spans[depth_axis];
+        [(-1, lo, lo - MOUTH_PROBE), (1, hi, hi + MOUTH_PROBE)]
+            .into_iter()
+            .filter(|(sign, ..)| open_sign.is_none_or(|open| open == *sign))
+            .all(|(sign, end, beyond)| {
+                let want = -f64::from(sign);
+                let ledges = end_cap_cover(&self.faces, &foot, depth_axis, end, want).1;
+                if open_sign.is_none() && !ledges.is_empty() {
+                    let caps = self.end_caps(walls, &foot, area, depth_axis, (end, want));
+                    return caps.is_empty();
+                }
+                let mut mouth = *spans;
+                mouth[depth_axis] = (end.min(beyond), end.max(beyond));
+                prism_is_empty(self.ctx, self.solid, &mouth, WALL_SLACK)
+            })
+    }
+
     /// Whether a curved region smoothly joining both walls closes either proposed depth end:
     /// a deep obround pocket read along the wrong axis (`_has_smooth_depth_closure`).
     fn has_smooth_depth_closure(
@@ -1011,7 +1067,9 @@ impl<'c, 'a> Scan<'c, 'a> {
         spans[axis] = (c_a.min(c_b), c_a.max(c_b));
         spans[long_axis] = (lo, hi);
         spans[depth_axis] = (d_lo, d_hi);
-        if !self.has_void_evidence(spans, long_axis, wa, wb) {
+        if !self.has_void_evidence(spans, long_axis, wa, wb)
+            || !self.cut_recess_is_whole([wa, wb], &spans, long_axis, depth_axis, None)
+        {
             return None;
         }
         Some(Slot {
@@ -1076,6 +1134,9 @@ impl<'c, 'a> Scan<'c, 'a> {
             spans[axis] = (c_a.min(c_b), c_a.max(c_b));
             spans[long_axis] = (l_lo, l_hi);
             spans[depth_axis] = (d_lo, d_hi);
+            if !self.cut_recess_is_whole([wa, wb], &spans, long_axis, depth_axis, Some(open_sign)) {
+                continue;
+            }
             let record = match channel_bounds {
                 None => {
                     if width > length + COORD_FLOOR
@@ -1202,6 +1263,9 @@ fn same_cylinder(a: &Cylinder, b: &Cylinder) -> bool {
         && (0..3).all(|k| k == a.axis || near(a.location[k], b.location[k]))
 }
 
+/// How far beyond a cut recess's open end it must be open, in mm.
+const MOUTH_PROBE: f64 = 0.01;
+
 /// A wall that round cuts part: its strips, its box and the cuts' faces.
 struct Joined {
     strips: BTreeSet<usize>,
@@ -1271,7 +1335,7 @@ pub fn slot_proposals(
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
                 if let Some(s) = scan.candidate(&walls[i], &walls[j], axis)
-                    && !scan.slot_has_floor([&walls[i], &walls[j]], &s)
+                    && !has_floor(&scan.faces, &s)
                 {
                     let slice = scan.slice_of(&cut, [&walls[i], &walls[j]], &box_of(&s));
                     let proposal = Proposal {
@@ -1976,8 +2040,7 @@ mod cut_wall_tests {
         }
     }
 
-    /// Floors with a round or a chamfer, a slot open at one edge: as without the hole. Square pockets
-    /// and those with a chamfered floor are rings there, too.
+    /// Floors with a round, a slot open at one edge: as without the hole.
     #[test]
     fn a_cut_recess_keeps_its_kind() {
         for (name, expected) in [
@@ -1986,12 +2049,44 @@ mod cut_wall_tests {
                 "round_floor_below_the_cut",
                 vec![("pocket", [8., 14., 10.])],
             ),
-            ("round_floor_square", vec![("ring", [4., 0., 7.])]),
-            ("chamfered_floor", vec![("ring", [4., 0., 9.])]),
+            ("round_floor_countersunk", vec![("pocket", [8., 16., 10.])]),
+            ("round_floor_counterbored", vec![("pocket", [8., 16., 10.])]),
             ("blind_slot", vec![("blind", [8., 20., 12.])]),
         ] {
             check(name, &expected, true);
         }
+    }
+
+    /// A ring over a cut is one only if it is as deep as the recess and its walls are whole.
+    #[test]
+    fn a_ring_over_a_cut_reaches_a_flat_floor() {
+        // This slot, between the walls that no hole cuts, is read without the cut wall, too.
+        check("round_floor_square", &[("slot", [10., 10., 7.])], true);
+        check("chamfered_floor", &[], true);
+        check("divided_across_the_cut", &[("pocket", [5., 16., 8.])], true);
+    }
+
+    /// A reading over a cut is open all over its open end, and as long as both of its walls.
+    #[test]
+    fn a_cut_recess_is_whole() {
+        // The opening itself has no second long wall; these two are what its corners leave in its ends.
+        let ends = [("channel", [10.5, 24., 0.5]), ("channel", [10.5, 24., 1.3])];
+        check("opening_with_a_wall_mostly_gone", &ends, true);
+        check(
+            "staggered_holes",
+            &[("pocket", [6., 26., 9.]), ("slot", [6.5, 22., 6.])],
+            true,
+        );
+    }
+
+    /// Its walls end at their place as measured, not as published.
+    #[test]
+    fn a_small_divided_pocket_is_no_ring() {
+        check(
+            "small_divided_pocket",
+            &[("pocket", [2.79, 3.1, 1.5])],
+            false,
+        );
     }
 
     /// Nothing is dropped only for lying in the box of a cut recess, or of any other.
@@ -2001,7 +2096,6 @@ mod cut_wall_tests {
             ("pocket", [4., 4., 10.]),
             ("pocket", [4., 14., 10.]),
             ("pocket", [9., 12., 8.]),
-            ("pocket", [12., 18., 9.]),
         ];
         check("pocket_beside_a_groove", &beside, true);
         let crossed = [

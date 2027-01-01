@@ -13,7 +13,7 @@ use super::Context;
 use super::edge_open::SPAN_EPS;
 use super::graph::{is_planar, normal, span};
 use super::policy::AXIS_ZERO_COS;
-use super::section_passages::{cut_walls, round_cuts};
+use super::section_passages::{cut_walls, goes_on, round_cuts};
 use super::sections::{LocalFrame, V2};
 use crate::kernel::classify::{Classifier, State};
 use crate::kernel::geom::{Bounds, COORD_FLOOR, Curve};
@@ -154,6 +154,11 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
                 };
                 cap_nodes.0.retain(|f| !along(f));
                 cap_nodes.1.retain(|f| !along(f));
+                if goes_on(part, &members)
+                    || !is_open_or_floored(ctx, &ring, &section, axis, (low, high), &cap_nodes)
+                {
+                    continue;
+                }
             }
             out.push(Ring {
                 nodes: ring,
@@ -420,6 +425,36 @@ pub(crate) fn is_void(
     point[a0] = inside[0];
     point[a1] = inside[1];
     classifier.classify(point) == State::Out
+}
+
+/// Whether each end of a ring over a cut is open over the whole section, or has a flat floor: then the
+/// ring is as deep as the recess. One that ends at a round or a chamfer, or has only a ledge there,
+/// isn't.
+fn is_open_or_floored(
+    ctx: &Context<'_>,
+    ring: &[usize],
+    section: &[V2],
+    axis: usize,
+    (low, high): (f64, f64),
+    caps: &(BTreeSet<usize>, BTreeSet<usize>),
+) -> bool {
+    const BEYOND: f64 = 0.01;
+    let part = ctx.part;
+    let solid = part.faces[ring[0]].solid;
+    let level = |f: usize| {
+        is_planar(part, f) && normal(part, f).is_some_and(|n| n[axis].abs() >= 1.0 - AXIS_ZERO_COS)
+    };
+    let ends = [
+        (&caps.0, (low - BEYOND, low)),
+        (&caps.1, (high, high + BEYOND)),
+    ];
+    ends.into_iter().all(|(caps, beyond)| {
+        if caps.is_empty() {
+            return is_empty(ctx, solid, section, axis, beyond);
+        }
+        let beside = |&n: &usize| part.neighbours(n).into_iter().any(|f| caps.contains(&f));
+        caps.iter().all(|&f| level(f)) && ring.iter().all(beside)
+    })
 }
 
 /// Whether the whole ring holds no material of its solid.

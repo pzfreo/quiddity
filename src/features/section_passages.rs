@@ -1025,6 +1025,16 @@ pub(crate) fn cut_walls(
     out
 }
 
+/// Whether a wall of a ring over a cut is only a piece of its wall: another piece goes on from it in its
+/// plane, outside the ring.
+pub(crate) fn goes_on(part: &Part, ring: &BTreeSet<usize>) -> bool {
+    ring.iter().any(|&wall| {
+        (part.neighbours(wall).into_iter()).any(|n| {
+            !ring.contains(&n) && is_planar(part, n) && part.arc(wall, n) == Some(Arc::Smooth)
+        })
+    })
+}
+
 /// The components of *items* under the symmetric relation *adjacency*, each sorted, by their
 /// least member, so both orders are deterministic.
 pub(crate) fn components(
@@ -1163,6 +1173,12 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
             let Some(solid) = common_valid_solid(part, &component) else {
                 continue;
             };
+            let members: BTreeSet<usize> = component.iter().copied().collect();
+            let over_a_cut =
+                (parted.iter()).any(|(a, b)| members.contains(a) && members.contains(b));
+            if over_a_cut && goes_on(part, &members) {
+                continue;
+            }
             let order = ordered_cycle(&component, &adjacency, &pair_lines)?;
             // The corners, each with the wall before it: where a cut parts a wall is none.
             let (sides, lines): (Vec<usize>, Vec<[f64; 4]>) = (0..order.len())
