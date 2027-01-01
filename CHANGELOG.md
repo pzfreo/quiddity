@@ -31,6 +31,7 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Meshes:** about 1 part in 40 gets a small hole in its mesh, even with every face meshed. Ask `mesh::open_edges` over the whole part.
   - **A hole that just touches a wall:** if the file writes the flat faces beside it as one face, the part can have no features. Here a warning names the face, but its reason is wrong (#986).
 - **What is still missing.** Many solids that touch at rounded edges or at cones, balls and tori still get no shared volume. No answer means not known, never zero.
+- **Time.** As 0.7.7 on five large parts: reading, recognition, face measurements, datums and plan together take between 0.1% fewer and 0.3% more instructions. A small part can take longer: a stepped shaft takes 8.6 billion instead of 5.0, about 0.4 seconds more, because a volume that can't be measured is tried a second way.
 
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
   - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
