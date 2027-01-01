@@ -502,6 +502,26 @@ fn a_fold_inside_a_face_is_closed_over() {
     }
 }
 
+/// A swap never makes a side that is there already: two triangles on the same three corners would lie
+/// back to back. This disc turned about a line through its own rim has hundreds of folds (#983).
+#[test]
+fn no_two_triangles_share_their_three_corners() {
+    let file = "tests/fixtures/coin-turned-about-a-line-through-its-rim.step.gz";
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+    let part = read_step_file(&file).unwrap();
+    for (f, mesh) in part.mesh(deflection(&part), ANGULAR).iter().enumerate() {
+        let triangles = &mesh.as_ref().unwrap().triangles;
+        let corners: BTreeSet<[usize; 3]> = (triangles.iter())
+            .map(|t| {
+                let mut t = *t;
+                t.sort_unstable();
+                t
+            })
+            .collect();
+        assert_eq!(corners.len(), triangles.len(), "face {f}");
+    }
+}
+
 /// A single-loop B-spline cap whose loop runs once round u (#633): `bs-1_flip`'s cap below its
 /// rim, and `spline_cap_cross`'s face 6. The mesher refused each ("1 loop(s) run round u");
 /// the loop is now closed along the collapsed side on the face's side, as a sphere cap's is
