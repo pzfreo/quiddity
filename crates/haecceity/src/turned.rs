@@ -22,7 +22,7 @@
 //!    again. If that fails, one of a seam is left out; for one of an edge used once the outline is read.
 //! 9. Places of a seam within [`CLEAR`] of an edge used once or of the axis are left out.
 //! 10. Within the noise of the axis the angle tells nothing: an edge runs straight in and straight out.
-//!     Further off, a rim round the axis bounds the face however small it is. If an edge lies in the
+//!     Close beside the axis an edge is followed on its own curve. Further off than the noise, a rim round the axis bounds the face however small it is. If an edge lies in the
 //!     noise as a whole, the outline is read: it can be a tiny rim or none.
 //!
 //! Only for what a face holds and how far it goes ([`Part::held_domain`]). [`Part::domain`], its area,
@@ -46,6 +46,10 @@ const OFF: f64 = 0.1;
 const STRAYS: f64 = 3.0;
 /// Nearer to the axis than this many times the samples' distance from the surface, an angle is noise.
 const NOISE: f64 = 10.0;
+/// A step that turns further than this round the axis, as a share of the turn, is followed on its
+/// edge's curve, in at most so many steps.
+const SWING: f64 = 1.0 / 16.0;
+const MOST_STEPS: usize = 64;
 /// How far beside a seam, as a share of the turn, the face is asked for.
 const BESIDE: f64 = 0.0037;
 /// How many edges in a row are passed by together.
@@ -299,11 +303,12 @@ impl Part {
         // A sample can be found at the wrong end of the turn, or, close to where the profile meets the
         // axis, on the part across it or at the axis itself. It lies off the surface there.
         let length = ends.1 - ends.0;
+        let near_axis = poles.clone();
         let settled = |p: P, x: V3| {
             if off(p, x) <= usual {
                 return p;
             }
-            let beside = poles.iter().flat_map(|&pole| {
+            let beside = near_axis.iter().flat_map(|&pole| {
                 (0..2 * 24 * 8).map(move |k| {
                     let along = length * 0.5_f64.powi(k / 16 + 1);
                     let side = if k % 16 < 8 { along } else { -along };
@@ -389,9 +394,43 @@ impl Part {
             boxes: Vec::new(),
             known: vec![None; count],
         };
+        // A step that swings round the axis passes close beside it, and a straight line between its ends
+        // can pass on the other side: it is followed on the edge's own curve.
+        let followed = |(e, seam, [a, b]): Step| -> Vec<Step> {
+            let way = |a: f64, b: f64, round: f64| b - a - round * ((b - a) / round).round();
+            let swings = |a: (P, V3), b: (P, V3)| {
+                let swing = way(a.0.0, b.0.0, turn).abs() > SWING * turn;
+                swing && !at_pole(a.0, a.1) && !at_pole(b.0, b.1)
+            };
+            if seam || !swings(a, b) {
+                return vec![(e, seam, [a, b])];
+            }
+            let curve = &self.edges[e].curve;
+            let (from, to) = (curve.parameter(a.1), curve.parameter(b.1));
+            let to = from + curve.period().map_or(to - from, |p| way(from, to, p));
+            let (mut behind, mut ahead) = ((from, a), vec![(to, b)]);
+            let mut out = Vec::new();
+            while let Some(&next) = ahead.last() {
+                let ((t, a), (s, b)) = (behind, next);
+                if swings(a, b) && out.len() + ahead.len() < MOST_STEPS {
+                    let (middle, x) = (0.5 * (t + s), curve.value(0.5 * (t + s)));
+                    let swing = way(a.0.0, b.0.0, turn);
+                    let guess = (a.0.0 + 0.5 * swing, 0.5 * (a.0.1 + b.0.1));
+                    let p = settled(guess, x);
+                    if off(p, x) <= OFF * touch {
+                        ahead.push((middle, (p, x)));
+                        continue;
+                    }
+                }
+                out.push((e, seam, [a, b]));
+                behind = next;
+                ahead.pop();
+            }
+            out
+        };
         let mut seams: Vec<P> = Vec::new();
         let (mut there, mut elsewhere) = (Vec::new(), Vec::new());
-        for (e, seam, [(mut a, x), (mut b, y)]) in read_steps {
+        for (e, seam, [(mut a, x), (mut b, y)]) in read_steps.into_iter().flat_map(followed) {
             let ends = (at_pole(a, x), at_pole(b, y));
             if seam {
                 // Beside the seam, not on it: a rim begins and ends there, to within rounding.
