@@ -15,6 +15,36 @@ in [docs/alpha1.md](docs/alpha1.md).
   - Nothing else changes for files without such numbers.
   - **Not covered:** wrong numbers of a size that can be calculated with, such as 1e15 mm, are taken as they stand. Such a file can take minutes.
 
+## 0.7.8-rc.1 (2027-01-01)
+
+**A release candidate, for users of 0.7.7 to try.** More notches, steps and touching parts are read right, and several wrong answers are gone that came without a warning. What is still wrong is listed below; the worst of it is not new.
+
+- **What you must do.** Nothing for most. Manifests written by 0.7.7 must be made again, as after every release. Make saved results again for parts where one flat STEP face holds several separate areas, or where a step's wall is divided into faces.
+- **If a Python program of yours turns warnings into errors:** it now also stops at a part where one flat face holds several separate areas, or where a flat face's outlines cross or touch.
+- **What you gain.**
+  - A part where one flat STEP face holds several separate areas is read as if they were separate faces. Before, one such face could cost it all its features.
+  - Short square notches cut in from an edge are found, and steps and ramps whose wall is divided into faces. Such a ramp has its two dimensions again.
+  - Depths of holes and counterbores are given unrounded too, in the new key `exact_depth`.
+  - Balls without a full seam, such as a bead with a bore or a ball with a flat, are read on the right side: points, shared volumes, boxes and drawings. Points beside the tip of a cone or the pole of a ball are, too.
+  - More pairs of solids that only touch get their shared volume of 0, such as a nut on a rod, and more with round walls that dip into flat ones get a volume.
+  - `Part::bounds` no longer stops the program on threads with very short spline edges.
+  - New in Rust, only on request: features from a triangle mesh.
+- **What reads differently.**
+  - **Two openings in line with a floor or skin between them** are two slots now, where the floor is thicker than 0.001 mm. Up to 1% of material used to count as nothing, so there can be two short slots for one long one.
+  - **A short notch** is in `edge_open_prismatic_recesses` and `section_recesses`, and some of the `step_levels` it gave before are gone.
+  - **Sizes from a mesh are estimates:** status `estimated_from_mesh`, never `verified`.
+  - Later numbers of `risers`, and the names in the dimension plan that list a wall's faces, can move for a part with a divided wall.
+- **What is still wrong, without a warning.** All of it is so in 0.7.7 too.
+  - **Thin closed outlines:** if a file writes the edge of a thin blade or foil as one closed spline and cuts it into several edges, a volume can come out up to three times too large, with the solid called valid. It begins where the two sides are nearer together than about 1/300 of the outline's length, at a sharp end already at 1/30. No edge in our 6,322 readable test files is affected (For #858).
+  - **Turned parts that come to a point on their axis,** written as splines, such as rounded tips and lenses: points inside can read as outside, and boxes and distances can be wrong (#983, #956).
+  - **A pocket or slot with a hole that cuts into its wall** can be missing, or be given as two thin false ones (#714). So can one whose corner a hole takes away.
+  - **Spline faces that close on themselves:** a hole in one can count as material, and a piece of a ring can get an area several times too large (#858).
+  - **Meshes:** about 1 part in 40 gets a small hole in its mesh, even with every face meshed. Ask `mesh::open_edges` over the whole part.
+  - **A hole that just touches a wall:** if the file writes the flat faces beside it as one face, the part can have no features. Here a warning names the face, but its reason is wrong (#986).
+- **What is still missing.** Many solids that touch at rounded edges or at cones, balls and tori still get no shared volume. No answer means not known, never zero.
+- **Compared with 0.7.7** on 7,216 test files: 85 read differently, all made-up parts and each for a reason listed below. Nothing 0.7.7 had right was lost there, apart from the `step_levels` of short notches named above.
+- **Time.** As 0.7.7 on five large parts: reading, recognition, face measurements, datums and plan together take between 0.1% fewer and 0.3% more instructions. A small part can take longer: a stepped shaft takes 8.6 billion instead of 5.0, about 0.4 seconds more, because a volume that can't be measured is tried a second way.
+
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
   - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
   - **Face numbers are the file's.** Every region is given under the number of the one face it is in, each number once in a list. So two features can name the same face, and in `face_accounting` a face counts as claimed if one of its regions is. A warning names each face that was split.
