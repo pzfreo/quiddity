@@ -390,6 +390,16 @@
     "tests/fixtures/countersink_split_by_slot.step": "7e29906d0a4c9ec3089790a3fe11f062ce3b75aa564a6d341258c2eb48056b12",
     "tests/fixtures/countersink_two_face.step.gz": "0e6528f6256e1e0f74a81fcaa1e603db3f9a6ba1189a20c6a61bd75023a78a91",
     "tests/fixtures/diff_end_recesses.step": "e9796ea08fede27244c14d42e14482781e3e0d2c126f91a62b85151d89f98c29",
+    "tests/fixtures/divided_risers/README.md": "d61d26693a19bda579527db8d6f37f916cb4a8243e5f79c3fd993bab80eb0957",
+    "tests/fixtures/divided_risers/pocket_flush_with_the_wall.step.gz": "c06afaed07c2d44c17c39fb3254311e717a136d7431fe53a968c9d9767d3b140",
+    "tests/fixtures/divided_risers/ramp_beside_a_wall.step.gz": "b8d59f26497e16e41f41a7c10ea54a90d82e5c4c48f3bcfc2644dbec36f86d77",
+    "tests/fixtures/divided_risers/ramp_grid.step.gz": "7921b79dbf7666ed750c533fbe8fb3b8ae2cfa5394feb050e0da070266fa3883",
+    "tests/fixtures/divided_risers/slot_between.step.gz": "d5b50f24fc4662b537640d4297eab98cf5aeebd3b656df17e60301e009c31285",
+    "tests/fixtures/divided_risers/two_floors.step.gz": "88248988bd6baf1357d176924096ca9e78e64c28209485d18a8b272267dc99e8",
+    "tests/fixtures/divided_risers/wall_across.step.gz": "1748995131044f4ac9d84dc4d2b7797ecef869633bdaea822c630f2692fbf407",
+    "tests/fixtures/divided_risers/wall_along.step.gz": "c0d18585dd0423afb32883621df55b48623c4746ec28991f524b21f2fe2ec629",
+    "tests/fixtures/divided_risers/wall_of_three_faces.step.gz": "018e4f6b4ba22f93decadf6fde8acb0eb486d6e4fd86278eae55c5bb416d2fe6",
+    "tests/fixtures/divided_risers/wall_of_two_regions_and_a_face.step.gz": "273531eca73148f2bee1804c24e0079d0a969a7a92083a4d16a4384bbf0bb78c",
     "tests/fixtures/divided_walls/README.md": "736d1636c2e4ee1ad44e84e3491870758a63621567fea5c6f375bbfe7ba24dd5",
     "tests/fixtures/divided_walls/curved_spline.step.gz": "aa1f131f76149ba65cd46ceef0743f5c15d49150d4927c850ae0e7f9ec08d409",
     "tests/fixtures/divided_walls/diagonal.step.gz": "ff09c8ee2b8aedec020349c242f7bd2fd260096ca0acad17d6ecaeb258fef03d",
@@ -1034,8 +1044,8 @@
   "schema": 1,
   "snapshots": {
     "corpus_summary.json.gz": "7a29e30db0284eacb181901a42cd8faf1f65007490d578f73d878c285f6bcaad",
-    "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
+    "planner_parity.json.gz": "301a45c7e58c65b5040c85da00af1f5d90dd0bebd8e61c9843a1eb9f50cb431a",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "82523fdf85a352ee34c8bf4941825efe7f3ee97b"
+  "source_commit": "5724a53b12040a5e681e80f2145159776e1b3c8c"
 }

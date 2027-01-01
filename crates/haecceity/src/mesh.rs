@@ -119,16 +119,13 @@ fn stalled(why: &str) -> bool {
 /// test already, where its refinement stopped ([`FOLDS_OVER`]); a converged face is held to it
 /// on its final mesh, once its folded chords have been divided.
 fn folded_over(result: Meshed) -> Meshed {
-    match &result {
-        Ok((mesh, _, _))
-            if mesh.converged
-                && mesh.folded_dropped.1 > 0.0
-                && mesh.folded_dropped.1 > FOLDED_SHARE * (mesh.area() + mesh.folded_dropped.1) =>
-        {
-            Err(FOLDED.into())
+    if let Ok((mesh, _, chords)) = &result {
+        let (folded, kept) = chords.judged(mesh);
+        if mesh.converged && folded > 0.0 && folded > FOLDED_SHARE * (kept + folded) {
+            return Err(FOLDED.into());
         }
-        _ => result,
     }
+    result
 }
 /// A face's mesh, with the edge samples (edge, sample) it asks its edges to keep (see
 /// `PartMesher::force_splits`), or why it was refused.
@@ -153,6 +150,18 @@ struct Chords {
     /// The area of all its triangles, those left out too, at their corners' surface points (a
     /// boundary point at its parameters rather than its edge position).
     on_surface: f64,
+    /// Where triangles are left out folded: the area of those there were before any swapped its side
+    /// (see `Mesher::swap_folds`), and how much more the others cover since. A face is refused by what
+    /// was before: closing some of its folds does not make one with holes out of a face that is refused.
+    before: Option<(f64, f64)>,
+}
+
+impl Chords {
+    /// The area folded and the area kept that a mesh is judged by.
+    fn judged(&self, mesh: &FaceMesh) -> (f64, f64) {
+        let (folded, more) = self.before.unwrap_or((mesh.folded_dropped.1, 0.0));
+        (folded, mesh.area() - more)
+    }
 }
 /// Rounds of meshing again after keeping an edge sample inside each boundary chord a folded
 /// triangle stood on (see `PartMesher::force_splits`).
@@ -707,7 +716,7 @@ fn narrower_than_chords(result: &Meshed) -> Option<String> {
     let Ok((mesh, _, chords)) = result else {
         return None;
     };
-    let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+    let (folded, kept) = chords.judged(mesh);
     let why = if chords.folded && folded >= 0.1 * kept {
         format!("triangles folded over them cover {folded:.3e}, beside {kept:.3e} kept")
     } else if (kept + folded - chords.on_surface).abs() > 0.5 * chords.on_surface {
@@ -2400,7 +2409,7 @@ fn triangulate_face(
     }
     mesh.converged = converged;
     if !converged {
-        let (kept, folded) = (mesh.area(), mesh.folded_dropped.1);
+        let (folded, kept) = chords.judged(&mesh);
         // The exact area is integrated only for a face that did not converge (few do).
         if folded > FOLDED_SHARE * (kept + folded)
             || part
@@ -5306,8 +5315,10 @@ impl<'a> Mesher<'a> {
     /// Closes the mesh over triangles that would be left out as folded (*folds*, by triangle): one swaps
     /// its common side with the neighbour across it, longest side first, and the two cover the same four
     /// corners without the fold. So where two spokes of the fan round a pole are half a turn apart:
-    /// their triangle stands on edge across the pole and can face either way. Only where both new
-    /// triangles face the neighbour's way, neither would be left out, and the surface lies within the
+    /// their triangle stands on edge across the pole and can face either way.
+    ///
+    /// Only where the new side is not in the mesh already, both new triangles face the neighbour's way
+    /// and the surface's own where they lie, neither would be left out, and the surface lies within the
     /// deflection of them. A fold on the face's boundary is left to the division of its chords. Each
     /// triangle is swapped at most once, in the order of their corners; what stays is left out and counted.
     fn swap_folds(
@@ -5340,13 +5351,18 @@ impl<'a> Mesher<'a> {
         let id = |v: FixedVertexHandle| ids[&v.index()];
         // The triangle on each side but the boundary's; none where two claim it.
         let mut by_side: HashMap<(usize, usize), Option<usize>, FxBuild> = HashMap::default();
+        let mut taken: HashSet<(usize, usize), FxBuild> = HashSet::default();
         for (t, (tri, boundary, _)) in inside.iter().enumerate() {
             let corners = tri.map(id);
             if corners[0] == corners[1] || corners[1] == corners[2] || corners[2] == corners[0] {
                 continue;
             }
-            for k in (0..3).filter(|&k| !boundary[k]) {
+            for k in 0..3 {
                 let side = (corners[k], corners[(k + 1) % 3]);
+                taken.insert((side.0.min(side.1), side.0.max(side.1)));
+                if boundary[k] {
+                    continue;
+                }
                 by_side
                     .entry(side)
                     .and_modify(|t| *t = None)
@@ -5372,13 +5388,21 @@ impl<'a> Mesher<'a> {
                     continue;
                 }
                 let x = other[(j + 2) % 3];
+                // A side that is there already would be used by four triangles, two lying back to back.
+                let new = (id(x).min(id(m)), id(x).max(id(m)));
+                if new.0 == new.1 || taken.contains(&new) {
+                    continue;
+                }
                 let [na, nb, nm, nx] = [a, b, m, x].map(node);
                 let was = doubled([nb.out, na.out, nx.out]);
                 let pair = [[na, nx, nm], [nx, nb, nm]];
                 // The cheapest question first: whether a triangle is folded can take a search.
                 let faces =
                     |corners: &[Node; 3]| geom::dot(doubled(corners.map(|n| n.out)), was) > 0.0;
-                let sound = |corners| self.left_out(corners, deflection).is_none();
+                let sound = |corners| {
+                    self.left_out(corners, deflection).is_none()
+                        && self.faces_outward(corners, deflection)
+                };
                 if !(pair.iter().all(faces)
                     && self.lie_near(pair, deflection)
                     && pair.into_iter().all(sound))
@@ -5389,6 +5413,7 @@ impl<'a> Mesher<'a> {
                 let (ax, xb) = (other_boundary[(j + 1) % 3], other_boundary[(j + 2) % 3]);
                 inside[t] = ([a, x, m], [ax, false, false], face);
                 inside[u] = ([x, b, m], [xb, false, false], other_face);
+                taken.insert(new);
                 by_side.remove(&(id(a), id(b)));
                 by_side.remove(&(id(b), id(a)));
                 for index in [t, u] {
@@ -5404,27 +5429,54 @@ impl<'a> Mesher<'a> {
         }
     }
 
+    /// The parameters of the middle of some corners. One where a parameter does not move the point (a
+    /// pole) is taken at the others' parameter.
+    fn middle_uv(&self, corners: &[Node], deflection: f64) -> (f64, f64) {
+        let count = corners.len() as f64;
+        let uv = corners.iter().enumerate().map(|(k, n)| {
+            let others = || corners.iter().enumerate().filter(move |(i, _)| *i != k);
+            let u = others().map(|(_, o)| o.uv.0).sum::<f64>() / (count - 1.0);
+            let v = others().map(|(_, o)| o.uv.1).sum::<f64>() / (count - 1.0);
+            let still = |&(u, v): &(f64, f64)| {
+                geom::dist(self.surface.value(u, v), n.point) <= 1e-3 * deflection
+            };
+            let moved = [(u, n.uv.1), (n.uv.0, v)];
+            moved.into_iter().find(still).unwrap_or(n.uv)
+        });
+        let sum = uv.fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
+        (sum.0 / count, sum.1 / count)
+    }
+
+    /// Whether a triangle faces the surface's way wherever it is asked: at each corner; at its own middle
+    /// parameters, for the surface can lie on itself and a nearest point be on the other sheet; and at the
+    /// point nearest its middle from there, for the two are not one place where the surface bends. One
+    /// that stands on edge ([`ON_EDGE`]) faces neither way, whatever its rounding says; one less than a
+    /// millionth of the deflection high has no direction.
+    fn faces_outward(&self, corners: [Node; 3], deflection: f64) -> bool {
+        let [a, b, c] = corners.map(|n| n.out);
+        let doubled = geom::cross(geom::sub(b, a), geom::sub(c, a));
+        let longest = geom::dist(a, b).max(geom::dist(b, c)).max(geom::dist(c, a));
+        if geom::norm(doubled) <= 1e-6 * deflection * longest {
+            return true;
+        }
+        let (u, v) = self.middle_uv(&corners, deflection);
+        let own = self.surface.wrapped(u, v);
+        let centre = geom::scale(geom::add(geom::add(a, b), c), 1.0 / 3.0);
+        let surface = self.surface.surface;
+        let near = surface.parameters(centre, Some(own));
+        let inside = [Some(own), near].map(|at| at.and_then(|(u, v)| surface.normal(u, v)));
+        let faces = |n: V3| geom::dot(doubled, n) > ON_EDGE * geom::norm(doubled);
+        corners.iter().all(|c| c.normal.is_none_or(faces))
+            && inside.into_iter().all(|n| n.is_some_and(faces))
+    }
+
     /// Whether the surface lies within the deflection of two triangles that share their side from the
     /// first's second corner to its third: at the middle of that side and of each triangle. Measured to
     /// whichever of the two is nearer, because the middle of the parameters can lie beside the side.
     fn lie_near(&self, pair: [[Node; 3]; 2], deflection: f64) -> bool {
-        // A corner where a parameter does not move the point (a pole) is taken at the others' parameter.
         let middle = |corners: &[Node]| {
-            let count = corners.len() as f64;
-            let uv = corners.iter().enumerate().map(|(k, n)| {
-                let others = || corners.iter().enumerate().filter(move |(i, _)| *i != k);
-                let u = others().map(|(_, o)| o.uv.0).sum::<f64>() / (count - 1.0);
-                let v = others().map(|(_, o)| o.uv.1).sum::<f64>() / (count - 1.0);
-                let still = |&(u, v): &(f64, f64)| {
-                    geom::dist(self.surface.value(u, v), n.point) <= 1e-3 * deflection
-                };
-                [(u, n.uv.1), (n.uv.0, v)]
-                    .into_iter()
-                    .find(still)
-                    .unwrap_or(n.uv)
-            });
-            let sum = uv.fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
-            self.surface.value(sum.0 / count, sum.1 / count)
+            let (u, v) = self.middle_uv(corners, deflection);
+            self.surface.value(u, v)
         };
         let [_, x, m] = pair[0];
         let middles = [middle(&[x, m]), middle(&pair[0]), middle(&pair[1])];
@@ -5551,7 +5603,22 @@ impl<'a> Mesher<'a> {
         let mut folds: Vec<Option<(f64, bool)>> = (inside.iter())
             .map(|t| self.left_out(nodes_of(t), deflection))
             .collect();
+        // One that would be left out folded swaps its side where that mends it.
+        let kept = |inside: &[Triangle], folds: &[Option<(f64, bool)>]| {
+            let sound = inside.iter().zip(folds).filter(|(_, fold)| fold.is_none());
+            let area = sound.map(|(t, _)| {
+                let [a, b, c] = nodes_of(t).map(|n| n.out);
+                0.5 * geom::norm(geom::cross(geom::sub(b, a), geom::sub(c, a)))
+            });
+            area.sum::<f64>()
+        };
+        let before = (folds.iter().any(Option::is_some)).then(|| {
+            let folded = folds.iter().flatten().fold(0.0, |sum, fold| sum + fold.0);
+            (folded, kept(&inside, &folds))
+        });
         self.swap_folds(&mut inside, &mut folds, deflection);
+        chords.before = (before.filter(|_| folds.iter().any(Option::is_some)))
+            .map(|(folded, was)| (folded, kept(&inside, &folds) - was));
         for (triangle, fold) in inside.into_iter().zip(folds) {
             let corners = triangle.0.map(|v| self.cdt.vertex(v));
             let nodes = corners.map(|v| *v.data());

@@ -15,6 +15,7 @@ use super::body::BodyKey;
 use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::policy::{AXIS_ALIGNED_COS, AXIS_ZERO_COS, clears_threshold, cluster_coordinates};
+use super::regions::{flat_wall, is_rectangle};
 use crate::kernel::brep::Part;
 use crate::kernel::geom::{Bounds, COORD_FLOOR, Surface};
 use crate::kernel::py;
@@ -532,7 +533,7 @@ pub fn discover_risers(
             .map(|o| o.record.clone())
             .collect();
         for (mut record, defining) in
-            riser_proposals(part, &scope, 2, AGGREGATE_RISER_MIN_AREA_FRAC, TOL, vec![])
+            riser_proposals(part, &scope, 2, AGGREGATE_RISER_MIN_AREA_FRAC, TOL, vec![], |_| true)
         {
             record.body_levels = own.clone();
             out.push(Occurrence {
@@ -601,7 +602,7 @@ pub(crate) fn riser_pairs(part: &Part, opts: &RiserOptions) -> Vec<(RiserEvidenc
         .iter()
         .flat_map(|scope| {
             let levels = body_levels(part, scope, tol);
-            riser_proposals(part, scope, 2, opts.min_area_frac, tol, levels)
+            riser_proposals(part, scope, 2, opts.min_area_frac, tol, levels, |_| true)
         })
         .collect();
     out.sort_by(|a, b| a.0.order(&b.0));
@@ -620,8 +621,40 @@ fn riser_orientation(n: [f64; 3], height: usize) -> Option<(bool, usize)> {
     Some((n[h].abs() <= AXIS_ZERO_COS, if on_u { u } else { v }))
 }
 
+/// The scope's flat walls that are divided into several faces, of those that are *free*
+/// ([`flat_wall`]); none in most parts.
+fn divided_walls(
+    part: &Part,
+    scope: &Scope,
+    height: usize,
+    free: impl Fn(usize) -> bool,
+) -> Vec<Vec<usize>> {
+    let rises = |f: usize| {
+        matches!(part.faces[f].surface, Surface::Plane { .. })
+            && (part.face_normal(f, 0.0, 0.0))
+                .is_some_and(|n| riser_orientation(n, height).is_some())
+    };
+    let usable = |g: usize| scope.solid.is_none_or(|s| part.faces[g].solid == Some(s)) && free(g);
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut out = Vec::new();
+    for &f in &scope.faces {
+        if !seen.contains(&f) && rises(f) && free(f) {
+            let wall = flat_wall(part, f, usable);
+            if wall.len() > 1 {
+                seen.extend(&wall);
+                out.push(wall);
+            }
+        }
+    }
+    out
+}
+
 /// The risers of one scope rising along frame axis *height*, equal records merged with all
-/// their faces (`_riser_proposals_one` for a z height).
+/// their faces (`_riser_proposals_one` for a z height). A wall divided into faces that meet along
+/// edges is one riser, read from the box around them as an undivided one is from its own (#714).
+/// But with an outline other than a rectangle, a face that is a riser by itself stays one: a step's
+/// wall doesn't start at the bottom of a pocket that is flush with it. Only faces that are *free*
+/// are joined: one that another feature has does not take the rest of the wall with it.
 fn riser_proposals(
     part: &Part,
     scope: &Scope,
@@ -629,22 +662,17 @@ fn riser_proposals(
     min_area_frac: f64,
     tol: f64,
     body_levels: Vec<FaceLevel>,
+    free: impl Fn(usize) -> bool,
 ) -> Vec<(RiserEvidence, Vec<usize>)> {
     let bb = &scope.bounds;
     let ext = |i: usize| bb.max[i] - bb.min[i];
     let [u, v, h] = plane_axes(height);
-    let mut found: Vec<(RiserEvidence, Vec<usize>)> = Vec::new();
-    for &f in &scope.faces {
-        let Surface::Plane { frame } = part.faces[f].surface else {
-            continue;
-        };
-        let Some(normal) = part.face_normal(f, 0.0, 0.0) else {
-            continue;
-        };
-        let Some((vertical, axis)) = riser_orientation(normal, height) else {
-            continue;
-        };
-        let fb = part.face_bounds(f);
+    // The riser that *faces* of one plane, at *at* along its axis, are together.
+    let riser = |faces: &[usize], vertical: bool, axis: usize, at: f64| {
+        let mut fb = part.face_bounds(faces[0]);
+        for &g in &faces[1..] {
+            fb.merge(&part.face_bounds(g));
+        }
         let other = u + v - axis;
         let (flo, fhi) = (fb.min[other], fb.max[other]);
         // A step crosses its whole body on the other in-plane axis; a pad's or a blind
@@ -657,14 +685,13 @@ fn riser_proposals(
         };
         let rise = fb.max[h] - fb.min[h];
         let (positions, other_positions) = if vertical {
-            let pos = frame.origin[axis];
-            if !full_span || !interior(axis, pos) {
-                continue;
+            if !full_span || !interior(axis, at) {
+                return None;
             }
-            (vec![pos], vec![])
+            (vec![at], vec![])
         } else {
             if tol >= rise {
-                continue;
+                return None;
             }
             let along = vec![fb.min[axis], fb.max[axis]];
             // A ramp is an edge break only when short of a tenth by more than round-off, so
@@ -676,7 +703,7 @@ fn riser_proposals(
                 || along[1] - along[0] < STRUCTURAL_RAMP_MIN_FRAC * ext(axis) - COORD_FLOOR
                 || STRUCTURAL_RAMP_MIN_FRAC * ext(h) - COORD_FLOOR > rise
             {
-                continue; // an edge-break chamfer, not a structural ramp
+                return None; // an edge-break chamfer, not a structural ramp
             } else {
                 (along, vec![flo, fhi])
             }
@@ -687,16 +714,15 @@ fn riser_proposals(
         } else {
             BOUNDED_RISER_AREA_FRAC * ((fhi - flo) * rise)
         };
-        let Some([area, _]) = part.face_mass(f) else {
-            continue;
-        };
+        let areas = faces.iter().map(|&g| part.face_mass(g).map(|m| m[0]));
+        let area = areas.sum::<Option<f64>>()?;
         // Below the floor by more than round-off: a riser exactly on it is one wherever the part
         // sits.
         if cross <= 0.0 || clears_threshold(area_floor, area) {
-            continue;
+            return None;
         }
         let at_envelope = |z: f64| (z - bb.min[h]).abs() < tol || (z - bb.max[h]).abs() < tol;
-        let record = RiserEvidence {
+        Some(RiserEvidence {
             vertical,
             axis: LETTERS[axis],
             positions: positions
@@ -718,6 +744,37 @@ fn riser_proposals(
             body_levels: body_levels.clone(),
             body_key: scope.key.clone(),
             height_axis: LETTERS[h],
+        })
+    };
+    // Where no wall is divided, every face is read by itself.
+    let divided = divided_walls(part, scope, height, free);
+    let mut found: Vec<(RiserEvidence, Vec<usize>)> = Vec::new();
+    let mut read: BTreeSet<usize> = BTreeSet::new();
+    for &f in &scope.faces {
+        let Surface::Plane { frame } = part.faces[f].surface else {
+            continue;
+        };
+        let Some(normal) = part.face_normal(f, 0.0, 0.0) else {
+            continue;
+        };
+        let Some((vertical, axis)) = riser_orientation(normal, height) else {
+            continue;
+        };
+        if read.contains(&f) {
+            continue;
+        }
+        let mut wall = vec![f];
+        if let Some(whole) = divided.iter().find(|w| w.contains(&f)) {
+            #[cfg(test)]
+            tests::DIVIDED.set(tests::DIVIDED.get() + 1);
+            let alone = |&g: &usize| riser(&[g], vertical, axis, frame.origin[axis]).is_some();
+            if is_rectangle(part, whole) || !whole.iter().any(alone) {
+                wall.clone_from(whole);
+            }
+        }
+        read.extend(&wall);
+        let Some(record) = riser(&wall, vertical, axis, frame.origin[axis]) else {
+            continue;
         };
         // Faces whose records are equal are one riser, as before; now their heights need
         // agree only within the coordinate floor, not bitwise. Two mirror flanks meeting at a
@@ -735,8 +792,8 @@ fn riser_proposals(
                 } == record
         };
         match found.iter_mut().find(|(r, _)| same(r)) {
-            Some((_, faces)) => faces.push(f),
-            None => found.push((record, vec![f])),
+            Some((_, faces)) => faces.extend(wall),
+            None => found.push((record, wall)),
         }
     }
     found.sort_by(|a, b| a.0.order(&b.0));
@@ -806,6 +863,7 @@ pub(crate) fn other_axes(
                     AGGREGATE_RISER_MIN_AREA_FRAC,
                     TOL,
                     own_levels,
+                    |f| free(&[f], &used),
                 )
                 .into_iter()
                 .filter(|(_, defining)| free(defining, &used))
@@ -924,4 +982,107 @@ pub fn opposed_wall(ctx: &Context<'_>, solid: Option<usize>, faces: &[usize], f:
         })
     })
 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    thread_local! {
+        /// How often a face of a divided wall was read: never in a part without one.
+        pub(super) static DIVIDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn fixture(name: &str) -> Part {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/divided_risers/{name}.step.gz"));
+        crate::read_step_file(&path).unwrap()
+    }
+
+    /// Whether it is upright, its positions, those across, its low and high end and its faces' count.
+    type Read = (bool, Vec<f64>, Vec<f64>, [f64; 2], usize);
+
+    /// #714: a step's or ramp's wall divided into faces is the riser that an undivided one is, and the
+    /// plan has the ramp's dimensions and none to a joint.
+    #[test]
+    fn a_divided_wall_is_one_riser() {
+        let wall = |low: f64, faces: usize| (true, vec![24.], vec![], [low, 60.], faces);
+        let ramp =
+            |sides: Vec<f64>, faces: usize| (false, vec![16., 32.], sides, [24., 60.], faces);
+        for (name, risers, along_x) in [
+            ("wall_across", vec![wall(24., 2)], &[24., 40.][..]),
+            ("wall_along", vec![wall(24., 2)], &[24., 40.]),
+            ("two_floors", vec![wall(12., 2)], &[24., 40.]),
+            ("ramp_grid", vec![ramp(vec![], 4)], &[16., 32., 40.]),
+            (
+                "ramp_beside_a_wall",
+                vec![ramp(vec![8., 22.], 2)],
+                &[16., 32., 40.],
+            ),
+            ("slot_between", vec![], &[10., 24., 40.]),
+            (
+                "pocket_flush_with_the_wall",
+                vec![wall(24., 1)],
+                &[24., 34., 40.],
+            ),
+        ] {
+            let part = fixture(name);
+            DIVIDED.set(0);
+            let read = risers_with_faces(&part, &RiserOptions::default());
+            assert_eq!(DIVIDED.get() == 0, name == "slot_between", "{name}");
+            let near = |a: &[f64], b: &[f64]| {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6)
+            };
+            let same = |(r, want): (&RiserWithFaces, &Read)| {
+                r.riser.vertical == want.0
+                    && near(&values(&r.riser.positions), &want.1)
+                    && near(&values(&r.riser.other_positions), &want.2)
+                    && near(&[r.riser.z_lo, r.riser.z_hi], &want.3)
+                    && r.faces.len() == want.4
+            };
+            assert!(
+                read.len() == risers.len() && read.iter().zip(&risers).all(same),
+                "{name}: {read:?}"
+            );
+            use crate::dimensioning::{Input, Kind, Policy, plan};
+            let input = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+            let mut planned: Vec<f64> = (plan(&input).0.iter())
+                .filter(|d| matches!(&d.kind, Kind::Location { direction, .. } if direction[0].abs() > 0.5))
+                .map(|d| d.nominal)
+                .collect();
+            planned.sort_by(f64::total_cmp);
+            assert!(near(&planned, along_x), "{name}: {planned:?}");
+        }
+    }
+
+    /// #714 beside #986: the outer two of a wall's three faces are regions of one face of the file,
+    /// linked through the third. The riser is the one of three separate faces, and names each of the
+    /// file's faces once.
+    #[test]
+    fn a_wall_goes_on_from_one_region_of_a_face_to_another() {
+        let risers = |name: &str| {
+            let part = fixture(name);
+            let document = crate::recognition::document(
+                &crate::correspondence::recognise(&part),
+                part.faces.len(),
+            );
+            let records = document.records.iter().filter(|r| r.family == "risers");
+            let mut out = Vec::new();
+            for r in records {
+                out.push((r.parameters.clone(), r.faces.len()));
+            }
+            out
+        };
+        let (apart, joined) = (
+            risers("wall_of_three_faces"),
+            risers("wall_of_two_regions_and_a_face"),
+        );
+        assert_eq!(apart.iter().map(|r| r.1).collect::<Vec<_>>(), [3]);
+        assert_eq!(joined.iter().map(|r| r.1).collect::<Vec<_>>(), [2]);
+        assert_eq!(apart[0].0["positions"], joined[0].0["positions"]);
+        for key in ["z_lo", "z_hi"] {
+            let (a, b) = (&apart[0].0[key], &joined[0].0[key]);
+            assert!((a.as_f64().unwrap() - b.as_f64().unwrap()).abs() < 1e-9);
+        }
+    }
 }

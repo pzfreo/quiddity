@@ -610,11 +610,16 @@ pub(super) fn recognise(
     for p in &mut shoulders {
         p.support.faces.sort_unstable();
         p.support.faces.dedup();
-        p.support.plane = planes.iter().any(|s| {
+        // The riser's position is published to 0.001 mm; its plane has the exact one.
+        let plane = planes.iter().find(|s| {
             s.axis == p.axis
                 && (s.support.at[s.axis] - p.support.at[p.axis]).abs() < 1e-4
                 && s.support.faces.iter().any(|f| p.support.faces.contains(f))
         });
+        p.support.plane = plane.is_some();
+        if let Some(plane) = plane {
+            p.support.at[p.axis] = plane.support.at[p.axis];
+        }
         p.support.feature = format!(
             "{}:axis:{}:station:{}",
             crate::regions::face_id("shoulder", &p.support.faces),
