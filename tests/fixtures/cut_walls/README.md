@@ -29,7 +29,8 @@ The others are 40 x 30 x 24 mm blocks.
   overlap leave only the ends of a short one.
 - `staggered_holes`: a 6 x 26 x 9 mm pocket in a wider one, 8.5 x 22 x 6, and a hole in each long wall, so that
   the gaps overlap along the walls.
-- `small_divided_pocket` has no hole: 2.792 x 3.1 x 1.5 mm, drawn in two parts.
+- `small_divided_pocket` has no hole: 2.79 x 3.094 x 1.5 mm, its long walls and floor drawn in two pieces.
+  Its ends lie off the hundredths of a millimetre that are published.
 - `blind_slot`: 8 x 20 x 12 mm, open at one edge of the block, a 4 mm hole in a side.
 - `pocket_beside_a_groove`: a 9 x 12 x 8 mm pocket below a shallower groove, a 3 mm hole in an end wall.
 - `recess_across_a_groove` has no hole and no divided wall: a shallow recess that a deeper groove crosses.

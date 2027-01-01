@@ -585,8 +585,24 @@ impl<'c, 'a> Scan<'c, 'a> {
             let strips = self.faces.iter().filter(|f| wall.strips.contains(&f.node));
             covered += overlap(&wall.space) - strips.map(|f| overlap(&f.bb)).sum::<f64>();
         }
-        let mut cuts: Vec<&Cylinder> = (walls.iter().flat_map(|w| &w.cuts))
-            .map(|&k| &self.cylinders[k])
+        let cuts = (walls.iter().flat_map(|w| &w.cuts)).map(|&k| &self.cylinders[k]);
+        covered += self.taken_from_cap(cuts, &selected, foot, (depth_axis, end));
+        if fills_end(covered, foot_area) {
+            selected
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// How much of a footprint the *cuts* beside the *selected* faces of one depth end take from it.
+    fn taken_from_cap<'s>(
+        &'s self,
+        cuts: impl Iterator<Item = &'s Cylinder>,
+        selected: &[usize],
+        foot: &Footprint,
+        (depth_axis, end): (usize, f64),
+    ) -> f64 {
+        let mut cuts: Vec<&Cylinder> = cuts
             .filter(|c| {
                 let near = self.graph.neighbours(c.node);
                 selected.iter().any(|f| near.contains(f))
@@ -594,6 +610,7 @@ impl<'c, 'a> Scan<'c, 'a> {
             .collect();
         cuts.sort_by_key(|c| c.node);
         cuts.dedup_by_key(|c| c.node);
+        let mut covered = 0.0;
         for c in cuts {
             let [(k, across), (l, along)] = *foot;
             if c.axis == depth_axis {
@@ -616,11 +633,7 @@ impl<'c, 'a> Scan<'c, 'a> {
                 })
                 .product::<f64>();
         }
-        if fills_end(covered, foot_area) {
-            selected
-        } else {
-            Vec::new()
-        }
+        covered
     }
 
     /// What the joined walls of a cut give, or `None` where no wall is joined: then nothing of the
@@ -903,9 +916,9 @@ impl<'c, 'a> Scan<'c, 'a> {
     }
 
     /// Whether a reading with a wall that a round cut parts (#714) is one whole recess: neither wall
-    /// ends it at another cut, and it is open where it says so. That is at the end that *open_sign*
-    /// names, or for a slot (`None`) at both, where a flat ledge may stand in less than half, as in any
-    /// slot ([`has_floor`]). Any other reading is not asked.
+    /// ends it at another cut, and it is open where it says so: at the end that *open_sign* names, or
+    /// for a slot (`None`) at both. As in any recess ([`fills_end`]), flat ledges may stand there in less
+    /// than half, and what a cut takes from them counts as theirs. Any other reading is not asked.
     fn cut_recess_is_whole(
         &self,
         walls: [&Wall; 2],
@@ -930,10 +943,11 @@ impl<'c, 'a> Scan<'c, 'a> {
             .filter(|(sign, ..)| open_sign.is_none_or(|open| open == *sign))
             .all(|(sign, end, beyond)| {
                 let want = -f64::from(sign);
-                let ledges = end_cap_cover(&self.faces, &foot, depth_axis, end, want).1;
-                if open_sign.is_none() && !ledges.is_empty() {
-                    let caps = self.end_caps(walls, &foot, area, depth_axis, (end, want));
-                    return caps.is_empty();
+                let (ledges, faces) = end_cap_cover(&self.faces, &foot, depth_axis, end, want);
+                if !faces.is_empty() {
+                    let cuts = self.cylinders.iter().filter(|c| c.concave);
+                    let taken = self.taken_from_cap(cuts, &faces, &foot, (depth_axis, end));
+                    return !fills_end(ledges + taken, area);
                 }
                 let mut mouth = *spans;
                 mouth[depth_axis] = (end.min(beyond), end.max(beyond));
@@ -2084,7 +2098,7 @@ mod cut_wall_tests {
     fn a_small_divided_pocket_is_no_ring() {
         check(
             "small_divided_pocket",
-            &[("pocket", [2.79, 3.1, 1.5])],
+            &[("pocket", [2.79, 3.09, 1.5])],
             false,
         );
     }
@@ -2096,6 +2110,7 @@ mod cut_wall_tests {
             ("pocket", [4., 4., 10.]),
             ("pocket", [4., 14., 10.]),
             ("pocket", [9., 12., 8.]),
+            ("pocket", [12., 18., 9.]),
         ];
         check("pocket_beside_a_groove", &beside, true);
         let crossed = [
