@@ -13,10 +13,12 @@ use super::Context;
 use super::edge_open::SPAN_EPS;
 use super::graph::{is_planar, normal, span};
 use super::policy::AXIS_ZERO_COS;
-use super::sections::V2;
+use super::section_passages::{cut_walls, round_cuts};
+use super::sections::{LocalFrame, V2};
 use crate::kernel::classify::{Classifier, State};
 use crate::kernel::geom::{Bounds, COORD_FLOOR, Curve};
 use crate::kernel::py;
+use crate::kernel::volume::{common_volume_despite_unread_faces as common_volume, probe_volume};
 
 /// One closed ring (`Ring`): its walls, its cross-section corners in the two axes other than
 /// `axis` (canonical: anticlockwise from the least corner), its span along `axis`, and the
@@ -60,17 +62,47 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
         .filter(|&f| is_planar(part, f))
         .map(|f| (f, normal(part, f)))
         .collect();
+    let cuts = round_cuts(part);
     let mut out = Vec::new();
     for axis in 0..3 {
+        // Strips of a wall that only a round cut parts (#714): none in most parts.
+        let mut run = [0.0; 3];
+        run[axis] = 1.0;
+        let parted: BTreeSet<(usize, usize)> = match LocalFrame::canonical(run, [0.0; 3]) {
+            Ok(frame) if !cuts.is_empty() => {
+                let pairs = cut_walls(part, &cuts, &frame).into_iter();
+                pairs.map(|(pair, _)| pair).collect()
+            }
+            _ => BTreeSet::new(),
+        };
         let walls: Vec<usize> = planar
             .iter()
             .filter(|(_, n)| n.is_some_and(|n| n[axis].abs() <= AXIS_ZERO_COS))
             .map(|&(f, _)| f)
             .collect();
-        let adjacent: Vec<BTreeSet<usize>> = walls
+        let mut adjacent: Vec<BTreeSet<usize>> = walls
             .iter()
             .map(|&w| part.neighbours(w).into_iter().collect())
             .collect();
+        for &(a, b) in &parted {
+            // A strip that meets a wall on both sides is in a ring of its own.
+            let open = |i: usize| {
+                let own = span(part, walls[i], axis);
+                let beside = adjacent[i].iter().filter(|n| walls.binary_search(n).is_ok());
+                let level = beside.filter(|&&n| {
+                    let other = span(part, n, axis);
+                    (own.0 - other.0).abs() <= SPAN_EPS && (own.1 - other.1).abs() <= SPAN_EPS
+                });
+                level.count() < 2
+            };
+            if let (Ok(i), Ok(j)) = (walls.binary_search(&a), walls.binary_search(&b))
+                && open(i)
+                && open(j)
+            {
+                adjacent[i].insert(b);
+                adjacent[j].insert(a);
+            }
+        }
         let at = |node: usize| walls.binary_search(&node).expect("a wall");
         let shares_a_span = |a: usize, b: usize| {
             #[cfg(test)]
@@ -90,7 +122,7 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
             {
                 continue; // a ring closes; a chain of walls does not
             }
-            let Some(section) = cross_section(ctx, &ring, &members, axis) else {
+            let Some(section) = cut_section(ctx, &ring, &members, axis, &parted) else {
                 continue; // the walls do not meet in a simple prismatic polygon
             };
             let spans: Vec<(f64, f64)> = ring.iter().map(|&n| span(part, n, axis)).collect();
@@ -99,13 +131,30 @@ pub fn rings(ctx: &Context<'_>) -> Vec<Ring> {
             if !is_void(ctx.classifier(), &section, axis, low, high) {
                 continue;
             }
+            // Over a cut the walls don't meet: nothing may stand in the whole ring, not only midway.
+            let over_a_cut =
+                (parted.iter()).any(|(a, b)| members.contains(a) && members.contains(b));
+            if over_a_cut
+                && !is_empty(ctx, part.faces[ring[0]].solid, &section, axis, (low, high))
+            {
+                continue;
+            }
             // Asked of the walls' own solid: another one may lie against them. Walls of no solid
             // tell nothing, and their ring stays.
             let own = part.faces[ring[0]].solid.map(|s| ctx.solid_classifier(s));
             if own.is_some_and(|own| is_outside(own, &section, axis, low, high)) {
                 continue; // of a rim or a tube, whatever is cut into it (#977)
             }
-            let cap_nodes = capped_ends(ctx, &ring, &members, axis, low, high);
+            let mut cap_nodes = capped_ends(ctx, &ring, &members, axis, low, high);
+            if over_a_cut {
+                // Another strip of a wall that goes on from the ring is no cap of it.
+                let along = |f: &usize| {
+                    is_planar(part, *f)
+                        && normal(part, *f).is_some_and(|n| n[axis].abs() <= AXIS_ZERO_COS)
+                };
+                cap_nodes.0.retain(|f| !along(f));
+                cap_nodes.1.retain(|f| !along(f));
+            }
             out.push(Ring {
                 nodes: ring,
                 section,
@@ -162,6 +211,19 @@ pub(crate) fn cross_section(
     members: &BTreeSet<usize>,
     axis: usize,
 ) -> Option<Vec<V2>> {
+    cut_section(ctx, ring, members, axis, &BTreeSet::new())
+}
+
+/// [`cross_section`] where the walls of each pair in *parted* go on from one another over a cut,
+/// without a corner.
+fn cut_section(
+    ctx: &Context<'_>,
+    ring: &[usize],
+    members: &BTreeSet<usize>,
+    axis: usize,
+    parted: &BTreeSet<(usize, usize)>,
+) -> Option<Vec<V2>> {
+    let over_a_cut = |a: usize, b: usize| parted.contains(&(a.min(b), a.max(b)));
     let part = ctx.part;
     let first = *ring.first()?;
     if ring.len() < 3 || members.len() != ring.len() || !members.contains(&first) {
@@ -172,18 +234,21 @@ pub(crate) fn cross_section(
     while order.len() < ring.len() {
         // Degree two alone also admits several disconnected cycles. A recovery region can
         // join those cycles through its floor, without joining their wall graphs.
-        let step = part
-            .neighbours(*order.last()?)
-            .into_iter()
+        let last = *order.last()?;
+        let beside = part.neighbours(last).into_iter();
+        let step = beside
+            .chain(members.iter().copied().filter(|&n| over_a_cut(last, n)))
             .find(|n| members.contains(n) && !seen.contains(n))?;
         seen.insert(step);
         order.push(step);
     }
-    if !part.neighbours(*order.last()?).contains(&first) {
+    let last = *order.last()?;
+    if !part.neighbours(last).contains(&first) && !over_a_cut(last, first) {
         return None;
     }
     let [a0, a1] = others(axis);
     let corners: Vec<V2> = (0..order.len())
+        .filter(|&at| !over_a_cut(order[at], order[(at + 1) % order.len()]))
         .map(|at| {
             let mut b = Bounds::empty();
             for e in part.shared_edges(order[at], order[(at + 1) % order.len()]) {
@@ -355,6 +420,25 @@ pub(crate) fn is_void(
     point[a0] = inside[0];
     point[a1] = inside[1];
     classifier.classify(point) == State::Out
+}
+
+/// Whether the whole ring holds no material of its solid.
+fn is_empty(
+    ctx: &Context<'_>,
+    solid: Option<usize>,
+    section: &[V2],
+    axis: usize,
+    (low, high): (f64, f64),
+) -> bool {
+    let (Some(solid), Some(prism)) = (
+        solid,
+        super::prismatic_pockets::section_prism(section, axis, low, high),
+    ) else {
+        return false;
+    };
+    common_volume(ctx.solid_classifier(solid), &prism)
+        .zip(probe_volume(&prism))
+        .is_some_and(|(filled, whole)| filled <= 1e-9 * whole)
 }
 
 /// The neighbouring faces that close each end of the ring (`_capped_ends`): any face, of any

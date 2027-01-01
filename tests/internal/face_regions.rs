@@ -113,7 +113,6 @@ const UNSEEN_JOINED: &[&str] = &[
     "tapers",
     "v_grooves",
     "round_bottom_blind_slots",
-    "rectangular_blind_slots",
     "double_d_bores",
     "edge_open_circular_pockets",
     "modelled_threads",

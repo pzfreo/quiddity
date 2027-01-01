@@ -32,8 +32,8 @@ use super::graph;
 use super::placed::{Grid, Placed};
 use super::policy::round_measurement;
 use super::recess_faces::{
-    Cylinder, FLOOR_TOL, Face, MERGE_TOL, center, cylinder_faces, end_cap_faces, has_floor,
-    overlap_len, planar_faces, union_bb,
+    Cylinder, FLOOR_TOL, Face, Footprint, MERGE_TOL, center, cylinder_faces, end_cap_cover,
+    fills_end, footprint, has_floor, overlap_len, planar_faces, union_bb,
 };
 use super::recess_obround::{
     CompetingCaps, extend_obround_proposals, pockets_from_ends, slots_from_ends,
@@ -41,6 +41,7 @@ use super::recess_obround::{
 use super::recess_radii::with_proved_corner_radius;
 use super::recess_records::{AXES, Channel, Pocket, Recess, Slot};
 use super::recess_reduce::{Proposal, collapse_collinear_proposals, merge_proposals_in};
+use super::regions::{Strip, WALL_SLACK, covers_gap, cut_gap};
 use super::volume_probe::{Spans, prism_is_empty};
 use super::wire_seed::{inner_wires, wire_seed};
 use crate::kernel::brep::{Arc, Part};
@@ -288,6 +289,8 @@ struct Scan<'c, 'a> {
     part_ext: [f64; 3],
     graph: Graph<'a>,
     extrusion: OnceCell<Option<Extrusion>>,
+    /// The walls that round cuts part, once [`Scan::walls_by_axis`] has joined them (#714).
+    joined: OnceCell<Vec<Joined>>,
 }
 
 impl<'c, 'a> Scan<'c, 'a> {
@@ -303,6 +306,7 @@ impl<'c, 'a> Scan<'c, 'a> {
             part_ext: [0, 1, 2].map(|k| envelope.max[k] - envelope.min[k]),
             graph: Graph::new(part),
             extrusion: OnceCell::new(),
+            joined: OnceCell::new(),
         }
     }
 
@@ -326,7 +330,341 @@ impl<'c, 'a> Scan<'c, 'a> {
                 None => by_axis.push((axis, vec![wall])),
             }
         }
+        if self.cylinders.iter().any(|c| c.concave) {
+            for (axis, walls) in &mut by_axis {
+                self.join_cut_walls(walls, *axis);
+            }
+        }
+        self.joined.get_or_init(|| {
+            (by_axis.iter().flat_map(|(_, walls)| walls))
+                .filter(|w| !w.cuts.is_empty())
+                .map(|w| Joined {
+                    strips: w.members.iter().copied().collect(),
+                    space: w.face.bb,
+                    cuts: (self.cylinders.iter())
+                        .filter(|c| w.cuts.iter().any(|&k| same_cylinder(c, &self.cylinders[k])))
+                        .map(|c| c.node)
+                        .collect(),
+                })
+                .collect()
+        });
         by_axis
+    }
+
+    /// Strips of one wall that only round cuts into it part are one wall (#714), where that makes the
+    /// wall whole: if its end, or that of the wall across, is at a cut too, the strips stay apart, for
+    /// together they would give a recess of the wrong length.
+    fn join_cut_walls(&self, walls: &mut Vec<Wall>, axis: usize) {
+        let pairs = (0..walls.len()).flat_map(|i| (i + 1..walls.len()).map(move |j| (i, j)));
+        let mut gaps: Vec<Gap> = pairs
+            .filter_map(|(i, j)| self.parting_cut(walls, i, j, axis))
+            .collect();
+        // Each wall's strips, by their first: joined over the gaps that are left.
+        let groups = |gaps: &[Gap]| {
+            let mut first: Vec<usize> = (0..walls.len()).collect();
+            for gap in gaps {
+                let [a, b] = gap.strips.map(|i| first[i]);
+                first
+                    .iter_mut()
+                    .filter(|f| **f == a.max(b))
+                    .for_each(|f| *f = a.min(b));
+            }
+            first
+        };
+        loop {
+            let first = groups(&gaps);
+            let whole = |i: usize, across: usize| {
+                let strips = || (0..walls.len()).filter(|&j| first[j] == first[i]);
+                let bounds =
+                    strips().fold(walls[i].face.bb, |b, j| union_bb(&b, &walls[j].face.bb));
+                let ends = (bounds.min[across], bounds.max[across]);
+                !strips().any(|j| self.ends_at_a_cut(&walls[j], axis, across, ends))
+            };
+            let before = gaps.len();
+            let kept: Vec<Gap> = (gaps.iter())
+                .filter(|g| {
+                    whole(g.strips[0], g.across) && g.opposite.iter().any(|&o| whole(o, g.across))
+                })
+                .cloned()
+                .collect();
+            gaps = kept;
+            if gaps.len() == before {
+                break;
+            }
+        }
+        if gaps.is_empty() {
+            return;
+        }
+        let first = groups(&gaps);
+        for gap in &gaps {
+            walls[first[gap.strips[0]]].cuts.push(gap.cut);
+        }
+        for j in (0..walls.len()).rev().filter(|&j| first[j] != j) {
+            let strip = walls.remove(j);
+            let wall = &mut walls[first[j]];
+            wall.face.bb = union_bb(&wall.face.bb, &strip.face.bb);
+            wall.members.extend(strip.members);
+            wall.members.sort_unstable();
+        }
+    }
+
+    /// Whether a strip ends at one of *ends* on a round cut, and not in a rounded corner.
+    fn ends_at_a_cut(&self, wall: &Wall, axis: usize, across: usize, ends: (f64, f64)) -> bool {
+        let run = 3 - axis - across;
+        let strip = strip(&wall.face, axis, across);
+        let near = self.wall_neighbours(wall);
+        (self.cylinders.iter())
+            .filter(|c| c.concave && c.axis == run && near.contains(&c.node))
+            .any(|c| {
+                let at = |end: f64| {
+                    let off = (c.location[axis] - strip.plane).hypot(c.location[across] - end);
+                    (off - c.radius).abs() <= WALL_SLACK
+                };
+                let same = |p: f64, q: f64| (p - q).abs() <= WALL_SLACK;
+                (same(strip.across.0, ends.0) && at(ends.0)
+                    || same(strip.across.1, ends.1) && at(ends.1))
+                    && self.wall_arc(wall, c.node) == Some(Arc::Convex)
+            })
+    }
+
+    /// The gap between walls *i* and *j*, with the axis across it, and the round cut that both end on,
+    /// by its place in `cylinders` ([`cut_gap`]).
+    fn parted(
+        &self,
+        walls: &[Wall],
+        i: usize,
+        j: usize,
+        axis: usize,
+    ) -> Option<(usize, (f64, f64), usize)> {
+        let (a, b) = (&walls[i].face, &walls[j].face);
+        if a.normal[axis] * b.normal[axis] <= 0.0 {
+            return None;
+        }
+        (0..3).filter(|&across| across != axis).find_map(|across| {
+            let run = 3 - axis - across;
+            let (first, second) = (strip(a, axis, across), strip(b, axis, across));
+            let beside = |wall: &Wall| {
+                let near = self.wall_neighbours(wall);
+                (self.cylinders.iter().enumerate())
+                    .filter(|(_, c)| c.concave && c.axis == run && near.contains(&c.node))
+                    .find_map(|(k, c)| {
+                        let place = [c.location[axis], c.location[across]];
+                        Some((cut_gap(&first, &second, place, c.radius)?, k))
+                    })
+            };
+            let (gap, cut) = beside(&walls[i])?;
+            beside(&walls[j])?;
+            Some((across, gap, cut))
+        })
+    }
+
+    /// The gap that a round cut leaves between walls *i* and *j*, strips of one wall ([`Scan::parted`]).
+    /// The cut must be all that is missing: a wall across that it does not reach covers the gap over the
+    /// strips' whole length, with nothing in between. So two recesses with material left between them stay
+    /// two, and so do two keyways of one bore, which has no wall across.
+    fn parting_cut(&self, walls: &[Wall], i: usize, j: usize, axis: usize) -> Option<Gap> {
+        let (across, gap, cut) = self.parted(walls, i, j, axis)?;
+        let wall = &walls[i].face;
+        let first = strip(wall, axis, across);
+        let facing = wall.normal[axis];
+        let run = 3 - axis - across;
+        // A cut that reaches the wall across, too, goes right through: then the strips are two recesses'.
+        let cut_faces: Vec<usize> = (self.cylinders.iter())
+            .filter(|c| same_cylinder(c, &self.cylinders[cut]))
+            .map(|c| c.node)
+            .collect();
+        let reached = |w: &Wall| {
+            let near = self.wall_neighbours(w);
+            cut_faces.iter().any(|f| near.contains(f))
+        };
+        let opposite: Vec<usize> = (walls.iter().enumerate())
+            .filter(|(_, w)| {
+                let other = strip(&w.face, axis, across);
+                let mut space: Spans = [(0.0, 0.0); 3];
+                space[axis] = (first.plane.min(other.plane), first.plane.max(other.plane));
+                space[across] = gap;
+                space[run] = first.along;
+                w.face.normal[axis] * facing < 0.0
+                    && (other.plane - first.plane) * facing > COORD_FLOOR
+                    && covers_gap(&other, &first, gap)
+                    && !reached(w)
+                    && prism_is_empty(self.ctx, self.solid, &space, COORD_FLOOR)
+            })
+            .map(|(o, _)| o)
+            .collect();
+        (!opposite.is_empty()).then_some(Gap {
+            strips: [i, j],
+            across,
+            cut,
+            opposite,
+        })
+    }
+
+    /// The faces capping one depth end of the recess between two walls ([`end_cap_faces`]). Where a
+    /// round cut parts a wall, what the same cut takes from the cap counts as covered, if any of
+    /// the cap is left beside it: a pocket is no slot for the hole that takes most of its floor.
+    fn end_caps(
+        &self,
+        walls: [&Wall; 2],
+        foot: &Footprint,
+        foot_area: f64,
+        depth_axis: usize,
+        (end, want): (f64, f64),
+    ) -> Vec<usize> {
+        let (mut covered, selected) = end_cap_cover(&self.faces, foot, depth_axis, end, want);
+        // A cap that is itself a wall with a cut counts whole, as the walls do.
+        let overlap = |b: &Bounds| {
+            let over = |&(k, (lo, hi)): &(usize, (f64, f64))| {
+                (b.max[k].min(hi) - b.min[k].max(lo)).max(0.0)
+            };
+            foot.iter().map(over).product::<f64>()
+        };
+        let of_caps = (self.joined.get().into_iter().flatten())
+            .filter(|w| w.strips.iter().any(|f| selected.contains(f)));
+        for wall in of_caps {
+            let strips = self.faces.iter().filter(|f| wall.strips.contains(&f.node));
+            covered += overlap(&wall.space) - strips.map(|f| overlap(&f.bb)).sum::<f64>();
+        }
+        let mut cuts: Vec<&Cylinder> = (walls.iter().flat_map(|w| &w.cuts))
+            .map(|&k| &self.cylinders[k])
+            .filter(|c| {
+                let near = self.graph.neighbours(c.node);
+                selected.iter().any(|f| near.contains(f))
+            })
+            .collect();
+        cuts.sort_by_key(|c| c.node);
+        cuts.dedup_by_key(|c| c.node);
+        for c in cuts {
+            let [(k, across), (l, along)] = *foot;
+            if c.axis == depth_axis {
+                let centre = [c.location[k], c.location[l]];
+                covered += disc_in_box(centre, c.radius, [across, along]);
+                continue;
+            }
+            // The cap lies along the cut: its chord in the cap's plane, as far as the cut goes.
+            let off = c.location[depth_axis] - end;
+            let reach = (c.radius * c.radius - off * off).max(0.0).sqrt();
+            covered += [(k, across), (l, along)]
+                .iter()
+                .map(|&(k, (lo, hi))| {
+                    let (from, to) = if k == c.axis {
+                        (c.bb.min[k], c.bb.max[k])
+                    } else {
+                        (c.location[k] - reach, c.location[k] + reach)
+                    };
+                    (to.min(hi) - from.max(lo)).max(0.0)
+                })
+                .product::<f64>();
+        }
+        if fills_end(covered, foot_area) {
+            selected
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// What the joined walls of a cut give, or `None` where no wall is joined: then nothing of the
+    /// cut-wall reading runs, and a part is read as without it (#714).
+    fn cut_readings(&self, by_axis: &[(usize, Vec<Wall>)]) -> Option<CutReadings> {
+        if by_axis
+            .iter()
+            .all(|(_, walls)| walls.iter().all(|w| w.cuts.is_empty()))
+        {
+            return None;
+        }
+        #[cfg(test)]
+        cut_wall_tests::READINGS.set(cut_wall_tests::READINGS.get() + 1);
+        let mut out = CutReadings::default();
+        for (axis, walls) in by_axis {
+            for (i, a) in walls.iter().enumerate() {
+                for b in &walls[i + 1..] {
+                    if a.cuts.is_empty() && b.cuts.is_empty() {
+                        continue;
+                    }
+                    if let Some((Floored::Pocket(p), _)) = self.floored_candidate(a, b, *axis, None)
+                    {
+                        out.whole.push(CutRecess {
+                            space: box_of(&p),
+                            cuts: a.cuts.iter().chain(&b.cuts).copied().collect(),
+                            walls: a.members.iter().chain(&b.members).copied().collect(),
+                        });
+                    }
+                }
+                let by = (0..walls.len()).filter(|&j| j != i);
+                for (_, _, cut) in by.filter_map(|j| self.parted(walls, i, j, *axis)) {
+                    out.strips.push((a.members.clone(), cut));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// The pocket that a reading between walls *a* and *b* is only a slice of: both walls are strips
+    /// beside the same cut that the pocket's own wall was joined over, and the slice lies in its
+    /// space. Two opposite walls cut at one place leave such slices in the corners.
+    fn slice_of<'r>(
+        &self,
+        cut: &'r Option<CutReadings>,
+        [a, b]: [&Wall; 2],
+        space: &Spans,
+    ) -> Option<&'r CutRecess> {
+        let cut = cut.as_ref()?;
+        if !a.cuts.is_empty() || !b.cuts.is_empty() {
+            return None;
+        }
+        let one = |k: usize, l: usize| same_cylinder(&self.cylinders[k], &self.cylinders[l]);
+        let beside = |wall: &Wall, k: usize| {
+            (cut.strips.iter()).any(|(members, l)| *members == wall.members && one(k, *l))
+        };
+        cut.whole.iter().find(|whole| {
+            // Widths are read to 0.01.
+            let within = (space.iter().zip(&whole.space))
+                .all(|(s, w)| s.0 >= w.0 - 0.01 && s.1 <= w.1 + 0.01);
+            within && whole.cuts.iter().any(|&k| beside(a, k) && beside(b, k))
+        })
+    }
+
+    /// Whether a floor caps either depth end of a slot between two walls ([`has_floor`]).
+    fn slot_has_floor(&self, walls: [&Wall; 2], s: &Slot) -> bool {
+        if self.joined.get().is_none_or(Vec::is_empty) {
+            return has_floor(&self.faces, s);
+        }
+        // A face that goes on from where a wall ends, beyond the slot's depth and not round an outer
+        // edge, is a floor's round or a wall below: no open end.
+        let depth = s.depth_axis();
+        let goes_on = |w: &Wall| {
+            let bb = &w.face.bb;
+            let ends = [
+                (bb.min[depth], s.d_lo(), -1.0),
+                (bb.max[depth], s.d_hi(), 1.0),
+            ];
+            let part = self.ctx.part;
+            let meets_at = |n: usize, end: f64| {
+                let edges = w.members.iter().flat_map(|&m| part.shared_edges(m, n));
+                edges.into_iter().any(|e| {
+                    let edge = &part.edges[e];
+                    ([edge.start, edge.end].iter()).all(|p| (p[depth] - end).abs() <= WALL_SLACK)
+                })
+            };
+            self.wall_neighbours(w).iter().any(|&n| {
+                let (lo, hi) = self.graph.span(n, depth);
+                matches!(self.wall_arc(w, n), Some(Arc::Smooth | Arc::Concave))
+                    && ends.iter().any(|&(at, end, out)| {
+                        (at - end) * out <= COORD_FLOOR
+                            && (if out < 0.0 { at - lo } else { hi - at }) > COORD_FLOOR
+                            && meets_at(n, at)
+                    })
+            })
+        };
+        if walls.iter().any(|w| !w.cuts.is_empty()) && walls.into_iter().any(goes_on) {
+            return true;
+        }
+        let (foot, area) = footprint(s);
+        [(s.d_lo(), 1.0), (s.d_hi(), -1.0)].into_iter().any(|end| {
+            !self
+                .end_caps(walls, &foot, area, s.depth_axis(), end)
+                .is_empty()
+        })
     }
 
     /// Whether the nearest wall across from *wall* is a piece of a divided one that is no plain
@@ -366,12 +704,14 @@ impl<'c, 'a> Scan<'c, 'a> {
                 return Wall {
                     face: whole,
                     members: region.into_iter().collect(),
+                    cuts: Vec::new(),
                 };
             }
         }
         let single = || Wall {
             face: face.clone(),
             members: vec![face.node],
+            cuts: Vec::new(),
         };
         let region = super::regions::coplanar_region(self.ctx.part, face.node);
         if region.len() < 2 {
@@ -431,6 +771,7 @@ impl<'c, 'a> Scan<'c, 'a> {
         Wall {
             face: Face { bb, ..face.clone() },
             members: nodes,
+            cuts: Vec::new(),
         }
     }
 
@@ -723,8 +1064,8 @@ impl<'c, 'a> Scan<'c, 'a> {
             let (l_lo, l_hi) = ranges[long_axis];
             let foot = [(axis, w_range), (long_axis, (l_lo, l_hi))];
             let foot_area = width * (l_hi - l_lo);
-            let cap_lo = end_cap_faces(&self.faces, &foot, foot_area, depth_axis, d_lo, 1.0);
-            let cap_hi = end_cap_faces(&self.faces, &foot, foot_area, depth_axis, d_hi, -1.0);
+            let cap_lo = self.end_caps([wa, wb], &foot, foot_area, depth_axis, (d_lo, 1.0));
+            let cap_hi = self.end_caps([wa, wb], &foot, foot_area, depth_axis, (d_hi, -1.0));
             if usize::from(!cap_lo.is_empty()) + usize::from(!cap_hi.is_empty()) != 1 {
                 continue;
             }
@@ -803,6 +1144,101 @@ impl<'c, 'a> Scan<'c, 'a> {
 struct Wall {
     face: Face,
     members: Vec<usize>,
+    /// The round cuts that part its strips, by their place in the scan's cylinders (#714).
+    cuts: Vec<usize>,
+}
+
+/// A record's box.
+fn box_of<R: Recess>(r: &R) -> Spans {
+    let mut out: Spans = [(0.0, 0.0); 3];
+    let half = r.width() / 2.0;
+    out[r.width_axis()] = (r.w_center() - half, r.w_center() + half);
+    out[r.long_axis()] = (r.lo(), r.hi());
+    out[r.depth_axis()] = (r.d_lo(), r.d_hi());
+    out
+}
+
+/// A wall beside a cut that runs along the axis that is neither *axis* nor *across*.
+fn strip(wall: &Face, axis: usize, across: usize) -> Strip {
+    let run = 3 - axis - across;
+    Strip {
+        plane: wall.bb.min[axis],
+        across: (wall.bb.min[across], wall.bb.max[across]),
+        along: (wall.bb.min[run], wall.bb.max[run]),
+    }
+}
+
+/// A gap in a wall that a round cut leaves: the two strips beside it, the axis across it, the cut by its
+/// place in the scan's cylinders, and the walls opposite, by their places among the walls.
+#[derive(Clone)]
+struct Gap {
+    strips: [usize; 2],
+    across: usize,
+    cut: usize,
+    opposite: Vec<usize>,
+}
+
+/// The area of a disc that lies in a box.
+fn disc_in_box(centre: [f64; 2], radius: f64, [(x0, x1), (y0, y1)]: [(f64, f64); 2]) -> f64 {
+    const STEPS: u32 = 256;
+    let (from, to) = (x0.max(centre[0] - radius), x1.min(centre[0] + radius));
+    if to <= from {
+        return 0.0;
+    }
+    let step = (to - from) / f64::from(STEPS);
+    let chord = |k: u32| {
+        let off = from + (f64::from(k) + 0.5) * step - centre[0];
+        let half = (radius * radius - off * off).max(0.0).sqrt();
+        (y1.min(centre[1] + half) - y0.max(centre[1] - half)).max(0.0)
+    };
+    (0..STEPS).map(chord).sum::<f64>() * step
+}
+
+/// Whether two faces are of one cylinder.
+fn same_cylinder(a: &Cylinder, b: &Cylinder) -> bool {
+    let near = |p: f64, q: f64| (p - q).abs() <= COORD_FLOOR;
+    a.axis == b.axis
+        && near(a.radius, b.radius)
+        && (0..3).all(|k| k == a.axis || near(a.location[k], b.location[k]))
+}
+
+/// A wall that round cuts part: its strips, its box and the cuts' faces.
+struct Joined {
+    strips: BTreeSet<usize>,
+    space: Bounds,
+    cuts: BTreeSet<usize>,
+}
+
+/// A pocket read from a wall that round cuts part: its space, the cuts, and its two walls.
+struct CutRecess {
+    space: Spans,
+    cuts: Vec<usize>,
+    walls: BTreeSet<usize>,
+}
+
+/// The pockets read from joined walls, and every wall that is a strip beside a cut, with the cut.
+#[derive(Default)]
+struct CutReadings {
+    whole: Vec<CutRecess>,
+    strips: Vec<(Vec<usize>, usize)>,
+}
+
+/// The readings that are only slices of a cut pocket, kept out of the merging with it and noted, so
+/// that reconciliation drops them where that pocket is given out.
+fn apart<R: Recess>(ctx: &Context<'_>, slices: Vec<(Proposal<R>, &CutRecess)>) -> Vec<Proposal<R>> {
+    if slices.is_empty() {
+        return Vec::new();
+    }
+    let mut noted = (ctx.cut_slices.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut out = Vec::new();
+    for (slice, whole) in slices {
+        let pair = (slice.planar.clone(), whole.walls.clone());
+        if !noted.contains(&pair) {
+            noted.push(pair);
+        }
+        out.push(slice);
+    }
+    merge_proposals_in(out, None).merged
 }
 
 /// What `floored_candidate` builds.
@@ -828,22 +1264,31 @@ pub fn slot_proposals(
 ) -> Result<Vec<Proposal<Slot>>, CompetingCaps> {
     let scan = Scan::new(ctx, solid);
     let mut candidates = Vec::new();
-    for (axis, walls) in scan.walls_by_axis() {
+    let by_axis = scan.walls_by_axis();
+    let cut = scan.cut_readings(&by_axis);
+    let mut slices = Vec::new();
+    for (axis, walls) in by_axis {
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
                 if let Some(s) = scan.candidate(&walls[i], &walls[j], axis)
-                    && !has_floor(&scan.faces, &s)
+                    && !scan.slot_has_floor([&walls[i], &walls[j]], &s)
                 {
-                    candidates.push(Proposal {
+                    let slice = scan.slice_of(&cut, [&walls[i], &walls[j]], &box_of(&s));
+                    let proposal = Proposal {
                         planar: walls[i].members.iter().chain(&walls[j].members).copied().collect(),
                         ..Proposal::new(s)
-                    });
+                    };
+                    match slice {
+                        Some(whole) => slices.push((proposal, whole)),
+                        None => candidates.push(proposal),
+                    }
                 }
             }
         }
     }
     candidates.extend(slots_from_ends(&scan.faces, &scan.cylinders));
-    let merged = merge_proposals_in(candidates, Some(scan.part_ext));
+    let mut merged = merge_proposals_in(candidates, Some(scan.part_ext));
+    merged.merged.extend(apart(ctx, slices));
     refused.extend(merged.chained.into_iter().map(|faces| {
         super::discovery::DiscoveryRefusal::new(SLOT_CHAIN_REFUSAL, faces)
     }));
@@ -877,7 +1322,10 @@ pub fn pocket_proposals(
 ) -> Result<Vec<Proposal<Pocket>>, CompetingCaps> {
     let scan = Scan::new(ctx, solid);
     let mut candidates = Vec::new();
-    for (axis, walls) in scan.walls_by_axis() {
+    let by_axis = scan.walls_by_axis();
+    let cut = scan.cut_readings(&by_axis);
+    let mut slices = Vec::new();
+    for (axis, walls) in by_axis {
         for i in 0..walls.len() {
             for j in i + 1..walls.len() {
                 if let Some((Floored::Pocket(p), floors)) =
@@ -886,22 +1334,25 @@ pub fn pocket_proposals(
                     // A cap is found only where some face covers the footprint, so there is
                     // always at least one floor face here.
                     debug_assert!(!floors.is_empty());
-                    candidates.push(Proposal {
+                    let slice = scan.slice_of(&cut, [&walls[i], &walls[j]], &box_of(&p));
+                    let proposal = Proposal {
                         planar: walls[i].members.iter().chain(&walls[j].members).copied().collect(),
                         floors: floors.into_iter().collect(),
                         ..Proposal::new(p)
-                    });
+                    };
+                    match slice {
+                        Some(whole) => slices.push((proposal, whole)),
+                        None => candidates.push(proposal),
+                    }
                 }
             }
         }
     }
     candidates.extend(corner_notch_proposals(&scan.faces, &scan.envelope));
     candidates.extend(pockets_from_ends(&scan.faces, &scan.cylinders));
-    let extended = extend_obround_proposals(
-        merge_proposals_in(candidates, Some(scan.part_ext)).merged,
-        &scan.cylinders,
-        strict,
-    )?;
+    let mut merged = merge_proposals_in(candidates, Some(scan.part_ext)).merged;
+    merged.extend(apart(ctx, slices));
+    let extended = extend_obround_proposals(merged, &scan.cylinders, strict)?;
     let proposals: Vec<Proposal<Pocket>> = extended
         .into_iter()
         .map(|p| {
@@ -1449,6 +1900,144 @@ fn corner_notch_proposals(faces: &[Face], pbb: &Bounds) -> Vec<Proposal<Pocket>>
         out.push(group.swap_remove(0).1);
     }
     out
+}
+
+#[cfg(test)]
+mod cut_wall_tests {
+    thread_local! {
+        /// How often the reading of a cut wall ran: never where no wall was joined.
+        pub(super) static READINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A part's recesses by family, with width, length and depth, smallest first.
+    fn recesses(name: &str) -> Vec<(&'static str, [f64; 3])> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("tests/fixtures/cut_walls/{name}.step.gz"));
+        let mut part = crate::read_step_file(&path).unwrap();
+        if name.contains("turned") {
+            let frame = crate::frames::infer_part_frame(&part).unwrap();
+            part = part.transformed(&frame.normalisation()).unwrap();
+        }
+        let found = crate::features::inventory(&part).unwrap().accepted();
+        let mut out = Vec::new();
+        out.extend((found.slots.iter()).map(|s| ("slot", [s.width, s.length, *s.d_hi - *s.d_lo])));
+        out.extend((found.pockets.iter()).map(|p| ("pocket", [p.width, p.length, p.depth])));
+        out.extend(
+            (found.channels.iter())
+                .map(|c| ("channel", [c.width, *c.hi - *c.lo, *c.d_hi - *c.d_lo])),
+        );
+        out.extend(
+            (found.rectangular_blind_slots.iter()).map(|b| ("blind", [b.width, b.length, b.depth])),
+        );
+        out.extend(
+            (found.prismatic_pockets.iter()).map(|p| ("ring", [p.sides as f64, 0., p.depth])),
+        );
+        let notches = found.edge_open_prismatic_recesses.iter();
+        out.extend(notches.map(|_| ("notch", [0.; 3])));
+        out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        out
+    }
+
+    fn check(name: &str, expected: &[(&str, [f64; 3])], joined: bool) {
+        READINGS.set(0);
+        let read = recesses(name);
+        // Sizes are read to 0.01.
+        assert!(
+            read.len() == expected.len()
+                && read.iter().zip(expected).all(|(r, e)| {
+                    r.0 == e.0 && r.1.iter().zip(e.1).all(|(a, b)| (a - b).abs() < 0.0051)
+                }),
+            "{name}: {read:?}"
+        );
+        assert_eq!(READINGS.get() > 0, joined, "{name}");
+    }
+
+    /// #714: a wall that a hole cuts into strips is one wall, and what is left of the recess's corners
+    /// is no recess of its own.
+    #[test]
+    fn a_wall_cut_by_a_hole_is_one_wall() {
+        for (name, expected) in [
+            ("pocket", vec![("pocket", [2., 7., 6.])]),
+            ("pocket_turned_6_decimals", vec![("pocket", [2., 7., 6.])]),
+            ("pocket_cut_by_two_halves", vec![("pocket", [2., 7., 6.])]),
+            ("pocket_barely_cut", vec![("pocket", [2., 3., 6.])]),
+            ("pocket_cut_in_both_walls", vec![("pocket", [2., 9., 6.])]),
+            // The notch is its corner, which is read without the hole's wall, too.
+            (
+                "pocket_floor_mostly_gone",
+                vec![("notch", [0.; 3]), ("pocket", [2., 2., 1.])],
+            ),
+            ("pocket_end_walls_cut", vec![("pocket", [2., 2., 4.])]),
+            ("channel", vec![("channel", [2., 13., 6.])]),
+            // Right through: the passage has it.
+            ("through_slot", vec![]),
+        ] {
+            check(name, &expected, true);
+        }
+    }
+
+    /// Floors with a round or a chamfer, a slot open at one edge: as without the hole. Square pockets
+    /// and those with a chamfered floor are rings there, too.
+    #[test]
+    fn a_cut_recess_keeps_its_kind() {
+        for (name, expected) in [
+            ("round_floor", vec![("pocket", [12., 16., 5.])]),
+            (
+                "round_floor_below_the_cut",
+                vec![("pocket", [8., 14., 10.])],
+            ),
+            ("round_floor_square", vec![("ring", [4., 0., 7.])]),
+            ("chamfered_floor", vec![("ring", [4., 0., 9.])]),
+            ("blind_slot", vec![("blind", [8., 20., 12.])]),
+        ] {
+            check(name, &expected, true);
+        }
+    }
+
+    /// Nothing is dropped only for lying in the box of a cut recess, or of any other.
+    #[test]
+    fn a_recess_beside_a_cut_one_stays() {
+        let beside = [
+            ("pocket", [4., 4., 10.]),
+            ("pocket", [4., 14., 10.]),
+            ("pocket", [9., 12., 8.]),
+            ("pocket", [12., 18., 9.]),
+        ];
+        check("pocket_beside_a_groove", &beside, true);
+        let crossed = [
+            ("notch", [0.; 3]),
+            ("notch", [0.; 3]),
+            ("pocket", [3., 22., 6.]),
+            ("slot", [5.5, 9.5, 4.]),
+            ("pocket", [6.5, 9.5, 4.]),
+            ("pocket", [9., 9.5, 4.]),
+        ];
+        check("recess_across_a_groove", &crossed, false);
+    }
+
+    /// Where the strips can't all be joined, or are no one wall, the cut-wall reading doesn't run.
+    #[test]
+    fn walls_that_stay_apart_are_read_as_before() {
+        let keyway = ("pocket", [2., 8., 4.5 - 8_f64.sqrt()]);
+        let side = ("pocket", [4., 6., 7. - 2.24_f64.sqrt() - 5.1]);
+        let strips = [
+            ("pocket", [8., 10., 2.]),
+            ("slot", [8., 10., 2.]),
+            ("slot", [8., 10., 4.5]),
+        ];
+        check("two_keyways", &[keyway, keyway], false);
+        let land = [("pocket", [0.1, 2., 6.]), side, side];
+        check("land_left_between", &land, false);
+        let mut read = recesses("three_holes_one_at_a_corner");
+        read.sort_by(|a, b| a.0.cmp(b.0).then(a.1.partial_cmp(&b.1).unwrap()));
+        assert!(
+            read.len() == 3 && read.iter().zip(strips).all(|(r, e)| r.0 == e.0),
+            "{read:?}"
+        );
+        READINGS.set(0);
+        recesses("three_holes_one_at_a_corner");
+        assert_eq!(READINGS.get(), 0);
+    }
 }
 
 #[cfg(test)]

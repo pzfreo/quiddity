@@ -25,7 +25,7 @@ const LENGTH_REL: f64 = 1e-7;
 /// How far apart, in mm, the planes of a divided wall's faces may lie, and its rim off its box: a
 /// part turned out of the axes and written with few decimals has them off by rounding (#714). Far
 /// below any real step: faces of one wall share an edge, too.
-const WALL_SLACK: f64 = 2e-5;
+pub(crate) const WALL_SLACK: f64 = 2e-5;
 
 internal_entry! {
 /// Kernel-coordinate equality scaled to the largest of the relevant local lengths
@@ -172,6 +172,37 @@ pub(crate) fn divided_rectangle(part: &Part, seed: usize) -> Option<(Region, Bou
     let whole: f64 = extents_across(&bounds, axis).product();
     let rim: f64 = 2.0 * extents_across(&bounds, axis).sum::<f64>();
     ((area - whole).abs() <= WALL_SLACK * rim).then_some((region, bounds))
+}
+
+/// A flat wall's strip beside a round cut that runs along it: where its plane is, and the strip's
+/// extent in that plane across the cut and along it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Strip {
+    pub plane: f64,
+    pub across: (f64, f64),
+    pub along: (f64, f64),
+}
+
+/// The gap between two strips of one wall that a round cut into it parts (#714): both in one plane,
+/// equally long along the cut, and each ending on the cut's cylinder, given as its axis's place
+/// (height over the strips' datum, place across) and radius.
+pub(crate) fn cut_gap(a: &Strip, b: &Strip, axis: [f64; 2], radius: f64) -> Option<(f64, f64)> {
+    let same = |p: f64, q: f64| (p - q).abs() <= WALL_SLACK;
+    let gap = (a.across.1.min(b.across.1), a.across.0.max(b.across.0));
+    let on_cut = |end: f64| same((axis[0] - a.plane).hypot(axis[1] - end), radius);
+    (same(a.plane, b.plane)
+        && same(a.along.0, b.along.0)
+        && same(a.along.1, b.along.1)
+        && gap.1 - gap.0 > COORD_FLOOR
+        && on_cut(gap.0)
+        && on_cut(gap.1))
+    .then_some(gap)
+}
+
+/// Whether a wall covers *gap* between *strips* over their whole length.
+pub(crate) fn covers_gap(wall: &Strip, strips: &Strip, gap: (f64, f64)) -> bool {
+    let over = |w: (f64, f64), s: (f64, f64)| w.0 <= s.0 + WALL_SLACK && w.1 >= s.1 - WALL_SLACK;
+    over(wall.across, gap) && over(wall.along, strips.along)
 }
 
 internal_entry! {
@@ -481,6 +512,47 @@ pub fn principal_rectangle(part: &Part, nodes: &Region, normal_axis: usize) -> b
             .iter()
             .all(|a| run_axes.iter().filter(|&&r| r == *a).count() == 2)
 }
+}
+
+/// Whether a planar region is a principal rectangle but for what the round *cuts* take out of its
+/// sides (#714): every other edge, and both ends of each cut's, lie on one side of its box.
+pub(crate) fn rectangle_but_for(
+    part: &Part,
+    nodes: &Region,
+    normal_axis: usize,
+    cuts: &Region,
+) -> bool {
+    let Some(wire) = region_boundary(part, nodes, true) else {
+        return false;
+    };
+    let bounds = region_bounds(part, nodes);
+    let of_cut = |w: &WireEdge| part.edge_faces()[w.edge].iter().any(|f| cuts.contains(f));
+    let on_side = |a: V3, b: V3| {
+        (0..3).filter(|&k| k != normal_axis).any(|k| {
+            [bounds.min[k], bounds.max[k]]
+                .iter()
+                .any(|&side| (a[k] - side).abs() <= WALL_SLACK && (b[k] - side).abs() <= WALL_SLACK)
+        })
+    };
+    // From an edge that is no cut's, so that each cut's edges follow one another.
+    let Some(first) = wire.iter().position(|w| !of_cut(w)) else {
+        return false;
+    };
+    let mut from = None;
+    for w in wire.iter().cycle().skip(first).take(wire.len() + 1) {
+        let (a, b) = w.ends(part);
+        if of_cut(w) {
+            from.get_or_insert(a);
+            continue;
+        }
+        if from.take().is_some_and(|start| !on_side(start, a))
+            || !on_side(a, b)
+            || run_kind(part, w.edge) != Some(RunKind::Line)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 internal_entry! {

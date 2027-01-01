@@ -1,0 +1,30 @@
+# Recesses with a round cut in a wall (#714)
+
+Synthetic, made with Open CASCADE by `tools/make_cut_wall_fixtures.py`; no customer geometry is used.
+The first are 15 x 13 x 20 mm blocks.
+
+- A 2 mm wide recess with a round hole that cuts one long wall into two strips. `pocket`: 7 mm long, 6 deep,
+  hole 2 mm. `pocket_turned_6_decimals`: the same turned by 37 degrees about (1, 2, 3), moved and written
+  with six decimals. `pocket_cut_by_two_halves`: the hole is drawn as two half cylinders. `channel` and
+  `through_slot`: open at both ends, and right through.
+- `pocket_barely_cut`: 2 x 3 mm, the hole cuts 0.02 mm deep into the wall.
+- `pocket_cut_in_both_walls`: 9 mm long, one hole in each long wall, at different places.
+- In two, a 2.4 mm hole 0.3 mm off centre of a 2 x 2 mm pocket cuts three walls and takes most of the floor.
+  `pocket_floor_mostly_gone` is 1 mm deep, `pocket_end_walls_cut` 4 mm.
+- In two, the strips must not be joined. `land_left_between`: two pockets in line, a 3.6 mm hole that ends on
+  a wall of each, and a passage 0.1 mm wide along the opposite wall; land is left between hole and passage.
+  `two_keyways`: a 6 mm bore with two blind keyways opposite each other.
+
+The others are 40 x 30 x 24 mm blocks.
+
+- `round_floor`: a 12 x 16 x 5 mm pocket with a 1 mm round along its floor, a 4 mm hole in a long wall. In
+  `round_floor_below_the_cut` (8 x 14 x 10) the hole enters so little that the round runs on below it.
+  `round_floor_square` is 10 x 10 mm, and `chamfered_floor` (8 x 16 x 10) has a chamfer in place of the round.
+- `blind_slot`: 8 x 20 x 12 mm, open at one edge of the block, a 4 mm hole in a side.
+- `pocket_beside_a_groove`: a 9 x 12 x 8 mm pocket below a shallower groove, a 3 mm hole in an end wall.
+- `recess_across_a_groove` has no hole and no divided wall: a shallow recess that a deeper groove crosses.
+- `three_holes_one_at_a_corner`: three holes in one long wall, the last at its end. Only the first two gaps
+  could be joined, so none is.
+
+The tests are in `cut_wall_tests` in `src/features/recess_core.rs`, and
+`a_passage_keeps_its_ring_where_a_hole_cuts_a_wall` in `src/features/section_passages.rs`.
