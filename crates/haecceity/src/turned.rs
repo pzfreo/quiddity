@@ -12,7 +12,7 @@
 //!    parts. It does if the ring left there is no wider than the file's own noise ([`NOISE`]), measured by
 //!    how far the edges' samples lie off the surface. A wider one can be a real neck, or rounding that the
 //!    samples don't show. Then the face tells: it goes on through the ring only if its edges, seam or not,
-//!    run on at both sides of it.
+//!    run on at both sides of it, by [`CLEAR`] at least: nearer a place can be found on either side.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
 //! 4. From there the edges used once are counted: past an odd number of them a point is off the face.
 //! 5. A part with neither seam nor edge isn't of the face.
@@ -359,7 +359,16 @@ impl Part {
             let across = [from, from + 0.5 * turn].map(|t| point((t, pole)));
             geom::scale(geom::add(across[0], across[1]), 0.5)
         };
-        // Between two such places, whether an edge of the face runs there at all.
+        // How far apart two places of the profile are, round it where it closes.
+        let apart = |p: f64, q: f64| {
+            if round.is_finite() {
+                let d = (p - q).rem_euclid(round);
+                d.min(round - d)
+            } else {
+                (p - q).abs()
+            }
+        };
+        // Which stretch between two such places one of the profile lies in.
         let between = |p: f64, necks: &[f64]| {
             let past = necks.iter().filter(|&&neck| neck < p).count();
             if round.is_finite() {
@@ -384,9 +393,7 @@ impl Part {
             ];
             let goes_on = |side: usize| {
                 let mut ends = read_steps.iter().flat_map(|s| s.2);
-                ends.any(|(p, x)| {
-                    between(p.1, &necks) == side && geom::dist(axis, x) > 4.0 * ring + noise
-                })
+                ends.any(|(p, _)| between(p.1, &necks) == side && apart(p.1, neck) > CLEAR * length)
             };
             2.0 * ring <= noise || !sides.into_iter().all(goes_on)
         });
@@ -395,7 +402,7 @@ impl Part {
         }
         let at_pole = |p: P, x: V3| {
             poles.iter().any(|&pole| {
-                geom::dist(middle(pole), x) <= noise && (p.1 - pole).abs() < 0.1 * length
+                geom::dist(middle(pole), x) <= noise && apart(p.1, pole) < 0.1 * length
             })
         };
         let count = if round.is_finite() {
@@ -493,9 +500,7 @@ impl Part {
                     0.0
                 };
                 (a.0 + t * way.0).hypot(a.1 + t * way.1) > CLEAR
-            }) && poles
-                .iter()
-                .all(|&pole| (p.1 - pole).abs() > CLEAR * length)
+            }) && poles.iter().all(|&pole| apart(p.1, pole) > CLEAR * length)
         };
         let seams: Vec<P> = seams.into_iter().filter(|&p| clear(p)).collect();
         for part in 0..count {
@@ -503,11 +508,12 @@ impl Part {
             let step = here.clone().count().div_ceil(24).max(1);
             let here: Vec<P> = here.step_by(step).copied().collect();
             let Some(&first) = here.first() else {
-                // Edges and no seam: nothing here tells which side they bound.
-                let bounded = out
-                    .edges
-                    .iter()
-                    .any(|&(a, b)| out.part(0.5 * (a.1 + b.1)) == part);
+                // Edges and no seam: nothing here tells which side they bound. Right beside the axis they
+                // are the rim the face ends at.
+                let off = |p: P| poles.iter().all(|&pole| apart(p.1, pole) > CLEAR * length);
+                let mut here = out.edges.iter();
+                let bounded =
+                    here.any(|&(a, b)| out.part(0.5 * (a.1 + b.1)) == part && (off(a) || off(b)));
                 if bounded {
                     return None;
                 }
