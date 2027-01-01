@@ -412,9 +412,15 @@
     "tests/fixtures/edge_breaks/vslot.step": "c4b60beafd1bc3378e9b2308a6cdc8b01694a62a073f4226564cb5a565b33d80",
     "tests/fixtures/edge_open_pocket_floor_hole.step": "91ed4b52d481870cb527ee359a62e1ec3790562e67c1f2651723faa09951cfcd",
     "tests/fixtures/edge_sewn_boxes.step": "23f6ec36286720920d87282631d22ecb46f5f85ed7caabb98089172266384cf4",
-    "tests/fixtures/face_regions/README.md": "12bf1967f1c1fc5803ecbe6a26bf306faaf1aeb62af02f7f1d3f662dacfa99ce",
+    "tests/fixtures/face_regions/README.md": "93b131034a5dca48151f980f12cd98e7a8fefac7938e6acba8fb9b930056efc9",
+    "tests/fixtures/face_regions/bevels_before_rounding.step.gz": "5eccd14749b0db115fc711e304110452669d2ac6e71ec947730fda8cdb0ecbb6",
+    "tests/fixtures/face_regions/bevels_before_rounding_apart.step.gz": "da27fee3697191926fb2ce3e1ac1d919ab00948b52c97c384221842ea0ebec26",
+    "tests/fixtures/face_regions/bevels_round_a_corner.step.gz": "09bdc1d4f15dd4048a95e4de4fcf515b8f1114110609af29c5b63e65914bccdb",
+    "tests/fixtures/face_regions/bevels_round_a_corner_apart.step.gz": "575e5aa106ef84f53d731bebfd0b8ea1cdeb6fc7beb827b67df73d32bf7aad28",
     "tests/fixtures/face_regions/blind_hole_level_with_step.step.gz": "9e3cbffd017c1cc286f01ec908682681aa7102e61c0e413fca1941a47bc0f3f1",
     "tests/fixtures/face_regions/blind_hole_level_with_step_apart.step.gz": "66de0e7c96b7c38f51159f87aa374185d2d72771bd554f6065a02d70e8c99aa8",
+    "tests/fixtures/face_regions/channel_with_a_groove.step.gz": "6ea530515886e04c0f29a93df6fa38b96efd3674c1dfc6d58d5fe43183190d57",
+    "tests/fixtures/face_regions/channel_with_a_groove_apart.step.gz": "97e6cc11b8bebab297ce0aeabc4b3107e6d55641989abdd78f6d1e74b775bdd2",
     "tests/fixtures/face_regions/comb_three_teeth_as_one_face.step.gz": "4f21627240d57fe3020225714f05fe978a1947969a0b7b8e4e8dbf46db99faf6",
     "tests/fixtures/face_regions/four_bevels_in_line.step.gz": "437705f786b64034b7dce2fb6dee01d17610c447a758f4f8e8264e972362161d",
     "tests/fixtures/face_regions/four_bevels_in_line_apart.step.gz": "91cd1e7e00c8761c417aa3c517e11b3caf8f1e6e8b82003000e723c51fb7b1b7",
@@ -1027,5 +1033,5 @@
     "planner_parity.json.gz": "cc2295544ae3c410412f55f01783af930f14f0ccb986f7dbd7c915b62fd1289e",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "a448fc6e0daaaf8d0af5341ff852836523ed5821"
+  "source_commit": "f5b8b80490754a654bcd522a8698e44249a22f32"
 }
