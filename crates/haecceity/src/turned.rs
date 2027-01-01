@@ -20,8 +20,8 @@
 //!      face with a point of its axis inside, which needs no seam. An edge it uses twice can be a mere
 //!      bridge from a window to a rim, and a bridge never turns back on itself.
 //!
-//!    That a seam runs on counts from [`CLEAR`] on: nearer to the ring the two sides can lie on each other,
-//!    and a place be found on either. An edge used once has to be off the ring.
+//!    That a seam runs on counts from [`CLEAR`] on, from every such ring: nearer to one the two sides can
+//!    lie on each other, and a place be found on either. An edge used once has to be off every ring.
 //!    If a file cuts the seam short at such a neck though the face goes on, only the part with the seam is
 //!    held. But for the neck's width that is the file of that part alone, and the outline holds nothing.
 //! 3. Places just beside a seam ([`BESIDE`]) are on the face. All else starts from them.
@@ -545,9 +545,9 @@ impl Part {
                     ends.into_iter().any(|(p, x)| {
                         between(p.1, &necks) == side
                             && if seam {
-                                apart(p.1, neck) > CLEAR * length
+                                necks.iter().all(|&n| apart(p.1, n) > CLEAR * length)
                             } else {
-                                !on_ring(p, x, neck)
+                                !necks.iter().any(|&n| on_ring(p, x, n))
                             }
                     })
                 })
