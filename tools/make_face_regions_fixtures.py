@@ -228,21 +228,29 @@ both(round_a_corner(True), "bevels_round_a_corner", along)
 
 
 def bar(radius):
-    """An 80 x 20 x 16 mm bar, its upper edge cut in two and bevelled, 2 mm. With *radius* the
-    uprights at one end are rounded."""
-    block = Box(80, 20, 16, align=corner)
-    block = block - Location((32, -1, 10)) * Box(6, 22, 7, align=corner)
+    """A 62 x 36 x 18 mm bar, its upper edge cut in two and bevelled, 2 mm. With *radius* both
+    uprights of the first piece are rounded, and its bevel goes on round them."""
+    block = Box(62, 36, 18, align=corner)
+    block = block - Location((24, -1, 8)) * Box(6, 38, 11, align=corner)
     near = lambda a, b: abs(a - b) < 1e-6
     if radius:
-        end = [e for e in block.edges() if near(e.center().X, 80)]
-        block = fillet([e for e in end if abs(e.tangent_at(0.5).Z) > 0.9], radius)
+        at = [(e, e.center()) for e in block.edges()]
+        ends = [e for e, c in at if near(c.Y, 36) and (near(c.X, 0) or near(c.X, 24))]
+        block = fillet([e for e in ends if abs(e.tangent_at(0.5).Z) > 0.9], radius)
     at = [(e, e.start_point(), e.end_point()) for e in block.edges()]
-    top = [e for e, a, b in at if near(a.Z, 16) and near(b.Z, 16) and near(a.Y, 20) and near(b.Y, 20)]
-    return exported(chamfer(top, 2))
+    top = [(e, a, b) for e, a, b in at if near(a.Z, 18) and near(b.Z, 18)]
+    pick = [e for e, a, b in top if near(a.Y, 36) and near(b.Y, 36)]
+    if radius:
+        pick += [e for e, _, _ in top if e.geom_type == GeomType.CIRCLE]
+        for x in (0, 24):
+            pick += [e for e, a, b in top if near(a.X, x) and near(b.X, x)]
+    return exported(chamfer(pick, 2))
 
 
-both(bar(0), "bar_before_rounding", slanted)
-both(bar(4), "bar_with_rounded_end", slanted)
+# The bevels are one face, and so are the two tops.
+level = lambda n: along(n) or n[2] == 1
+both(bar(0), "bar_before_rounding", level)
+both(bar(5), "bar_with_rounded_end", level)
 
 # An 80 x 40 x 30 mm channel with 2 mm walls and a groove, 0.5 mm deep, down the inside of one.
 channel = Box(80, 40, 2, align=corner)
