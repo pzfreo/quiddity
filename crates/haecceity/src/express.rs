@@ -33,6 +33,7 @@
 //! aggregate elements, STRING and BINARY widths, and aggregate bounds that are expressions.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::p21::{Attribute as Param, Document, RawEntity};
 
@@ -668,7 +669,18 @@ impl Edition {
     pub fn is_a(&self, name: &str, ancestor: &str) -> bool {
         let ancestor = ancestor.to_ascii_lowercase();
         self.entity(name)
-            .is_some_and(|e| self.closure_of(e).contains(ancestor.as_str()))
+            .is_some_and(|e| self.descends(e, &ancestor))
+    }
+
+    /// Whether `e` is the entity type `ancestor` (lower case) or has it among its supertypes.
+    /// Asked for each record and rule of a file, so it walks the table and builds no set.
+    fn descends(&self, e: &EntityDecl, ancestor: &str) -> bool {
+        e.name == ancestor
+            || e.supertypes.iter().any(|s| {
+                self.entities
+                    .binary_search_by(|d| d.name.cmp(s))
+                    .is_ok_and(|i| self.descends(&self.entities[i], ancestor))
+            })
     }
 
     /// `e` and all its supertypes.
@@ -881,6 +893,7 @@ fn cover(
 }
 
 /// A problem found in one attribute value, before it is placed on its instance.
+#[derive(Clone)]
 struct Problem {
     kind: Kind,
     detail: String,
@@ -893,6 +906,16 @@ struct Checker<'a> {
     closures: HashMap<String, Option<BTreeSet<&'static str>>>,
     /// Per SELECT: its entity members and its defined-type members, through nested SELECTs.
     selects: HashMap<&'static str, (BTreeSet<&'static str>, BTreeSet<&'static str>)>,
+    /// Per entity type of a simple record, its attributes: a file has few types and many records.
+    simples: HashMap<&'static str, Rc<Simple>>,
+    /// Per supertype-closed set of entity types, what is wrong with it.
+    combinations: HashMap<BTreeSet<&'static str>, Vec<Problem>>,
+}
+
+/// What every simple record of one entity type has in common.
+struct Simple {
+    combination: Vec<Problem>,
+    slots: Vec<Slot>,
 }
 
 impl<'a> Checker<'a> {
@@ -902,6 +925,8 @@ impl<'a> Checker<'a> {
             target_types,
             closures: HashMap::new(),
             selects: HashMap::new(),
+            simples: HashMap::new(),
+            combinations: HashMap::new(),
         }
     }
 
@@ -936,16 +961,25 @@ impl<'a> Checker<'a> {
         let Some(e) = self.ed.entity(name) else {
             return vec![(None, self.undeclared(name))];
         };
-        let set = self.ed.closure_of(e);
-        let mut out: Vec<(Option<String>, Problem)> = self
-            .combination(&set)
-            .into_iter()
-            .map(|p| (None, p))
+        let shared = match self.simples.get(e.name) {
+            Some(known) => Rc::clone(known),
+            None => {
+                let set = self.ed.closure_of(e);
+                let mut slots = Vec::new();
+                self.ed
+                    .collect_attributes(e, &set, &mut HashSet::new(), &mut slots);
+                let combination = self.combination(&set);
+                let new = Rc::new(Simple { combination, slots });
+                self.simples.insert(e.name, Rc::clone(&new));
+                new
+            }
+        };
+        let mut out: Vec<(Option<String>, Problem)> = shared
+            .combination
+            .iter()
+            .map(|p| (None, p.clone()))
             .collect();
-        let mut slots = Vec::new();
-        self.ed
-            .collect_attributes(e, &set, &mut HashSet::new(), &mut slots);
-        out.extend(self.attributes(&slots, values));
+        out.extend(self.attributes(&shared.slots, values));
         out
     }
 
@@ -1002,7 +1036,15 @@ impl<'a> Checker<'a> {
                 format!("the parts are the supertype closure of {leaf}: write it as a simple {leaf} record"),
             ));
         }
-        out.extend(self.combination(&closure).into_iter().map(|p| (None, p)));
+        if !self.combinations.contains_key(&closure) {
+            let problems = self.combination(&closure);
+            self.combinations.insert(closure.clone(), problems);
+        }
+        out.extend(
+            self.combinations[&closure]
+                .iter()
+                .map(|p| (None, p.clone())),
+        );
         for (part, e) in parts.iter().zip(&decls) {
             let slots = self.ed.own_slots(e, &closure);
             out.extend(self.attributes(&slots, &part.attributes));

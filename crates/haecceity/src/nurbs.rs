@@ -301,6 +301,18 @@ pub struct NurbsCurve {
 const KNOT_STEP: f64 = 1e-30;
 const KNOT_RANGE: f64 = 1e30;
 
+/// Whether poles and weights can be calculated with ([`geom::usable`]). Weights can be too small
+/// as well: a point is a quotient by their sum, and products of tiny ones vanish to 0 / 0.
+fn usable<'a>(
+    poles: impl IntoIterator<Item = &'a V3>,
+    weights: impl IntoIterator<Item = &'a f64>,
+) -> bool {
+    poles.into_iter().all(geom::usable_point)
+        && weights
+            .into_iter()
+            .all(|&w| w >= 1.0 / geom::LARGEST && geom::usable(w))
+}
+
 /// Two poles this close, in mm, are one point.
 const SAME_POLE: f64 = 1e-6;
 
@@ -337,12 +349,12 @@ impl NurbsCurve {
     }
 
     /// The curve if it is whole: `None` if it breaks off at one of its [`gaps`] and goes on
-    /// elsewhere. A curve from a file must pass this.
+    /// elsewhere, or if its poles or weights aren't [`usable`]. A curve from a file must pass this.
     pub(crate) fn whole(self) -> Option<Self> {
         let p = &self.control_points;
         let whole = gaps(self.degree, p.len(), &self.knots)
             .all(|i| geom::dist(p[i - 1], p[i]) <= SAME_POLE);
-        whole.then_some(self)
+        (whole && usable(p, &self.weights)).then_some(self)
     }
 
     /// `None` for malformed arrays, so a bad file degrades to an unresolved curve rather than
@@ -910,7 +922,7 @@ impl NurbsSurface {
                     && proportional(w[i][j - 1] * w[0][j], w[i][j] * w[0][j - 1])
             })
         });
-        (rows && columns).then_some(self)
+        (rows && columns && usable(p.iter().flatten(), w.iter().flatten())).then_some(self)
     }
 
     /// A box that certainly contains the surface: its control points' (the convex-hull property).

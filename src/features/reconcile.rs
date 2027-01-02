@@ -122,6 +122,9 @@ reasons! {
         Accepted, TurnedSteps, Grooves;
     GrooveTurnedStepCompatible = "turned.groove_step_compatible":
         Accepted, Grooves, TurnedSteps;
+    // New reasons go last because the order is public.
+    PocketSupersededByCutPocket = "recess.pocket_superseded_by_cut_pocket":
+        Rejected, Pockets, Pockets;
 }
 
 /// The physical families a rule reads (`FamilyId`), with their published values.
@@ -242,6 +245,9 @@ pub struct Evidence {
     /// Per pocket, the pieces of its divided walls that it leaves out or doesn't reach the end of.
     pub pocket_wall_rests: Vec<Vec<usize>>,
     pub pocket_floor_fillets: Vec<Vec<usize>>,
+    /// Walls of readings that are only a slice, in a corner, of a pocket whose walls a round cut
+    /// parts, each with the walls that pocket was read from.
+    pub cut_slices: Vec<(BTreeSet<usize>, BTreeSet<usize>)>,
     pub passage_compatibility: Vec<PassageCompatibilityView>,
     pub risers: Vec<Vec<usize>>,
 }
@@ -274,7 +280,9 @@ impl Evidence {
                 .iter()
                 .map(|o| {
                     use super::recess_records::Recess;
-                    let (along, lo, hi) = (o.record.long_axis(), o.record.lo(), o.record.hi());
+                    // As measured: the published ends are rounded to 0.01 mm.
+                    let (along, lo, hi) =
+                        (o.record.long_axis(), *o.record.lo.raw(), *o.record.hi.raw());
                     let slack = 1e-3 * (hi - lo);
                     let walls: Faces = (o.defining.iter())
                         .map(|&w| super::regions::wall_region(ctx.part, w))
@@ -288,6 +296,9 @@ impl Evidence {
                     walls.into_iter().filter(left_out).collect()
                 })
                 .collect(),
+            cut_slices: (ctx.cut_slices.lock())
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
             pocket_floor_fillets: pockets
                 .iter()
                 .map(|o| o.record.floor_fillets.iter().map(|f| f.face).collect())
@@ -719,6 +730,40 @@ fn recesses(
         }
     }
 
+    // What a round cut leaves in a pocket's corners is no recess of its own, where the pocket itself is
+    // given out (#714).
+    let cut_pocket = |walls: &Faces, accepted: &[usize]| -> Vec<usize> {
+        let slice = |whole: &Faces| !walls.is_empty() && !whole.is_subset(walls);
+        let wholes: Vec<&Faces> = (evidence.cut_slices.iter())
+            .filter(|(s, whole)| s.is_subset(walls) && slice(whole))
+            .map(|(_, whole)| whole)
+            .collect();
+        (accepted.iter().copied())
+            .filter(|&j| {
+                wholes
+                    .iter()
+                    .any(|whole| whole.is_subset(&pockets.faces[j]))
+            })
+            .collect()
+    };
+    if !evidence.cut_slices.is_empty() {
+        let all = accepted_pockets.clone();
+        accepted_pockets.retain(|&i| {
+            let by = cut_pocket(&pockets.faces[i], &all);
+            let kept = by.is_empty();
+            if !kept {
+                decisions.push(
+                    pockets,
+                    i,
+                    ReasonCode::PocketSupersededByCutPocket,
+                    pockets,
+                    by,
+                );
+            }
+            kept
+        });
+    }
+
     // A complete floor-treated pocket defines more than its planar wall seed.
     // Its four-sided ring is subordinate only when that pocket actually survives.
     let floor_pockets: Vec<_> = accepted_pockets
@@ -807,7 +852,14 @@ fn recesses(
         let candidates: [(&Group, Vec<usize>, ReasonCode); 3] = [
             (
                 pockets,
-                in_accepted(pockets, &accepted_pockets),
+                {
+                    let by = in_accepted(pockets, &accepted_pockets);
+                    if by.is_empty() {
+                        cut_pocket(walls, &accepted_pockets)
+                    } else {
+                        by
+                    }
+                },
                 ReasonCode::SlotSupersededByPocket,
             ),
             (

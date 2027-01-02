@@ -430,11 +430,20 @@ pub fn check_all(doc: &Document) -> Vec<RuleViolation> {
     let ctx = Ctx::new(doc);
     let mut out = Vec::new();
     let mut keys: Vec<BTreeMap<String, Vec<u64>>> = RULES.iter().map(|_| BTreeMap::new()).collect();
-    for id in doc.ids() {
-        for (r, rule) in RULES.iter().enumerate() {
-            if !ctx.is(id, rule.entity) {
-                continue;
-            }
+    // The rules on a record depend only on its entity types, and a file has few of those.
+    let mut by_type: HashMap<Vec<&str>, Vec<usize>> = HashMap::new();
+    for (id, record) in doc.iter() {
+        let types: Vec<&str> = match record {
+            RawEntity::Simple { name, .. } => vec![name],
+            RawEntity::Complex { parts, .. } => parts.iter().map(|p| p.name.as_str()).collect(),
+        };
+        let rules = by_type.entry(types).or_insert_with(|| {
+            (0..RULES.len())
+                .filter(|&r| ctx.is(id, RULES[r].entity))
+                .collect()
+        });
+        for &r in rules.iter() {
+            let rule = &RULES[r];
             match rule.check {
                 Check::Where(f) => {
                     if let Some(message) = f(&ctx, id) {
