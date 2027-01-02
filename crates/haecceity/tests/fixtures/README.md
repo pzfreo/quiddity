@@ -735,6 +735,10 @@ The rods of `crossed_rods.step.gz`, of radius 5 and 3 mm at a right angle, are 1
 In `chamfered_nut_on_a_rod.step.gz` a rod with a round head fills the bore of a hexagon nut whose corners
 and bore are cut by cones. In `grooved_ring_clear_of_a_plate.step.gz` a ring of radius 16.8 mm with a round
 groove stands in the middle of a plate's hole of radius 26 mm. Neither pair shares anything.
+In `tube_cut_to_a_rounded_bar.step.gz` a tube of radius 11 mm with a wall of 3 mm stands on a bar 31 mm wide
+whose edges are rounded with 5.5 mm; its end is cut to the bar's shape, rounds and all. They share nothing.
+In `pin_beside_a_round.step.gz` a pin of radius 0.4 mm stands over the round and beside a bar 3 x 1 x 0.5 mm whose
+edges are rounded with 0.02 mm. Its near side is at the line where the round runs out of the top.
 
 `second_meeting/`: pairs of original STEP fixtures under Apache-2.0, written by scripts for #861. The
 two solids cross at one place and meet slightly at another. In the `cylinders` pairs a box has two

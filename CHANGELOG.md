@@ -16,6 +16,12 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **Without a hole, too:** a pocket a few mm long whose walls are drawn in several pieces could be given as a ring of walls only (`prismatic_pockets`), because its ends were compared after rounding to 0.01 mm. It is in `pockets` now, like the same pocket with undivided walls.
   - **Not covered:** cuts with flat sides, cuts that are only conical, holes across the wall, two holes that overlap, and a hole that reaches the recess's corner, such as a corner relief, or cuts two opposite walls at one place; a corner notch whose wall the hole cuts; a pocket with a chamfered floor; and a pocket with a round floor whose hole also takes from the round of a second wall near a corner. Those two aren't read. Nor is a blind slot that is deeper than it runs in from the edge: a wrong corner pocket can stay there, as before. Parts turned out of the axes in a file with 7 decimals or fewer are often not read.
 
+- **haecceity: `common_volume` gives 0 for solids that touch where rounds run out (For #954).** Where a round wall runs out beside a flat one, such as a tube cut to fit a bar with rounded edges, no proof was found that the two share nothing, and there was no answer. Now such places are looked at point by point.
+  - **How exact:** as before, such a 0 can hide a layer of at most 2e-6 mm. Beside rounds that run out it can hide as much again as beside edges: 1e-8 of the smaller solid, and never more than 1e-3 mm³.
+  - **Cost:** on the 947 test files unchanged. A question that still has no answer after this can take several times as long as before: at worst 8 times in our tests, and the longest took 101 billion instructions instead of 52, about 6 seconds. Where a point was found that lies in both solids, nothing is added.
+  - **Nothing is lost:** the new look comes only after the old one, and only where that found no proof.
+  - **Not covered:** mitred joints whose rounds run into each other at a corner.
+
 ## 0.7.8-rc.1 (2027-01-01)
 
 **A release candidate, for users of 0.7.7 to try.** More notches, steps and touching parts are read right, and several wrong answers are gone that came without a warning. What is still wrong is listed below; the worst of it is not new.
