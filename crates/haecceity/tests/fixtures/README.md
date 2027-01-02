@@ -785,3 +785,9 @@ has that flat and bore together, and a point at one pole of the ball instead of 
 `half_a_ball_between_flats.step` lies between two flats 2.5 mm above and below the centre, which leave
 exactly half the ball's surface. `ball_with_a_pit.step`, made by a script with Open CASCADE, has a
 rounded pit, a turned spline, from the top to 0.5 mm above the centre, and a flat 3 mm below it.
+
+`mesh_folds/`: two synthetic bodies made with Open CASCADE for #983, squeezed differently along x, y and z (so that
+their faces are splines) and turned out of the axes. Meshed coarsely, 3 rad between normals, both have triangles that
+fold over. `turned_profile_squeezed` is a curved profile turned about z, `torus_squeezed` a torus. In the first a swap
+without regard to sides that are there already makes doubled triangles at 0.02 of the diagonal. The second has folds
+left after the swaps at 0.04 and stays refused.
