@@ -957,12 +957,7 @@ impl<'c, 'a> Scan<'c, 'a> {
             .filter(|(sign, ..)| open_sign.is_none_or(|open| open == *sign))
             .all(|(sign, end, beyond)| {
                 let want = -f64::from(sign);
-                // A flat floor below a round is near this end, but no ledge at it.
-                let level: Vec<Face> = (self.faces.iter())
-                    .filter(|f| (center(&f.bb, depth_axis) - end).abs() <= WALL_SLACK)
-                    .cloned()
-                    .collect();
-                let (ledges, faces) = end_cap_cover(&level, &foot, depth_axis, end, want);
+                let (ledges, faces) = end_cap_cover(&self.faces, &foot, depth_axis, end, want);
                 if !faces.is_empty() {
                     let cuts = self.cylinders.iter().filter(|c| c.concave);
                     let taken = self.taken_from_cap(cuts, &faces, &foot, (depth_axis, end));
