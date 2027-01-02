@@ -372,7 +372,8 @@ fn empty_volume_with(s: &Classifier<'_>, p: &Probe<'_>, c: CutRef<'_>) -> Option
 /// the solids touch in many places: a tab in a slot, a tube end on a tube. Wherever both are near,
 /// all faces must be flat or cylindrical. Such a 0 means: measured at right angles from their faces, what
 /// they share is at most 2e-6 mm thick. On 1 dm² of contact that can be 0.02 mm³. Beside edges it
-/// can hide less than 1e-8 of the smaller solid and 1e-3 mm³ more. Faces that lie on each other
+/// can hide less than 1e-8 of the smaller solid and 1e-3 mm³ more, and as much again beside rounds that run
+/// out in a flat face, where it is looked at deeper. Faces that lie on each other
 /// must do so to about 1e-7 mm: parts turned out of the axes and written with 6 or 7 decimals may
 /// stay without an answer. The work is capped by a count, never by time; still, a question that
 /// ends right at the cap can be 0 on one system and `None` on another, for their sines differ in
