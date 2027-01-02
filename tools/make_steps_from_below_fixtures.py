@@ -9,8 +9,9 @@ import re
 import tempfile
 
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.gp import gp_Pnt
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakePrism
+from OCP.gp import gp_Pnt, gp_Vec
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 
@@ -33,10 +34,22 @@ def two_steps(length):
     return less(box(0, 0, 0, length, 40, 58), box(-1, -1, -1, 19, 41, 20), box(-1, -1, -1, 26, 41, 16))
 
 
+def bent_plate(length):
+    """An outline in x and z, 30 mm wide along y: a plate with a wall up at one end and a foot down at the other."""
+    wire = BRepBuilderAPI_MakePolygon()
+    e = length
+    for x, z in ((0, 13), (5, 13), (5, 10), (e - 6, 10), (e - 6, 0), (e, 0), (e, 16), (5, 16), (5, 40), (0, 40)):
+        wire.Add(gp_Pnt(x, 0, z))
+    wire.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire()).Face(), gp_Vec(0, 30, 0)).Shape()
+
+
 PARTS = {
     "stairs": less(box(0, 0, 0, 48, 30, 40), *(box(12 * k, -1, -1, 49, 31, 10 * k) for k in (1, 2, 3))),
     "two_steps_90": two_steps(90),
     "two_steps_91": two_steps(91),
+    "bent_plate_66": bent_plate(66),
+    "bent_plate_67": bent_plate(67),
 }
 
 
