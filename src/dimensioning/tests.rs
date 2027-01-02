@@ -2772,6 +2772,50 @@ fn a_shoulder_has_its_wall_s_faces_at_every_size() {
         assert_eq!(x_shoulders(&part), vec![vec![7, 8]], "h = {h}");
     }
 }
+
+#[test]
+fn steps_cut_from_below_are_steps_at_every_size() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/steps_from_below");
+    let planned = |name: &str| {
+        let part = crate::read_step_file(&dir.join(name)).unwrap();
+        let i = Input::from_recognition(&part, vec![], Policy::default()).unwrap();
+        plan(&i).0
+    };
+    fn z_ids(rs: &[Required]) -> Vec<&str> {
+        rs.iter()
+            .filter(|r| r.id.ends_with("/2"))
+            .map(|r| r.id.as_str())
+            .collect()
+    }
+
+    let stairs = planned("stairs.step.gz");
+    let repeat = stairs
+        .iter()
+        .find(|r| r.id == "dim:plane:4/to/step:6/2")
+        .unwrap_or_else(|| panic!("{stairs:?}"));
+    assert!((repeat.nominal - 10.).abs() < 1e-6, "{repeat:?}");
+    assert_eq!(repeat.count, 4, "{repeat:?}");
+    let stairs_z = z_ids(&stairs);
+    for target in ["plane:6", "step:8", "step:10"] {
+        let suffix = format!("/to/{target}/2");
+        assert!(
+            !stairs_z.iter().any(|id| id.ends_with(&suffix)),
+            "{stairs_z:?}"
+        );
+    }
+
+    let r90 = planned("two_steps_90.step.gz");
+    let r91 = planned("two_steps_91.step.gz");
+    assert_eq!(z_ids(&r90), z_ids(&r91));
+    for (name, rs) in [("two_steps_90", &r90), ("two_steps_91", &r91)] {
+        let step = rs
+            .iter()
+            .find(|r| r.id == "dim:plane:5/to/step:8/2")
+            .unwrap_or_else(|| panic!("{name}: {rs:?}"));
+        assert!((step.nominal - 16.).abs() < 1e-6, "{name}: {step:?}");
+    }
+}
 #[cfg(feature = "presentation")]
 #[test]
 fn located_reads_where_the_files_pmi_locates_holes() {

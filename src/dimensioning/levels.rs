@@ -160,18 +160,12 @@ fn owners(
                 .any(|&(ik, ia, ib)| ik == k && near(ia, a) && near(ib, b))
     })
 }
-fn own_levels(steps: &[&Through], base: f64) -> Vec<f64> {
+/// Heights of horizontal through-steps with solid on both ends, taken out of the step ladder.
+fn own_levels(steps: &[&Through]) -> Vec<f64> {
     steps
         .iter()
-        .filter(|s| s.run != 2)
-        .filter_map(|s| {
-            let z = s.section[1][2];
-            (s.solid
-                || s.legs()
-                    .iter()
-                    .any(|&(k, a, b)| k == 2 && ((a - base).abs() < 1e-6 && (b - z).abs() < 1e-6)))
-            .then_some(z)
-        })
+        .filter(|s| s.run != 2 && s.solid)
+        .map(|s| s.section[1][2])
         .collect()
 }
 fn own_sites(steps: &[&Through], lo: Point, hi: Point) -> Vec<(usize, f64)> {
@@ -470,7 +464,7 @@ pub(super) fn recognise(
         .iter()
         .partition(|s| s.run == 2 || !owners(s, lo, hi, &zs, &shoulders, &active_plates));
     loop {
-        let owned_zs = own_levels(&lowered, lo[2]);
+        let owned_zs = own_levels(&lowered);
         let sites = own_sites(&lowered, lo, hi);
         let remaining: Vec<_> = zs
             .iter()

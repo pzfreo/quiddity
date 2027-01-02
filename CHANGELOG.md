@@ -28,7 +28,9 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **The name of a step's wall no longer depends on the last digits of a size (For #714).** In the dimension plan the place of a wall is matched to its plane. The place was rounded to 0.001 mm first, and if that moved it by more than 0.0001 mm the plane was missed. The wall then took in the faces beside it, as the end of a ramp does. So the same wall could be named by one face in one revision and by three in the next.
   - **What you must do:** if you name step walls by the faces in the plan's input (`steps.shoulders`, `support.faces`), such names can change once. Of our 947 test files five have one that does, of the 882 fixtures one. Against 0.7.7 it is the same six. No dimension and no requirement's id changes there. Other parts can have more of them: of plain walls in made-up parts about three in four were affected. In rare cases a wall that was measured twice, once by its rounded place, is measured once.
-  - **Still wrong, as before:** the name of a step that runs right through the part still depends on its size. At most sizes its height is `step:8`, for example, and where the size is round `plane:8`.
+
+- **A step that runs right through the part is dimensioned the same at every size (For #714).** Where the sizes fell on round places, its height was taken for a plain plane. That gave it another name, and a staircase cut from below lost its repeated dimension, such as 4 x 10 mm.
+  - **What you see differently:** at such sizes `plane:8` becomes `step:8` in the requirement's id, and a wall beside it `shoulder:...` instead of `plane:...`. None of our 947 test files and 882 fixtures changes.
 
 ## 0.7.8-rc.1 (2027-01-01)
 
