@@ -1002,7 +1002,9 @@
     "tests/fixtures/spoked_rim.step.gz": "37c9bad4d8dde0d140fec055557f8aa9e2d7e1f5d03e1e9ba822d90be8ce60c9",
     "tests/fixtures/spotface_outer_steps.step": "57d97bd5afeaae6b7bfe84b70fd96c49419f3a2c1ee71904429d86db8f1e70da",
     "tests/fixtures/stack.step": "1da640ef610f52637a8b898c744b44ac84b6d1051960f81437bc06a3448eaf38",
-    "tests/fixtures/steps_from_below/README.md": "805b2e757553c1fd32df0f94a1e911345fbfbad52d9a9edab3620be7e3634b55",
+    "tests/fixtures/steps_from_below/README.md": "f0ba7089359c5a162eb4c7a62bbd8685cd3ae1c7bda3131601307444387e8548",
+    "tests/fixtures/steps_from_below/bent_plate_66.step.gz": "7f0a21f0d3e8b496f650958deab9ea1b6dabf591917d4f63be71783240398da2",
+    "tests/fixtures/steps_from_below/bent_plate_67.step.gz": "cb0c5649b969a6e438aa7554cbec881efac2c64c02fe193715c8e0dd8fb6befa",
     "tests/fixtures/steps_from_below/stairs.step.gz": "5cab4c983bef85dc54ffb7ae257e261f83d080fe2f4623ed932a8f2f91c0e67d",
     "tests/fixtures/steps_from_below/two_steps_90.step.gz": "b1e925cdb58faa589f2828ca862054cdd2958bb7f865b7a7cc4b0706e00445da",
     "tests/fixtures/steps_from_below/two_steps_91.step.gz": "bfccdb3b8b0f7c580f44fa1a6d0a1536ec5439063380087b168ec247577e4c19",
@@ -1081,5 +1083,5 @@
     "planner_parity.json.gz": "891c9990eb7343a298b2d77e762c2f389d2a30e19ae4374e9361f8b25d62c2a6",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "0c288f05816556c5810fa1a2d60ea4a1b5d50c39"
+  "source_commit": "2544d2a1a6e70e3093064516e62d2b34391da926"
 }
