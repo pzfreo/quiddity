@@ -8,8 +8,9 @@ marks: S1, R3, C9, "section 4". Change neither without the other.
 A and B are solids, C is what they share. T = 2e-6 mm. If every check passes, `common_volume` gives
 0, and this holds:
 
-1. Straight inside any **examined** wall, C ends within `eta`, 1e-8 to 1e-7 mm. What lies beyond
-   the next surface is told by other walls.
+1. Straight inside any **examined** wall, C ends within `eta`, 1e-8 to 1e-7 mm, or within the
+   depth `t` of at most T where a cell is asked point by point (C21). What lies beyond the next
+   surface is told by other walls.
 2. The points of C deeper than T, that is, further than T from its boundary, fill at most `V =
    a^1.5 / (6 √π)`, with `a` from section 5. V is below 1e-8 of the smaller solid and below 1e-3
    mm³ (`HIDDEN`), or there is no proof.
@@ -100,6 +101,45 @@ count (R1), and the way down must stay clear of them all along, not only at its 
 
 A point may be asked elsewhere in the same piece, along a way that crosses no strip (C4).
 
+### C21. Point by point
+
+Where a round wall runs out beside flat ones, several surfaces nearly meet all along a line, and no
+cell there settles by the order of its lines. Such a cell is asked for this instead: for every point
+p of the face in it there is a depth t, above 0 and at most T, at which the point q straight under p
+isn't inside the other solid. That is enough for section 4: a ball deeper than T that touches the
+wall at p would hold q.
+
+One t is taken for the whole cell, the smallest that will do. At that depth the side of q to some
+surfaces of the other solid is known all over the cell; at most three are open. Each combination of
+the open sides must be one of:
+
+- **A. Impossible.** A sum of the signed distances, with factors that are nowhere below 0, is below 0
+  all over the cell by more than the round-off. The sum is bounded as one function, to second order
+  with a bound for the rest. So no point has those sides.
+- **B. Free.** A way leads from all of the cell to a place outside the other solid, and along it no
+  point changes its side to any surface, each taken without an end. The place is at least 1e-5 mm clear
+  of them all. A second way, in another direction or of another length, must say the same.
+- **C. Off the face.** The same kind of way, along the wall, leads to a place beside the face. There
+  only the face's own edges count, and only those that come near the way. Or the sides of p and q
+  can't go together (A).
+
+What is booked: a strip along each of the wall's own lines, as wide as the edge strays or as the two
+surfaces differ, and only where t and that difference are at most T together. In cells of size T, and in
+pieces narrower than T, places are asked along five lines across the cell each way, or along the
+narrow piece: one in every stretch that the surfaces cut them into, at depths 1e-7 and 1.9e-6 mm. If
+one of them lies in both solids, there is no proof.
+
+**The deep part.** What is told with t above 1e-7 mm is added up by itself, depth times area. It must
+stay below 1e-8 of the smaller solid and 1e-3 mm³, beside the same limit for what is booked along
+edges (section 0). So a small solid may not be proved where a larger one of its shape is.
+
+The ways tried and the points asked are counted too. Past either limit there is no proof.
+
+**In two rounds.** First no cell is asked this way, and nothing of this section applies: neither its
+limits nor the places asked in small cells and narrow pieces. Only if that proves nothing, all is
+asked again with it. So what the first round proves doesn't hang on the second. Where the first finds
+a point that lies in both solids, there is no second.
+
 ## 4. The ball
 
 Take a point of C with depth r > T. The open ball of radius r round it lies in both solids and
@@ -183,6 +223,8 @@ slope by 1e-9 / R.
 
 No answer, though the solids only touch:
 
+- small solids where much of the contact is told only with a deep t (C21);
+- mitred joints whose rounds run into each other at a corner: the count ends first;
 - rods almost parallel, about 0.2° or less;
 - a solid that touches itself, so that it has no thickness there or three or more walls meet at one
   edge;
