@@ -17,6 +17,8 @@
 use std::f64::consts::PI;
 use std::path::Path;
 
+use haecceity::classify::{Classifier, State};
+use haecceity::cloud::FaceProbe;
 use haecceity::geom::{self, Surface};
 use haecceity::step::{IDENTITY, Placement, read_step_file_placed};
 
@@ -1363,5 +1365,417 @@ fn a_box_goes_on_across_the_seam_of_a_closed_surface() {
             assert!((bounds.min[k] - min[k]).abs() < 1e-6, "{bounds:?}");
             assert!((bounds.max[k] - max[k]).abs() < 1e-6, "{bounds:?}");
         }
+    }
+}
+
+/// Issue #983: a profile that runs from its axis back to it closes to a point at both ends of v,
+/// and a tip's face reaches either. Its outline stays open along the tip, and rounding, or the
+/// file's few decimals, put the face on the other half of its surface: points inside the tip were
+/// outside, and distances and boxes wrong with it. Its seam tells which half it is.
+#[test]
+fn a_turned_tip_lies_on_its_own_half_of_the_profile() {
+    let read = |name: &str| {
+        haecceity::read_step_file(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+        .unwrap()
+    };
+    let states = |part: &haecceity::Part, along: &[f64], axis: [f64; 3], from: [f64; 3]| {
+        let solid = Classifier::new(part);
+        let at = |h: f64| geom::add(from, geom::scale(axis, h));
+        along
+            .iter()
+            .map(|&h| solid.classify(at(h)))
+            .collect::<Vec<_>>()
+    };
+    // Its axis, and the point on it that heights are measured from; wrong in turn 5 before.
+    let up = [
+        0.22698799477974396,
+        -0.8828897546528405,
+        0.41107436231771743,
+    ];
+    let base = [-18.20206700764011, 1.9366511212403523, 19.584222685476277];
+    let tip = read("turned_tip.step");
+    for k in 0..12 {
+        let (s, c) = (0.7 * f64::from(k)).sin_cos();
+        let (t, d) = (1.3 * f64::from(k)).sin_cos();
+        let turn = [[c, -s * d, s * t], [s, c * d, -c * t], [0.0, t, d]];
+        let part = tip
+            .transformed(&turn.map(|r| [r[0], r[1], r[2], 0.0]))
+            .unwrap();
+        let axis = turn.map(|r| geom::dot(r, up));
+        let base = turn.map(|r| geom::dot(r, base));
+        let at = |h: f64| geom::add(base, geom::scale(axis, h));
+        assert_eq!(
+            states(&part, &[2.5, 3.5, 3.9, 4.1], axis, base),
+            [State::In, State::In, State::In, State::Out],
+            "turn {k}"
+        );
+        // The tip is a ball of 1 mm about the point 3 mm up, to 1e-5 mm: distances to it, and its box.
+        let across = geom::unit(geom::cross(axis, [axis[1], axis[2], axis[0]])).unwrap();
+        let probe = FaceProbe::new(&part, 0);
+        for lean in [0.2_f64, 0.7, 1.2] {
+            let way = geom::add(
+                geom::scale(axis, lean.cos()),
+                geom::scale(across, lean.sin()),
+            );
+            let off = geom::add(at(3.0), geom::scale(way, 1.25));
+            assert!(
+                (probe.distance(off) - 0.25).abs() < 5e-5,
+                "turn {k}, {lean}"
+            );
+        }
+        let (bounds, top) = (part.face_bounds(0), at(3.999));
+        let holds = |i: usize| (bounds.min[i]..=bounds.max[i]).contains(&top[i]);
+        assert!((0..3).all(holds), "turn {k}");
+    }
+    // Each file's axis, and the point on it that heights are measured from.
+    let axes = [
+        (
+            [
+                -0.9042123245741424,
+                -0.06194760051489002,
+                -0.4225666419378996,
+            ],
+            [17.54150284366588, 11.791027912335771, -15.271887679849634],
+        ),
+        (
+            [
+                0.06425650365093041,
+                -0.8166604258316063,
+                -0.5735301653959429,
+            ],
+            [-5.010340770001598, -10.200018371840049, 0.21918070922350097],
+        ),
+    ];
+    for (name, along, right) in [
+        (
+            "turned_tip_six_decimals.step",
+            [2.5, 3.5, 3.9, 4.1],
+            [State::In, State::In, State::In, State::Out],
+        ),
+        (
+            "turned_lens_six_decimals.step",
+            [1.9, 2.1, 3.9, 4.1],
+            [State::Out, State::In, State::In, State::Out],
+        ),
+    ] {
+        let part = read(name);
+        let (axis, from) = axes[usize::from(name.contains("lens"))];
+        assert_eq!(states(&part, &along, axis, from), right, "{name}");
+    }
+}
+
+/// The same where the profile touches its axis in between as well: the face is one lobe of two, and a
+/// point of the other isn't in it. And a lens with a hole drilled across its seam, whose skin was
+/// taken for the two small discs the drill took out.
+#[test]
+fn a_seam_tells_which_part_of_a_turned_surface_a_face_is() {
+    let read = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        haecceity::read_step_file(&dir.join(name)).unwrap()
+    };
+    let lobe = read("turned_lobe_six_decimals.step");
+    let solid = Classifier::new(&lobe);
+    for (p, right) in [
+        ([7.9354, 11.1919, 3.0465], State::In),
+        ([7.7164, 12.3976, 3.4973], State::In),
+        ([7.9630, 11.3235, 2.9261], State::In),
+        ([7.9385, 12.0246, 3.6295], State::In),
+        ([7.9649, 11.6155, 2.8492], State::In),
+        ([7.4005, 11.4432, 3.1589], State::In),
+        ([8.4126, 11.8321, 4.0285], State::Out),
+        ([7.0103, 10.6024, 3.3907], State::Out),
+        ([7.0868, 11.7946, 2.1563], State::Out),
+        ([8.2556, 12.0019, 4.2705], State::Out),
+    ] {
+        assert_eq!(solid.classify(p), right, "{p:?}");
+    }
+    let lens = read("drilled_lens.step.gz");
+    let drill = lens.faces.iter().find_map(|face| match face.surface {
+        Surface::Cylinder { frame, radius } => Some((frame, radius)),
+        _ => None,
+    });
+    let (drill, radius) = drill.expect("a drilled hole");
+    let skin = (0..lens.faces.len())
+        .find(|&f| matches!(lens.faces[f].surface, Surface::Freeform { .. }))
+        .unwrap();
+    // A ball of radius 1 to 0.001 mm; its poles are the ends of its seam.
+    let ends = |e: usize| [lens.edges[e].start, lens.edges[e].end];
+    let corners: Vec<_> = lens.face_edges(skin).into_iter().flat_map(ends).collect();
+    let apart = |&(a, b): &(usize, usize)| geom::dist(corners[a], corners[b]);
+    let pairs = (0..corners.len()).flat_map(|a| (0..a).map(move |b| (a, b)));
+    let (a, b) = pairs.max_by(|p, q| apart(p).total_cmp(&apart(q))).unwrap();
+    let centre = geom::scale(geom::add(corners[a], corners[b]), 0.5);
+    let probe = FaceProbe::new(&lens, skin);
+    let mut asked = 0;
+    for k in 0..200 {
+        let (z, turn) = (f64::from(k) / 100.0 - 0.995, 2.399_963 * f64::from(k));
+        let across = (1.0 - z * z).sqrt();
+        let way = [across * turn.cos(), across * turn.sin(), z];
+        let [x, y, _] = drill.to_local(geom::add(centre, way));
+        // Not over the hole, nor right beside it.
+        if x.hypot(y) < 1.3 * radius {
+            continue;
+        }
+        asked += 1;
+        let off = probe.distance(geom::add(centre, geom::scale(way, 1.25)));
+        assert!((off - 0.25).abs() < 3e-3, "{k}: {off}");
+    }
+    assert!(asked > 150, "{asked}");
+}
+
+/// A ball of 100 mm with a bore of 0.46 mm along its axis, six decimals. The ball was read as the
+/// other part of its surface. Its rim round the axis is small and real: what is in the bore is
+/// outside, and what is beside it inside.
+#[test]
+fn a_small_bore_on_the_axis_stays_open() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ball = haecceity::read_step_file(&dir.join("bored_ball_six_decimals.step")).unwrap();
+    let solid = Classifier::new(&ball);
+    for (p, right) in [
+        ([-15.3745, 135.9005, -48.2706], State::In),
+        ([-35.8705, 89.645, -114.028], State::In),
+        ([5.3435, 136.0318, -86.9031], State::In),
+        ([5.0461, 135.8103, -87.4634], State::In),
+        ([4.8458, 135.5599, -87.1303], State::Out),
+        ([5.4201, 135.9067, -87.1935], State::Out),
+        ([5.0734, 135.6869, -87.3513], State::Out),
+    ] {
+        assert_eq!(solid.classify(p), right, "{p:?}");
+    }
+}
+
+/// A ball of 0.1 mm with a flat of 0.0043 mm at its pole, and ways from its centre over the rest. Its
+/// outline's parameter range is a sliver at the other pole.
+fn ball_with_a_tiny_flat() -> (haecceity::Part, [f64; 3], Vec<[f64; 3]>) {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let ball = haecceity::read_step_file(&dir.join("ball_with_a_tiny_flat.step")).unwrap();
+    let Surface::Freeform { surface, .. } = &ball.faces[0].surface else {
+        panic!("a spline face");
+    };
+    // It is turned in its second parameter.
+    let (u0, u1, v0, _) = surface.domain();
+    let poles = [surface.value(u0, v0), surface.value(u1, v0)];
+    let centre = geom::scale(geom::add(poles[0], poles[1]), 0.5);
+    let axis = geom::unit(geom::sub(poles[1], poles[0])).unwrap();
+    let across = geom::unit(geom::cross(axis, [axis[1], axis[2], axis[0]])).unwrap();
+    let other = geom::cross(axis, across);
+    let ways = (0..40).map(|k| {
+        let (sin, cos) = f64::from(k % 8).sin_cos();
+        let side = geom::add(geom::scale(across, cos), geom::scale(other, sin));
+        let lean = [0.3_f64, 0.9, 1.6, 2.2, 2.9][k as usize / 8];
+        geom::sub(geom::scale(side, lean.sin()), geom::scale(axis, lean.cos()))
+    });
+    let ways = ways.collect();
+    (ball, centre, ways)
+}
+
+/// Distances started in that sliver, and came out as those to the pole.
+#[test]
+fn a_distance_starts_in_the_turned_faces_own_range() {
+    let (ball, centre, ways) = ball_with_a_tiny_flat();
+    let probe = FaceProbe::new(&ball, 0);
+    for way in ways {
+        let off = probe.distance(geom::add(centre, geom::scale(way, 0.06)));
+        assert!((off - 0.01).abs() < 1e-5, "{way:?}: {off}");
+    }
+}
+
+/// And the face's points all lay there.
+#[test]
+fn a_turned_faces_cloud_covers_its_own_range() {
+    let (ball, centre, ways) = ball_with_a_tiny_flat();
+    let cloud = ball.face_cloud(0, 1e-3);
+    for way in ways {
+        let on = geom::add(centre, geom::scale(way, 0.05));
+        let near = cloud.iter().map(|&p| geom::dist(p, on));
+        let near = near.fold(f64::INFINITY, f64::min);
+        assert!(near < 0.02, "{way:?}: {near}");
+    }
+}
+
+/// What a seam must not be believed for. A bulb of 1,200 mm with a slim tube behind it is near its axis
+/// all along the tube, but comes to it nowhere there. And a face of two lobes with a rim in the lower one
+/// has its axis inside at the top and needs no seam: the edge it uses twice only joins a window to the
+/// rim, and its upper lobe has no edge at all. So it is with a slit that ends 0.01 mm short of the neck, and
+/// with a window that has a piece of the neck's ring for an edge. In a file of three decimals the whole seam
+/// lies off the surface, and is there all the same.
+#[test]
+fn a_slim_part_and_a_bridged_window_stay_whole() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (name, inside) in [
+        (
+            "dropper_with_a_slim_tube.step",
+            [
+                [-1921.3307, 2589.5321, 1209.5613],
+                [-1920.6227, 2588.4195, -1188.23],
+                [-1918.5546, 2590.3106, -1328.1747],
+            ],
+        ),
+        (
+            "window_bridged_to_a_rim.step.gz",
+            [
+                [2.2194, 0.7318, -0.9922],
+                [1.7303, 1.3812, -0.2831],
+                [1.3422, 0.6355, -0.555],
+            ],
+        ),
+        (
+            "slit_short_of_a_neck.step.gz",
+            [
+                [1.4136, 2.6176, -3.0179],
+                [1.9008, 2.9628, -2.5605],
+                [0.9838, 3.0503, -2.5455],
+            ],
+        ),
+        (
+            "window_on_a_neck.step",
+            [
+                [0.3573, -2.6506, -2.5405],
+                [0.1044, -2.2638, -2.0181],
+                [0.3644, -2.1524, -2.2091],
+            ],
+        ),
+        (
+            "two_lobes_in_three_decimals.step",
+            [
+                [-0.662, 0.1178, -1.1027],
+                [-0.1829, 0.0916, -0.561],
+                [-0.3785, 0.2978, -0.604],
+            ],
+        ),
+    ] {
+        let part = haecceity::read_step_file(&dir.join(name)).unwrap();
+        let solid = Classifier::new(&part);
+        for p in inside {
+            assert_eq!(solid.classify(p), State::In, "{name}: {p:?}");
+        }
+    }
+}
+
+/// A face of some of a profile's lobes holds those and no others, by points on the axis in the middle of a
+/// lobe. The upper of two: its seam ends at a neck no wider than five decimals leave. The upper two of
+/// four, with necks of 0.0001 mm: the seam's end is found a hair beyond the neck below, and must not count
+/// as an edge there. And a whole shell of 0.05 mm with a seam wound round it: samples found in the wrong
+/// place beside its neck are many enough to pass for the file's own noise, were that not held to what
+/// counts as touching. One of 0.2 mm in three decimals, whose samples all lie further off the surface than
+/// a fixed limit would allow. A bent horn whose seam is cut short at its neck: a section swept along a bend
+/// is not turned round one axis. A slim needle whose seam stops at its waist: a waist in a part slim all
+/// along is no place of the axis. A lobe with half its seam off the surface: a stretch with a piece of the
+/// seam left out isn't told. And one whose left-out piece has both neighbours in the same stretch, which
+/// isn't told either.
+#[test]
+fn a_face_holds_its_own_lobes_and_no_others() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let (within, off) = (State::In, State::Out);
+    for (name, points) in [
+        (
+            "upper_lobe_of_two.step",
+            vec![
+                ([10.5661, 6.2499, 0.781], within),
+                ([9.6159, 5.6626, -0.878], off),
+            ],
+        ),
+        (
+            "upper_two_of_four_lobes.step",
+            vec![
+                ([11.1612, -5.331, -20.3159], within),
+                ([12.8592, -5.0331, -21.3298], within),
+                ([7.7651, -5.9267, -18.2883], off),
+                ([9.4631, -5.6288, -19.3021], off),
+            ],
+        ),
+        (
+            "seam_wound_round_a_tiny_shell.step.gz",
+            vec![
+                ([-0.00471, 0.22729, 0.12485], within),
+                ([-0.01343, 0.20791, 0.12159], within),
+                ([-0.18198, 0.16335, 0.12533], within),
+                ([-0.1913, 0.21018, 0.10325], off),
+                ([-0.0841, 0.14749, 0.20433], off),
+            ],
+        ),
+        (
+            "seam_wound_in_three_decimals.step.gz",
+            vec![
+                ([0.0607, 0.3726, -0.147], within),
+                ([0.1693, 0.1286, -0.2242], within),
+                ([0.0457, 0.5464, -0.273], within),
+                ([0.1269, 0.2486, -0.2732], off),
+                ([-0.0817, 0.2197, -0.5374], off),
+            ],
+        ),
+        (
+            "horn_of_two_lobes_cut_at_its_neck.step",
+            vec![
+                ([1.82422, -2.52424, 6.14943], within),
+                ([1.32684, -2.33391, 6.02123], within),
+                ([1.69792, -2.16329, 5.51691], within),
+                ([1.13077, 0.58958, 2.33003], off),
+            ],
+        ),
+        (
+            "needle_with_a_waist_cut_there.step",
+            vec![
+                ([-4.10018, 1.53068, -2.66668], within),
+                ([-5.30204, 1.97889, -3.44428], within),
+                ([-6.50172, 2.42613, -4.22578], within),
+                ([-0.10544, -0.00431, -0.08055], off),
+            ],
+        ),
+        (
+            "lobe_with_half_its_seam_off_the_surface.step",
+            vec![
+                ([0.80294, 1.88513, 2.52281], within),
+                ([0.58809, 1.93890, 2.60589], within),
+                ([0.84207, 1.60941, 2.49369], within),
+            ],
+        ),
+        (
+            "lobe_with_a_hidden_piece_of_seam.step",
+            vec![([0.96413, 1.93588, 2.77385], within)],
+        ),
+    ] {
+        let part = haecceity::read_step_file(&dir.join(name)).unwrap();
+        let solid = Classifier::new(&part);
+        for (p, state) in points {
+            assert_eq!(solid.classify(p), state, "{name}: {p:?}");
+        }
+    }
+}
+
+/// A stretched ball, one face with its seam: its box took in little more than the seam. The right
+/// sides are OpenCascade's, 7.9.
+#[test]
+fn a_whole_turned_face_is_boxed_whole() {
+    let file = "../../tests/fixtures/brep-conformance/stretched_sphere.step.gz";
+    let part = haecceity::read_step_file(Path::new(file)).unwrap();
+    let bounds = part.bounds();
+    for (i, right) in [2.2584, 1.6128, 4.0349].into_iter().enumerate() {
+        let side = bounds.max[i] - bounds.min[i];
+        assert!((side - right).abs() < 1e-4, "{side}, not {right}");
+    }
+}
+
+/// A profile that turns back at a neck and ends in a lip just past it: started from the best place of its
+/// seam's region alone, the search for the box's lowest x ended at the lip, 0.0095 mm short.
+#[test]
+fn a_box_starts_from_the_outlines_places_too() {
+    let file = "tests/fixtures/lip_past_a_neck.step";
+    let part = haecceity::read_step_file(Path::new(file)).unwrap();
+    let bounds = part.face_bounds(0);
+    for (i, (low, high)) in [
+        (-4.637_555, -2.625_815),
+        (0.437_537, 2.688_545),
+        (0.230_372, 2.479_877),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!((bounds.min[i] - low).abs() < 1e-4, "{:?}", bounds.min);
+        assert!((bounds.max[i] - high).abs() < 1e-4, "{:?}", bounds.max);
     }
 }

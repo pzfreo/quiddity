@@ -187,7 +187,6 @@ third-party geometry): a tube of outer radius 0.5, wall 1e-5 and length 2 along 
 its base centre at about 1.85e5 mm from the origin. Its volume (6.28e-5) is far below what the
 coordinates' round-off times its area allows, so the solid is refused.
 
-
 ## Seam-only ball (#623)
 
 `seam_ball.step` is brep-conformance 3.0.1 (MIT/Apache-2.0, synthetic) case
@@ -785,6 +784,27 @@ has that flat and bore together, and a point at one pole of the ball instead of 
 `half_a_ball_between_flats.step` lies between two flats 2.5 mm above and below the centre, which leave
 exactly half the ball's surface. `ball_with_a_pit.step`, made by a script with Open CASCADE, has a
 rounded pit, a turned spline, from the top to 0.5 mm above the centre, and a flat 3 mm below it.
+`turned_tip.step`, `turned_tip_six_decimals.step`, `turned_lens_six_decimals.step`,
+`turned_lobe_six_decimals.step` and `drilled_lens.step.gz`: original STEP fixtures under Apache-2.0,
+made by scripts for #983, the last one with Open CASCADE. Their profile runs from its axis back to it.
+The tips are cones with a rounded end whose arc is centred 0.00001 mm off the axis; the
+lens is that arc alone; the lobe is one of the two parts of a profile that touches its axis in between;
+the drilled lens has a hole through its seam. `bored_ball_six_decimals.step` is a ball of 100 mm with a
+bore of 0.46 mm along its axis. `ball_with_a_tiny_flat.step` is a ball of 0.1 mm with a flat of 0.0043 mm at its pole.
+`dropper_with_a_slim_tube.step` is a bulb of 1,200 mm with a long slim tube, `window_bridged_to_a_rim.step.gz` a
+turned face of two lobes, one edge of which joins a window to the rim and is used both ways.
+`lip_past_a_neck.step` is a profile that turns back at a neck of 0.006 mm and ends in a lip just past it.
+`slit_short_of_a_neck.step.gz` and `window_on_a_neck.step` are faces of two lobes with a rim in the lower
+one and no seam: an edge runs into the first and back to within 0.01 mm of the neck, and the second has a
+window with a piece of the neck's ring for an edge.
+`two_lobes_in_three_decimals.step` is a whole face of two lobes and its seam, 0.2 mm in size, written with three decimals.
+`upper_lobe_of_two.step` and `upper_two_of_four_lobes.step` are turned faces of some of their profile's
+lobes, with their seam, and `seam_wound_round_a_tiny_shell.step.gz` is a whole one of 0.05 mm whose seam winds round it,
+`seam_wound_in_three_decimals.step.gz` another of 0.2 mm.
+`horn_of_two_lobes_cut_at_its_neck.step` is a bent horn, `needle_with_a_waist_cut_there.step` a needle of radius 0.03 mm with a
+waist of 0.004; the seam of each is cut short at the narrow place. In `lobe_with_half_its_seam_off_the_surface.step` and
+`lobe_with_a_hidden_piece_of_seam.step` the seam is in two edges, and one of them lies off the surface. All four are solids made
+with Open CASCADE whose seam was edited by hand.
 
 `mesh_folds/`: two synthetic bodies made with Open CASCADE for #983, squeezed differently along x, y and z (so that
 their faces are splines) and turned out of the axes. Meshed coarsely, 3 rad between normals, both have triangles that

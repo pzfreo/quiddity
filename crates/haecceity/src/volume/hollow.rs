@@ -52,19 +52,11 @@ pub(super) fn hollow(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -
 /// Whether every piece of the surface inside a hull no edge comes into is off the face.
 fn settled(part: &crate::Part, face: usize, hull: &Hull, inset: f64) -> bool {
     let surface = &part.faces[face].surface;
-    let (Some(domain), Some(loops)) = (part.classification_domain(face), part.uv_loops(face))
+    let (Some(domain), Some(segments)) =
+        (part.classification_domain(face), part.held_outline(face))
     else {
         return false;
     };
-    let mut segments = Vec::new();
-    for lp in loops {
-        segments.extend(lp.points.windows(2).map(|w| [w[0], w[1]]));
-        if let (Some(&a), Some(&b)) = (lp.points.last(), lp.points.first())
-            && a != b
-        {
-            segments.push([a, b]);
-        }
-    }
     let boundary = boundary_slack(part, face);
     let all: Vec<u32> = (0..segments.len() as u32).collect();
     let Some((mut patches, limits, turns)) = cover(part, face, hull, inset, &all) else {

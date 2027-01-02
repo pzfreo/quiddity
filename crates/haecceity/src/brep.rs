@@ -1804,7 +1804,13 @@ impl Part {
                 let (u0, u1, v0, v1) = surface.domain();
                 let n = 12;
                 let h = (1e-6 * (u1 - u0), 1e-6 * (v1 - v0));
-                let mut held = Vec::new();
+                // Where a search ends hangs on its start: a turned face read from its seam starts
+                // from what its outline's reading holds too.
+                let outline = self
+                    .read_from_seam(face)
+                    .then(|| self.domain(face))
+                    .flatten();
+                let (mut held, mut also) = (Vec::new(), Vec::new());
                 for i in 0..=n {
                     for j in 0..=n {
                         let u = u0 + (u1 - u0) * i as f64 / n as f64;
@@ -1812,6 +1818,9 @@ impl Part {
                         if holds(domain, u, v, h) {
                             held.push((u, v));
                             out.push(f.surface.value(u, v));
+                        }
+                        if outline.is_some_and(|domain| holds(domain, u, v, h)) {
+                            also.push((u, v));
                         }
                     }
                 }
@@ -1822,17 +1831,23 @@ impl Part {
                 let round = (spans.0.is_finite(), spans.1.is_finite());
                 for d in dirs.iter().flat_map(|&d| [d, geom::scale(d, -1.0)]) {
                     let along = |&(u, v): &(f64, f64)| geom::dot(f.surface.value(u, v), d);
-                    let Some(best) = held.iter().max_by(|a, b| along(a).total_cmp(&along(b)))
-                    else {
-                        continue;
+                    let best = |held: &[(f64, f64)]| {
+                        let best = held.iter().max_by(|a, b| along(a).total_cmp(&along(b)));
+                        best.copied()
                     };
+                    let mut starts = [best(&held), best(&also)];
+                    if starts[1] == starts[0] {
+                        starts[1] = None;
+                    }
                     // Across the seam too, where the surface closes: the face can go on there
                     // (#951), or end before it.
                     let across = (round != (false, false)).then_some(round);
-                    for round in [Some((false, false)), across].into_iter().flatten() {
-                        let (u, v) = surface.extreme_near(*best, step, d, round);
-                        if holds(domain, u, v, h) {
-                            out.push(f.surface.value(u, v));
+                    for start in starts.into_iter().flatten() {
+                        for round in [Some((false, false)), across].into_iter().flatten() {
+                            let (u, v) = surface.extreme_near(start, step, d, round);
+                            if holds(domain, u, v, h) {
+                                out.push(f.surface.value(u, v));
+                            }
                         }
                     }
                 }

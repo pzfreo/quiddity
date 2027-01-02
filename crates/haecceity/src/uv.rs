@@ -32,6 +32,8 @@ pub struct FaceDomain {
     whole: bool,
     /// Whether every loop ends where it began, not a turn away.
     closed: bool,
+    /// A turned face read from its seam, in place of its loops.
+    turned: Option<crate::turned::TurnedFace>,
 }
 
 fn range<'a>(
@@ -142,6 +144,7 @@ impl FaceDomain {
             scale,
             whole: false,
             closed,
+            turned: None,
         }
     }
 
@@ -179,6 +182,9 @@ impl FaceDomain {
     pub fn contains(&self, u: f64, v: f64) -> bool {
         if self.whole {
             return true;
+        }
+        if let Some(turned) = &self.turned {
+            return turned.holds(u, v);
         }
         let read = |x: f64, (start, factor): (f64, f64)| (x - start) * factor;
         let (u, v) = (read(u, self.scale[0]), read(v, self.scale[1]));
@@ -641,9 +647,46 @@ impl Part {
     pub(crate) fn held_domain(&self, face: usize) -> Option<&FaceDomain> {
         self.cache[face]
             .followed_domain
-            .get_or_init(|| self.followed_domain(face).map(Box::new))
+            .get_or_init(|| {
+                let followed = self.followed_domain(face);
+                followed.or_else(|| self.turned_domain(face)).map(Box::new)
+            })
             .as_deref()
             .or_else(|| self.domain(face))
+    }
+
+    /// The ranges to look for the region of [`Self::held_domain`] in: a turned face's own where its
+    /// seam tells the region. [`Self::uv_bounds`] come from the outline, and can miss such a face.
+    pub(crate) fn held_bounds(&self, face: usize) -> Option<(f64, f64, f64, f64)> {
+        if !self.read_from_seam(face) {
+            return self.uv_bounds(face);
+        }
+        let domain = self.held_domain(face)?;
+        let ((u0, u1), (v0, v1)) = (domain.u_range(), domain.v_range());
+        Some((u0, u1, v0, v1))
+    }
+
+    /// What bounds the region of [`Self::classification_domain`], from the same reading: each step of the
+    /// outline, closed, or what its own seam leaves a turned face.
+    pub(crate) fn held_outline(&self, face: usize) -> Option<Vec<[(f64, f64); 2]>> {
+        if let Some(turned) = self.held_domain(face).and_then(|d| d.turned.as_ref()) {
+            return Some(turned.bounds());
+        }
+        let mut out = Vec::new();
+        for lp in self.uv_loops(face)? {
+            out.extend(lp.points.windows(2).map(|w| [w[0], w[1]]));
+            if let (Some(&a), Some(&b)) = (lp.points.last(), lp.points.first())
+                && a != b
+            {
+                out.push([a, b]);
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether [`Self::held_domain`] is a turned face's own region, told by its seam.
+    pub(crate) fn read_from_seam(&self, face: usize) -> bool {
+        self.held_domain(face).is_some_and(|d| d.turned.is_some())
     }
 
     /// The region of a ball's, cone's or torus's face whose boundary passes beside a pole or apex,
@@ -808,6 +851,23 @@ impl Part {
         };
         // Last, for it costs the most: whether the faces around bear the area out.
         rest && self.face_mass(face).is_some()
+    }
+
+    /// The region of a turned spline face that its own seam tells ([`crate::turned`]).
+    fn turned_domain(&self, face: usize) -> Option<FaceDomain> {
+        let turned = self.turned_face(face)?;
+        let Surface::Freeform { surface, .. } = &self.faces[face].surface else {
+            return None;
+        };
+        // The range its edges give can miss a part of the face, or be a rim alone.
+        let (u0, u1, v0, v1) = surface.domain();
+        let (u_range, v_range) = turned.ranges(((u0, u1), (v0, v1)));
+        Some(FaceDomain {
+            u_range,
+            v_range,
+            turned: Some(turned),
+            ..FaceDomain::new(self.uv_loops(face)?, (false, false))
+        })
     }
 
     pub(super) fn domain_on<'a>(
