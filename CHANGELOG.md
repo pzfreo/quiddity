@@ -6,6 +6,15 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **haecceity: numbers of absurd size in a STEP file no longer stop the program.** With a coordinate such as `1.E200` in a spline edge, `Part::bounds`, `face_bounds` and recognition panicked, and the whole program with them, the `quiddity` command too. Other such files gave a box out to 1e308 mm, without a warning.
+  - **Now:** a coordinate, radius, other length of a conic or offset beyond 1e30 mm can't be used (the observable universe is 9e29 mm across). It is counted in mm, so 1E30 is beyond it in a file in inches or metres. Nor can a spline weight above 1e30 or below 1e-30.
+  - **What you get:** the edge or face with such a number is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, `quiddity FILE` prints a warning, and the rest of the part keeps its box. Where nothing can stand in, at a vertex or on a closed edge, the file is refused with an error that names the edge (for a ball's own vertex, the face).
+  - A number such as `1.E400`, which no program can hold, is refused with its line and column, as before.
+  - `Part::transformed` and the placed readers refuse a move by more than 1e30 mm.
+  - **A line trimmed out to such a number is read as the line itself,** as a whole edge or as the line a surface is swept from. Some systems write a `TRIMMED_CURVE` from 0 to 1E30 or 2E100 for a line without an end; the edge's vertices and the face's edges say where it ends. This starts at 5e29 mm. Where such a trim ran to both sides or lay under a surface, the part often had no mass before, or a face without a mesh; now it is read as with a plain line.
+  - Nothing else changes for files without such numbers.
+  - **Not covered:** wrong numbers of a size that can be calculated with, such as 1e15 mm, are taken as they stand. Such a file can take minutes. And a composite curve with such a far trimmed line in it is unresolved now, with a warning; some of these were read before.
+
 - **A recess whose wall a round hole cuts is read as one without the hole (For #714).** The hole leaves two strips of the wall, and each was read as a wall of its own. So there were slices instead of the recess, two channels for one slot for example, or nothing at all.
   - **Now:** the strips count as one wall if the hole is all that parts them: both end on the same round cut, the wall opposite covers the gap and the hole doesn't reach it, and nothing stands in between. If one of a wall's gaps can't be closed so, none is. Two pockets with material left between them stay two, and so do two keyways of one bore.
   - **Which recesses:** slots, pockets, channels, blind slots open at one edge (if they run in from it further than they are deep), four-walled and other rings of walls, and openings right through the part (`section_passages`). The floor may have a round. A counterbored or countersunk hole counts as one hole. It also holds for several holes in a wall, holes in both walls at different places, a hole drawn as two half cylinders, and a round bulge that isn't a through-hole.
