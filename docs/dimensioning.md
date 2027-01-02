@@ -284,8 +284,9 @@ Adapted from pzfreo/draftwright `origin/main` **1c830977** (same copyright owner
   one counted rise, including the rise to the top when it matches. Multi-axis plate
   base tops belong to plate thicknesses. Through-step ownership is resolved to a
   fixed point against levels, shoulders, plates and extents: sections that need
-  their own leg grammar own their corner levels and box-ended shoulder sites and
-  are explicitly deferred. A recognised turned profile has no prismatic ladder.
+  their own leg grammar own their corner levels (where both ends of the section
+  are on the solid) and box-ended shoulder sites and are explicitly deferred. A
+  recognised turned profile has no prismatic ladder.
   Plate thickness and independent through-step section requirements are later-slice
   feature owners, not anonymous baseline intervals.
 - `dims/holes.rs::{merge,consolidate}` and `dims/redundancy.rs`: coincident raw spans

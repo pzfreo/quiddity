@@ -34,7 +34,10 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 - **The name of a step's wall no longer depends on the last digits of a size (For #714).** In the dimension plan the place of a wall is matched to its plane. The place was rounded to 0.001 mm first, and if that moved it by more than 0.0001 mm the plane was missed. The wall then took in the faces beside it, as the end of a ramp does. So the same wall could be named by one face in one revision and by three in the next.
   - **What you must do:** if you name step walls by the faces in the plan's input (`steps.shoulders`, `support.faces`), such names can change once. Of our 947 test files five have one that does, of the 882 fixtures one. Against 0.7.7 it is the same six. No dimension and no requirement's id changes there. Other parts can have more of them: of plain walls in made-up parts about three in four were affected. In rare cases a wall that was measured twice, once by its rounded place, is measured once.
-  - **Still wrong, as before:** the name of a step that runs right through the part still depends on its size. At most sizes its height is `step:8`, for example, and where the size is round `plane:8`.
+
+- **A step that runs right through the part no longer changes its name or loses its repeated dimension at round sizes (For #714).** Where the sizes fell on round places, also beside a plate, its height was taken for a plain plane. That gave it another name, and a staircase cut from below lost its repeated dimension, such as 4 x 10 mm.
+  - **What you see differently:** at such sizes `plane:8` becomes `step:8` in the requirement's id, and a wall beside it `shoulder:...` instead of `plane:...`. None of our 947 test files and 882 fixtures changes.
+  - **Still wrong, as before:** where two heights are exactly 0.5 mm apart, the name can still depend on the size.
 
 - **haecceity: `common_volume` gives 0 for solids that touch where rounds run out (For #954).** Where a round wall runs out beside a flat one, such as a tube cut to fit a bar with rounded edges, no proof was found that the two share nothing, and there was no answer. Now such places are looked at point by point.
   - **How exact:** as before, such a 0 can hide a layer of at most 2e-6 mm. Beside rounds that run out it can hide as much again as beside edges: 1e-8 of the smaller solid, and never more than 1e-3 mm³.
