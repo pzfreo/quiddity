@@ -6,6 +6,12 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **haecceity: a mesh is closed in more cases (For #983).** Where a triangle came out facing against the surface, `Part::mesh` left it out, and that left a hole with three open sides, even with every face meshed. It happened round the pole of a ball or cone written as a spline, and with long thin triangles in flat and spline faces.
+  - **Now** such a triangle inside a face shares its corners out with its neighbour instead. Only where both new triangles face the surface's way, keep to the chordal deflection asked for, and lie on no side that is there already.
+  - **How much:** of our 1,780 readable test files, meshed to a thousandth of the part's diagonal, 51 had a hole from such a triangle, now 36. Three times finer it is 44 and 36, ten times coarser 52 and 40, fifty times coarser 52 and 32. At none of the four has a file more open sides or more refused faces than before. All other meshes are the same to the last bit.
+  - **A mesh can still have a hole.** Not cured are such triangles on a face's boundary, groups of them where the neighbour is folded as well, and those where the swap would fold again or leave the deflection. To know, pass the whole result of `Part::mesh` to `mesh::open_edges`: the mesh is closed if every face is meshed and the counts are all zero. `FaceMesh::folded_dropped` counts the triangles left out. Both are in the documentation of `Part::mesh` now.
+  - A face that was refused because too much of it came out folded is given now only if it is closed, and refused as before if folds are left.
+
 - **haecceity: numbers of absurd size in a STEP file no longer stop the program.** With a coordinate such as `1.E200` in a spline edge, `Part::bounds`, `face_bounds` and recognition panicked, and the whole program with them, the `quiddity` command too. Other such files gave a box out to 1e308 mm, without a warning.
   - **Now:** a coordinate, radius, other length of a conic or offset beyond 1e30 mm can't be used (the observable universe is 9e29 mm across). It is counted in mm, so 1E30 is beyond it in a file in inches or metres. Nor can a spline weight above 1e30 or below 1e-30.
   - **What you get:** the edge or face with such a number is unresolved, as with other geometry that can't be read: `unresolved_edges()` and `unresolved_faces()` list it, `quiddity FILE` prints a warning, and the rest of the part keeps its box. Where nothing can stand in, at a vertex or on a closed edge, the file is refused with an error that names the edge (for a ball's own vertex, the face).
