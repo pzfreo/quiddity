@@ -452,8 +452,7 @@ pub(super) fn recognise(
             let run = ['x', 'y', 'z'].iter().position(|&a| a == s.axis)?;
             let across: Vec<_> = (0..3).filter(|&k| k != run).collect();
             let section = s.section.map(|p| {
-                let mut at = *s.at.raw();
-                let p = p.raw();
+                let mut at = *s.at;
                 at[across[0]] = p[0];
                 at[across[1]] = p[1];
                 at
