@@ -30,6 +30,11 @@ in [docs/alpha1.md](docs/alpha1.md).
   - **What you must do:** if you name step walls by the faces in the plan's input (`steps.shoulders`, `support.faces`), such names can change once. Of our 947 test files five have one that does, of the 882 fixtures one. Against 0.7.7 it is the same six. No dimension and no requirement's id changes there. Other parts can have more of them: of plain walls in made-up parts about three in four were affected. In rare cases a wall that was measured twice, once by its rounded place, is measured once.
   - **Still wrong, as before:** the name of a step that runs right through the part still depends on its size. At most sizes its height is `step:8`, for example, and where the size is round `plane:8`.
 
+- **haecceity: PMI notes with Western European letters can now be written.** Anyone writing notes in German, French, Spanish, Portuguese, Italian, Dutch, Nordic languages or Icelandic gains this. Before, any note with a letter beyond ASCII and `é è á à` (such as `ä`, `ö`, `ü` or `ß`) made the whole write fail with an internal error.
+  - **Drawn now:** every Latin-1 letter from `À` to `ÿ` (`À–Å`, `Æ`, `Ç`, `È–Ï`, `Ð`, `Ñ`, `Ò–Ö`, `Ù–Ý`, `Þ`, `ß`, `à–å`, `æ`, `ç`, `è–ï`, `ð`, `ñ`, `ò–ö`, `ù–ý`, `þ`, `ÿ`) plus `÷`; `Ø`, `ø` and `×` stay as they were. Each composed letter keeps its base Hershey strokes with a mark placed for its height.
+  - **Stored as typed:** the written STEP text keeps the authored characters, never substituting or spelling them out.
+  - **Still refused:** letters outside Latin-1 (such as `Œ`, `œ`, `Ÿ`, `ő` or other scripts) are still not drawn. Instead of an internal error, the writer now returns `WriteError::Refused` naming the part, item, letter and note text (for example, `the letter "ő" in the note "Gewinde prüfen, erős" can't be drawn`).
+
 ## 0.7.8-rc.1 (2027-01-01)
 
 **A release candidate, for users of 0.7.7 to try.** More notches, steps and touching parts are read right, and several wrong answers are gone that came without a warning. What is still wrong is listed below; the worst of it is not new.

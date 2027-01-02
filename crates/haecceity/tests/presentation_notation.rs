@@ -563,6 +563,125 @@ fn editable_note_accents_and_micrometre_units_are_drawn() {
 }
 
 #[test]
+fn latin1_letters_have_real_bounded_distinct_glyphs() {
+    let letters: Vec<char> = ('\u{00C0}'..='\u{00FF}')
+        .filter(|&c| !matches!(c, '×' | '÷'))
+        .collect();
+    let all_text: String = letters.iter().collect();
+    assert!(presentation::font().text(&all_text, 3.).missing.is_empty());
+    assert!(presentation::font().supports('÷'));
+
+    let diameter = presentation::text::glyph('⌀').unwrap();
+    assert_eq!(presentation::text::glyph('Ø').unwrap(), diameter);
+    assert_eq!(presentation::text::glyph('ø').unwrap(), diameter);
+
+    let bases = [
+        ('À', 'A'),
+        ('Á', 'A'),
+        ('Â', 'A'),
+        ('Ã', 'A'),
+        ('Ä', 'A'),
+        ('Å', 'A'),
+        ('Ç', 'C'),
+        ('È', 'E'),
+        ('É', 'E'),
+        ('Ê', 'E'),
+        ('Ë', 'E'),
+        ('Ì', 'I'),
+        ('Í', 'I'),
+        ('Î', 'I'),
+        ('Ï', 'I'),
+        ('Ð', 'D'),
+        ('Ñ', 'N'),
+        ('Ò', 'O'),
+        ('Ó', 'O'),
+        ('Ô', 'O'),
+        ('Õ', 'O'),
+        ('Ö', 'O'),
+        ('Ù', 'U'),
+        ('Ú', 'U'),
+        ('Û', 'U'),
+        ('Ü', 'U'),
+        ('Ý', 'Y'),
+        ('Þ', 'P'),
+        ('à', 'a'),
+        ('á', 'a'),
+        ('â', 'a'),
+        ('ã', 'a'),
+        ('ä', 'a'),
+        ('å', 'a'),
+        ('ç', 'c'),
+        ('è', 'e'),
+        ('é', 'e'),
+        ('ê', 'e'),
+        ('ë', 'e'),
+        ('ì', 'i'),
+        ('í', 'i'),
+        ('î', 'i'),
+        ('ï', 'i'),
+        ('ð', 'o'),
+        ('ñ', 'n'),
+        ('ò', 'o'),
+        ('ó', 'o'),
+        ('ô', 'o'),
+        ('õ', 'o'),
+        ('ö', 'o'),
+        ('ù', 'u'),
+        ('ú', 'u'),
+        ('û', 'u'),
+        ('ü', 'u'),
+        ('ý', 'y'),
+        ('þ', 'p'),
+        ('ÿ', 'y'),
+    ];
+    for (c, base) in bases {
+        let (adv, ink) = presentation::text::glyph(c).unwrap();
+        let (base_adv, base_ink) = presentation::text::glyph(base).unwrap();
+        assert_eq!(adv, base_adv, "{c} advance must match {base}");
+        assert_ne!(ink, base_ink, "{c} ink must differ from {base}");
+    }
+    let i_dot = &presentation::text::glyph('i').unwrap().1[0];
+    for c in ['ì', 'í', 'î', 'ï'] {
+        let (_, ink) = presentation::text::glyph(c).unwrap();
+        assert!(
+            !ink.iter().any(|s| s == i_dot),
+            "{c} must omit the dot of i"
+        );
+    }
+
+    let mut distinct: Vec<(char, Vec<Vec<[f64; 2]>>)> = Vec::new();
+    for c in letters {
+        assert!(presentation::font().supports(c), "missing {c}");
+        let (adv, ink) = presentation::text::glyph(c).unwrap();
+        assert!(adv > 0., "{c}");
+        assert!(ink.iter().any(|s| s.len() > 1), "empty glyph {c}");
+        for p in ink.iter().flatten() {
+            assert!(
+                p[1] >= -8. && p[1] <= 29.,
+                "{c} point out of [-8, 29]: {p:?}"
+            );
+        }
+        if !matches!(c, 'Ø' | 'ø') {
+            assert_ne!(ink, diameter.1, "{c} must not reuse diameter ink");
+            for (other, other_ink) in &distinct {
+                assert_ne!(&ink, other_ink, "{c} and {other} share ink");
+            }
+            for ascii in ('A'..='Z').chain('a'..='z') {
+                assert_ne!(
+                    ink,
+                    presentation::text::glyph(ascii).unwrap().1,
+                    "{c} duplicates {ascii}"
+                );
+            }
+            distinct.push((c, ink));
+        }
+    }
+    for unsupported in ['Œ', 'œ', 'Ÿ', 'ő'] {
+        assert!(!presentation::font().supports(unsupported), "{unsupported}");
+    }
+}
+
+#[test]
 fn multiline_general_notes_keep_their_lines_and_clear_neighboring_rows() {
     use presentation::notes::{self, Row, Source};
     let rows = [
