@@ -880,7 +880,7 @@
     "tests/fixtures/raised_rims/pocket.step.gz": "0a4fec09c8b1732d394b5fceca068c1ab31b7b2f336b127cb3a09ce7dce0cc55",
     "tests/fixtures/raised_rims/tube.step.gz": "3f8bfb52814aece736058cac124e999b0f84d7bbf1b99851484d6c29f6c72a0f",
     "tests/fixtures/recognition011_oriented.json.gz": "8e35a9e6375b3e718ede46a79aa6e8a414833ea2533561f6a2c05472c0f9d576",
-    "tests/fixtures/reconcile_scenarios.json": "09b0a84ab20b84491e0073b6ad4bab53a973692b5fa3da26d217ad3f2f619993",
+    "tests/fixtures/reconcile_scenarios.json": "9a46c1c58b690bff2f9138789ffe587cec44550a86aafa2390810353335d8ced",
     "tests/fixtures/references/correspondence.json": "2566bcbe708fefa8f1ec628dfa204f83ea8c68221df502d3d94630f962dcabb9",
     "tests/fixtures/references/ctc01-main-fingerprints.json.gz": "7c38164f7461478fff58124040f72534bd2bfd9b5694e44fb9fbf8a91c73a278",
     "tests/fixtures/references/cylindrical_proof_motion.json": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
@@ -1075,5 +1075,5 @@
     "planner_parity.json.gz": "891c9990eb7343a298b2d77e762c2f389d2a30e19ae4374e9361f8b25d62c2a6",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "1cd7fe8eb9e7db11a1045fc78c7ea23f1a5b9c57"
+  "source_commit": "136b78abaad6f49b3b2589169a77da31d7d71642"
 }
