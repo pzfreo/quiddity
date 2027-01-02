@@ -188,7 +188,12 @@ fn ftc08_floor_fillet_pocket_replaces_only_its_slot_and_floor_rounds() {
             })
             .collect()
     };
-    let expected_slots = BTreeSet::from([vec![117, 121], vec![152, 154], vec![220, 224]]);
+    // A hole cuts one wall of the [152, 154] slot, so the strips join its walls (#714).
+    let expected_slots = BTreeSet::from([
+        vec![117, 121],
+        vec![151, 152, 153, 154, 155],
+        vec![220, 224],
+    ]);
     // The 91 surviving groups from the independent face audit: 85 singleton
     // rounds and six paired patches, retaining their original grouping.
     let singleton_fillets = [

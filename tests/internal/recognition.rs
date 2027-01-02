@@ -997,6 +997,9 @@ fn rejected_candidates_are_absent_from_recognition_and_the_document() {
         // the corpus floor treatments currently enter as fillets, not blend chains.
         "blend.chain_superseded_by_pocket",
         "bore.hole_superseded_by_double_d_bore",
+        // No corpus part reaches this rule; only the synthetic scenario and
+        // `cut_wall_tests` exercise it.
+        "recess.pocket_superseded_by_cut_pocket",
         "recess.pocket_superseded_by_edge_open_circular_pocket",
         "recess.pocket_superseded_by_prismatic",
         "recess.slot_superseded_by_prismatic",

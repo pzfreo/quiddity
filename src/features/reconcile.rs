@@ -92,7 +92,6 @@ reasons! {
         Rejected, Pockets, Passages;
     PocketSupersededByPrismatic = "recess.pocket_superseded_by_prismatic":
         Rejected, Pockets, PrismaticPockets;
-    PocketSupersededByCutPocket = "recess.pocket_superseded_by_cut_pocket": Rejected, Pockets, Pockets;
     SlotSupersededByPocket = "recess.slot_superseded_by_pocket": Rejected, Slots, Pockets;
     SlotSupersededByPrismatic = "recess.slot_superseded_by_prismatic":
         Rejected, Slots, PrismaticPockets;
@@ -123,6 +122,9 @@ reasons! {
         Accepted, TurnedSteps, Grooves;
     GrooveTurnedStepCompatible = "turned.groove_step_compatible":
         Accepted, Grooves, TurnedSteps;
+    // New reasons go last because the order is public.
+    PocketSupersededByCutPocket = "recess.pocket_superseded_by_cut_pocket":
+        Rejected, Pockets, Pockets;
 }
 
 /// The physical families a rule reads (`FamilyId`), with their published values.
