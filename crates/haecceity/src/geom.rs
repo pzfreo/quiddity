@@ -40,6 +40,22 @@ pub fn dist(a: V3, b: V3) -> f64 {
     norm(sub(a, b))
 }
 
+/// The largest coordinate or radius taken from a file, in mm, and the largest spline weight. No
+/// real part comes near it (the observable universe is 9e29 mm across). Below it the products and
+/// powers that measurements are made of stay far from overflow; beyond it they become infinite,
+/// and then NaN.
+pub(crate) const LARGEST: f64 = 1e30;
+
+/// Whether a length can be calculated with: see [`LARGEST`]. NaN can't.
+pub(crate) fn usable(x: f64) -> bool {
+    x.abs() <= LARGEST
+}
+
+/// [`usable`] for each coordinate of a point.
+pub(crate) fn usable_point(p: &V3) -> bool {
+    p.iter().all(|&x| usable(x))
+}
+
 /// An axis-aligned box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 // Callers build it with a struct literal; a new field is a breaking change.
@@ -252,6 +268,18 @@ impl Surface {
         }
         result
     }
+
+    /// Whether its radii can be calculated with ([`usable`]; its points are checked when read).
+    pub(crate) fn usable(&self) -> bool {
+        match *self {
+            Self::Cylinder { radius, .. }
+            | Self::Cone { radius, .. }
+            | Self::Sphere { radius, .. } => usable(radius),
+            Self::Torus { major, minor, .. } => usable(major) && usable(minor),
+            _ => true,
+        }
+    }
+
     /// Scale a STEP pcurve's coordinates to this surface's parameters.
     pub(crate) fn file_parameter_scales(&self, (length, angle): (f64, f64)) -> Option<(f64, f64)> {
         Some(match self {

@@ -258,6 +258,50 @@ fn subtypes_and_rule_labels() {
     );
 }
 
+/// `is_a` walks the table; the supertypes written out in full must give the same answers.
+#[test]
+fn is_a_agrees_with_the_supertypes_of_every_entity() {
+    for ed in [TARGET, &AP242_ED1, &AP242_ED4] {
+        for e in ed.entities {
+            let mut family = BTreeSet::from([e.name]);
+            let mut todo = vec![e];
+            while let Some(e) = todo.pop() {
+                for s in e.supertypes.iter().filter_map(|s| ed.entity(s)) {
+                    if family.insert(s.name) {
+                        todo.push(s);
+                    }
+                }
+            }
+            let found: BTreeSet<&str> = ed
+                .entities
+                .iter()
+                .map(|a| a.name)
+                .filter(|a| ed.is_a(e.name, a))
+                .collect();
+            assert_eq!(found, family, "{}", e.name);
+        }
+    }
+}
+
+/// Records of one type share what the schema says of the type: each still gets every violation.
+#[test]
+fn repeated_bad_records_are_each_reported() {
+    let parts = "(DATUM('',$,#7,.F.,'B')DATUM_FEATURE()SHAPE_ASPECT('',$,#7,.T.))";
+    let d = doc(&format!(
+        "#20={parts};\n#21={parts};\n#22=SHAPE_ASPECT('',$);\n#23=SHAPE_ASPECT('',$);\n"
+    ));
+    let of = |id| {
+        express::validate_document(&d)
+            .into_iter()
+            .filter(|v| v.id == id)
+            .map(|v| (v.entity, v.kind, v.attribute, v.detail))
+            .collect::<Vec<_>>()
+    };
+    assert!(!of(20).is_empty() && !of(22).is_empty());
+    assert_eq!(of(20), of(21));
+    assert_eq!(of(22), of(23));
+}
+
 /// The PMI practice's instances (§6.4 'multiple elements', §6.5.1 datum and datum feature,
 /// §6.9.1 position tolerance, §5.2.5 limits and fits), referencing a consistent product, shape
 /// and context: the practice's examples elide or reuse their referenced ids.

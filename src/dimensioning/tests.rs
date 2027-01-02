@@ -2741,6 +2741,37 @@ fn ramp_shoulder_stations_have_their_own_physical_faces() {
                 && r.covers.contains(&"plane:15".to_string()))
     );
 }
+
+#[test]
+fn a_shoulder_has_its_wall_s_faces_at_every_size() {
+    let dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/divided_risers");
+    let x_shoulders = |part: &crate::Part| -> Vec<Vec<usize>> {
+        let i = Input::from_recognition(part, vec![], Policy::default()).unwrap();
+        i.steps
+            .shoulders
+            .into_iter()
+            .filter(|p| p.axis == 0)
+            .map(|p| p.support.faces)
+            .collect()
+    };
+    let two_steps = crate::read_step_file(&dir.join("two_steps.step.gz")).unwrap();
+    assert_eq!(x_shoulders(&two_steps), vec![vec![9], vec![7]]);
+
+    let mut text = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::GzDecoder::new(
+            std::fs::File::open(dir.join("wall_across.step.gz")).unwrap(),
+        ),
+        &mut text,
+    )
+    .unwrap();
+    for h in 40..=100 {
+        let scaled = text.replace(",60.));", &format!(",{h}.));"));
+        let part = crate::read_step(scaled.as_bytes()).unwrap();
+        assert_eq!(x_shoulders(&part), vec![vec![7, 8]], "h = {h}");
+    }
+}
 #[cfg(feature = "presentation")]
 #[test]
 fn located_reads_where_the_files_pmi_locates_holes() {

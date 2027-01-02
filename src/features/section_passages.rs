@@ -22,6 +22,7 @@ use super::Context;
 use super::entry_treatments::{material_at_most, prove_entry_treatments};
 use super::evidence::common_valid_solid;
 use super::graph::{face_vertices, is_planar, normal};
+use super::regions::{Strip, covers_gap, cut_gap};
 use super::sections::{
     BodyRef, BodyRefIssuer, LocalFrame, PlanarSection, SectionEnds, SectionError,
     SectionOccurrence, V2, validate_occurrence,
@@ -29,7 +30,7 @@ use super::sections::{
 use super::support_patches::ruled_prism;
 use super::wire_seed::wire_seed;
 use crate::kernel::brep::{Arc, Part};
-use crate::kernel::geom::{Curve, V3};
+use crate::kernel::geom::{Curve, Surface, V3, add, cross, norm, scale, sub};
 use crate::kernel::py;
 
 const DIRECTION_TOL: f64 = 2e-8;
@@ -913,6 +914,127 @@ fn enclosure_proposals(
     Ok(proposals)
 }
 
+/// A round cut, and the planar faces beside it: an axis point, the axis, the radius.
+pub(crate) struct RoundCut {
+    at: V3,
+    axis: V3,
+    radius: f64,
+    beside: BTreeSet<usize>,
+}
+
+/// The part's hollow cylinders with planar faces beside them, the faces of one cylinder as one.
+pub(crate) fn round_cuts(part: &Part) -> Vec<RoundCut> {
+    let mut out: Vec<RoundCut> = Vec::new();
+    for (face, f) in part.faces.iter().enumerate() {
+        let Surface::Cylinder { frame, radius } = &f.surface else {
+            continue;
+        };
+        if part.frame_points_outward(face) == Some(true) {
+            continue;
+        }
+        let beside = (part.neighbours(face).into_iter()).filter(|&n| is_planar(part, n));
+        let one = |c: &&mut RoundCut| {
+            let off = sub(frame.origin, c.at);
+            parallel(c.axis, frame.z)
+                && (c.radius - radius).abs() <= INTERVAL_TOL
+                && norm(cross(off, c.axis)) <= INTERVAL_TOL
+        };
+        match out.iter_mut().find(one) {
+            Some(c) => c.beside.extend(beside),
+            None => out.push(RoundCut {
+                at: frame.origin,
+                axis: frame.z,
+                radius: *radius,
+                beside: beside.collect(),
+            }),
+        }
+    }
+    out.retain(|c| c.beside.len() > 1);
+    out
+}
+
+/// The pairs of faces along *run* that are strips of one wall, parted only by a round cut ([`cut_gap`]),
+/// with a wall of their solid across the gap; each with the line where the gap's middle lies, as
+/// [`pair_line`] gives a junction. That nothing stands in the gap is for the ring's own probe.
+pub(crate) fn cut_walls(
+    part: &Part,
+    cuts: &[RoundCut],
+    frame: &LocalFrame,
+) -> Vec<((usize, usize), [f64; 4])> {
+    let mut out = Vec::new();
+    for cut in cuts.iter().filter(|c| parallel(c.axis, frame.run)) {
+        let faces: Vec<usize> = cut.beside.iter().copied().collect();
+        for (i, &a) in faces.iter().enumerate() {
+            let Some(facing) = normal(part, a) else {
+                continue;
+            };
+            if dot(facing, frame.run).abs() > DIRECTION_TOL {
+                continue;
+            }
+            let across = cross(facing, frame.run);
+            let strip = |f: usize| {
+                let extent = |d: V3| {
+                    let places = face_vertices(part, f).into_iter().map(|p| dot(p, d));
+                    places.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| {
+                        (lo.min(x), hi.max(x))
+                    })
+                };
+                Strip {
+                    plane: extent(facing).0,
+                    across: extent(across),
+                    along: extent(frame.run),
+                }
+            };
+            let first = strip(a);
+            for &b in &faces[i + 1..] {
+                if normal(part, b).is_none_or(|n| dot(n, facing) < 1.0 - DIRECTION_TOL) {
+                    continue;
+                }
+                let place = [dot(cut.at, facing), dot(cut.at, across)];
+                let Some(gap) = cut_gap(&first, &strip(b), place, cut.radius) else {
+                    continue;
+                };
+                let Some(solid) = part.faces[a].solid else {
+                    continue;
+                };
+                let opposite = part.solids[solid].faces.iter().any(|&w| {
+                    is_planar(part, w)
+                        && !cut.beside.contains(&w)
+                        && normal(part, w).is_some_and(|n| dot(n, facing) < DIRECTION_TOL - 1.0)
+                        && {
+                            let w = strip(w);
+                            w.plane > first.plane + COORD_FLOOR && covers_gap(&w, &first, gap)
+                        }
+                });
+                if opposite {
+                    let middle = add(
+                        scale(facing, first.plane),
+                        scale(across, (gap.0 + gap.1) / 2.0),
+                    );
+                    let line = [
+                        dot(middle, frame.u),
+                        dot(middle, frame.v),
+                        first.along.0,
+                        first.along.1,
+                    ];
+                    out.push(((a.min(b), a.max(b)), line));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a wall of a ring over a cut is only a piece of its wall: another piece goes on from it in its
+/// plane, outside the ring.
+pub(crate) fn goes_on(part: &Part, ring: &BTreeSet<usize>) -> bool {
+    ring.iter().any(|&wall| {
+        (part.neighbours(wall).into_iter()).any(|n| {
+            !ring.contains(&n) && is_planar(part, n) && part.arc(wall, n) == Some(Arc::Smooth)
+        })
+    })
+}
+
 /// The components of *items* under the symmetric relation *adjacency*, each sorted, by their
 /// least member, so both orders are deterministic.
 pub(crate) fn components(
@@ -981,6 +1103,7 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
     let mut keys: Vec<usize> = (0..direction_pairs.len()).collect();
     keys.sort_by(|&a, &b| py::tuple_order(&direction_pairs[a].0, &direction_pairs[b].0));
 
+    let cuts = round_cuts(part);
     let mut proposals: Vec<SectionRingProposal> = Vec::new();
     let mut seen: BTreeSet<Vec<usize>> = BTreeSet::new();
     for key in keys {
@@ -997,7 +1120,7 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
             tests::PARALLEL_TESTS.set(tests::PARALLEL_TESTS.get() + 1);
             candidates.extend(parallel(v, base.run).then_some((l, r)));
         }
-        let walls: BTreeSet<usize> = candidates
+        let mut walls: BTreeSet<usize> = candidates
             .iter()
             .flat_map(|&(l, r)| [l, r])
             .filter(|&n| normal(part, n).is_some_and(|m| dot(m, base.run).abs() <= DIRECTION_TOL))
@@ -1021,6 +1144,18 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
             adjacency.entry(left).or_default().insert(right);
             adjacency.entry(right).or_default().insert(left);
         }
+        // A wall that a round cut parts closes its ring over the gap. A strip that meets a wall on
+        // both sides is in a ring of its own.
+        let mut parted: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for (key, line) in cut_walls(part, &cuts, &base) {
+            let open = |n: usize| adjacency.get(&n).is_none_or(|a| a.len() < 2);
+            if open(key.0) && open(key.1) && parted.insert(key) {
+                walls.extend([key.0, key.1]);
+                pair_lines.insert(key, line);
+                adjacency.entry(key.0).or_default().insert(key.1);
+                adjacency.entry(key.1).or_default().insert(key.0);
+            }
+        }
         for component in components(&walls, &adjacency) {
             if component.len() < 3
                 || component.iter().any(|n| {
@@ -1038,13 +1173,21 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
             let Some(solid) = common_valid_solid(part, &component) else {
                 continue;
             };
+            let members: BTreeSet<usize> = component.iter().copied().collect();
+            let over_a_cut =
+                (parted.iter()).any(|(a, b)| members.contains(a) && members.contains(b));
+            if over_a_cut && goes_on(part, &members) {
+                continue;
+            }
             let order = ordered_cycle(&component, &adjacency, &pair_lines)?;
-            let lines: Vec<[f64; 4]> = (0..order.len())
-                .map(|i| {
+            // The corners, each with the wall before it: where a cut parts a wall is none.
+            let (sides, lines): (Vec<usize>, Vec<[f64; 4]>) = (0..order.len())
+                .filter_map(|i| {
                     let (a, b) = (order[i], order[(i + 1) % order.len()]);
-                    pair_lines[&(a.min(b), a.max(b))]
+                    let key = (a.min(b), a.max(b));
+                    (!parted.contains(&key)).then(|| (a, pair_lines[&key]))
                 })
-                .collect();
+                .unzip();
             let Some(spans) = order
                 .iter()
                 .map(|&n| face_interval(part, n, base.run))
@@ -1065,7 +1208,7 @@ pub fn section_ring_proposals(ctx: &Context<'_>) -> Result<Vec<SectionRingPropos
             else {
                 continue;
             };
-            if !walls_face_inward(part, &order, &lines, &base) {
+            if !walls_face_inward(part, &sides, &lines, &base) {
                 continue;
             }
             if !observed_planar_ring_ends(part, &order, base.run, (low, high), solid) {
@@ -1112,6 +1255,29 @@ mod tests {
     thread_local! {
         pub(super) static PARALLEL_TESTS: Cell<usize> = const { Cell::new(0) };
         pub(super) static INTERVAL_DOTS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// #714: the ring of a 2 x 7 opening closes over the gap that a hole cuts into a long wall.
+    #[test]
+    fn a_passage_keeps_its_ring_where_a_hole_cuts_a_wall() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/cut_walls/through_slot.step.gz");
+        let part = crate::read_step_file(&path).unwrap();
+        let found = section_ring_proposals(&Context::new(&part)).unwrap();
+        let [ring] = &found[..] else {
+            panic!("{} rings", found.len());
+        };
+        assert_eq!(ring.nodes.len(), 5);
+        let corners = ring.occurrence.section().boundary();
+        assert!(
+            corners.len() == 4
+                && corners.iter().all(|c| {
+                    let mut at = c.point.map(f64::abs);
+                    at.sort_by(f64::total_cmp);
+                    (at[0] - 1.).abs() < 1e-9 && (at[1] - 3.5).abs() < 1e-9
+                }),
+            "{corners:?}"
+        );
     }
 
     #[test]
