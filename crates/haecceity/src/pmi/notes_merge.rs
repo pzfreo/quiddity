@@ -502,11 +502,14 @@ fn place(block: &Block, lines: &[String]) -> Result<Vec<Vec<[f64; 3]>>, String> 
     let [o, x, y, n] = frame;
     let l = text_layout(&block.ink, frame).ok_or("no text ink")?;
     let text = lines.join("\n");
-    if let Some(c) = text
-        .chars()
-        .find(|&c| !crate::presentation::font().supports(c))
-    {
-        return Err(format!("no glyph for {c:?}"));
+    if let Some((line, c)) = lines.iter().find_map(|line| {
+        line.chars()
+            .find(|&c| !crate::presentation::font().supports(c))
+            .map(|c| (line, c))
+    }) {
+        return Err(format!(
+            "the letter \"{c}\" in the note \"{line}\" can't be drawn"
+        ));
     }
     let laid = crate::presentation::font().text(&text, l.height);
     let (left, top) = (l.left, l.bottom - l.gap);

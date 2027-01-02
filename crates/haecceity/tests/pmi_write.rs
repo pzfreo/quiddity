@@ -11146,3 +11146,81 @@ fn replace_keeps_one_notes_callout_the_source_block() {
     assert_eq!(w2.text(1238), w.text(1238));
     assert_eq!(w2.doc.ids().count(), w.doc.ids().count());
 }
+
+#[test]
+fn latin1_note_roundtrips_character_for_character() {
+    let text: String = ('\u{00C0}'..='\u{00FF}')
+        .filter(|&c| !matches!(c, '×' | '÷'))
+        .collect();
+    let mut p = PartPmi::default();
+    p.notes = vec![Note::new("general note".into(), text.clone())];
+    let w = written(&spool(), &p);
+    assert_eq!(
+        w.read.parts[0].attributes[0].items[0].1,
+        AttributeValue::Text(text)
+    );
+}
+
+#[cfg(feature = "presentation")]
+#[test]
+fn unsupported_letter_in_note_is_refused_with_letter_and_text() {
+    let text = "Gewinde prüfen, erős";
+    let mut p = PartPmi::default();
+    p.notes = vec![Note::new("general note".into(), text.into())];
+    let Err(err) = write(&spool(), &[(PartId(0), p)], Mode::Replace) else {
+        panic!("a note with an unsupported letter must be refused");
+    };
+    let WriteError::Refused(refusals) = err else {
+        panic!("expected WriteError::Refused, got {err:?}");
+    };
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].part, PartId(0));
+    assert_eq!(refusals[0].item, ItemRef::Note(0));
+    assert!(refusals[0].why.contains('ő'), "{}", refusals[0].why);
+    assert!(refusals[0].why.contains(text), "{}", refusals[0].why);
+}
+
+#[cfg(feature = "presentation")]
+#[test]
+fn unsupported_letters_across_two_parts_are_all_refused_in_order() {
+    let f = fixture("ap242/assembly/assembly.step");
+    assert_eq!(f.parts.len(), 2);
+    let (t0, t1) = ("Erster Teil, erős", "Zweiter Teil, űr");
+    let mut p0 = PartPmi::default();
+    p0.notes = vec![Note::new("general note".into(), t0.into())];
+    let mut p1 = PartPmi::default();
+    p1.notes = vec![Note::new("general note".into(), t1.into())];
+    let Err(err) = write(&f, &[(PartId(1), p1), (PartId(0), p0)], Mode::Replace) else {
+        panic!("notes with unsupported letters on both parts must be refused");
+    };
+    let WriteError::Refused(refusals) = err else {
+        panic!("expected WriteError::Refused, got {err:?}");
+    };
+    assert_eq!(refusals.len(), 2);
+    assert_eq!(refusals[0].part, PartId(0));
+    assert_eq!(refusals[0].item, ItemRef::Note(0));
+    assert!(refusals[0].why.contains('ő'), "{}", refusals[0].why);
+    assert!(refusals[0].why.contains(t0), "{}", refusals[0].why);
+    assert_eq!(refusals[1].part, PartId(1));
+    assert_eq!(refusals[1].item, ItemRef::Note(0));
+    assert!(refusals[1].why.contains('ű'), "{}", refusals[1].why);
+    assert!(refusals[1].why.contains(t1), "{}", refusals[1].why);
+}
+
+#[cfg(feature = "presentation")]
+#[test]
+fn unsupported_letter_in_shared_feature_datum_names_that_datum() {
+    let mut p = PartPmi::default();
+    p.features = vec![faces(&[0])];
+    p.datums = vec![datum("A", 0), datum("Ő", 0)];
+    let Err(err) = write(&spool(), &[(PartId(0), p)], Mode::Replace) else {
+        panic!("a datum with an unsupported letter must be refused");
+    };
+    let WriteError::Refused(refusals) = err else {
+        panic!("expected WriteError::Refused, got {err:?}");
+    };
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].part, PartId(0));
+    assert_eq!(refusals[0].item, ItemRef::Datum(1));
+    assert!(refusals[0].why.contains('Ő'), "{}", refusals[0].why);
+}

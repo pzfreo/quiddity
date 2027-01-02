@@ -40,8 +40,8 @@
 //! `placed_datum_target_feature.WR3`; other invalid tolerance tables or inconsistent decimal
 //! defaults; hole definitions; groups of unstated kind;
 //! unspecified/unsupported affected planes; invalid
-//! thread/knurl parameter sets; density units without scale or dimensions M L^-3; and
-//! values that are not Part 21 REALs.
+//! thread/knurl parameter sets; density units without scale or dimensions M L^-3;
+//! values that are not Part 21 REALs; and drawn text with a letter the font cannot draw.
 //!
 //! Tolerance relations (§6.9.9), tables (§4.1), density (material practice §4.2), relationship
 //! targets (edition 4 SELECT, shared feature endpoints) and explicitly typed affected planes
@@ -886,6 +886,47 @@ fn write_inner(
 }
 
 #[allow(
+    clippy::expect_used,
+    reason = "the standard form is made from this input: each of its migrated or \
+              normalized items has its original"
+)]
+fn input_item(original: &PartPmi, item: ItemRef) -> ItemRef {
+    match item {
+        ItemRef::General(i) => ItemRef::General(
+            original
+                .general
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| !decimal_carrier(g, original.decimal_places))
+                .nth(i)
+                .expect("normalized general tolerance belongs to input")
+                .0,
+        ),
+        ItemRef::Attribute(i) if i >= original.attributes.len() => ItemRef::Note(
+            original
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| note_texture(n).is_none())
+                .nth(i - original.attributes.len())
+                .expect("migrated attribute belongs to a note")
+                .0,
+        ),
+        ItemRef::SurfaceTexture(i) if i >= original.surface_textures.len() => ItemRef::Note(
+            original
+                .notes
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| note_texture(n).is_some())
+                .nth(i - original.surface_textures.len())
+                .expect("migrated texture belongs to a note")
+                .0,
+        ),
+        item => item,
+    }
+}
+
+#[allow(
     clippy::too_many_arguments,
     reason = "writer inputs plus optional upgrade control"
 )]
@@ -1019,6 +1060,10 @@ fn write_attempt(
     };
 
     // Every refusal of every part, before anything is made.
+    #[cfg(feature = "json-import")]
+    let standard = identifiers.is_none();
+    #[cfg(not(feature = "json-import"))]
+    let standard = true;
     let mut refusals = Vec::new();
     let mut plans = Vec::new();
     for (p, part_pmi) in &order {
@@ -1052,48 +1097,11 @@ fn write_attempt(
             .find(|(id, _)| id == p)
             .ok_or_else(|| WriteError::Internal("a planned part is not in the input".into()))?
             .1;
-        #[allow(
-            clippy::expect_used,
-            reason = "the standard form is made from this input: each of its migrated or \
-                      normalized items has its original"
-        )]
         refusals.extend(plan.refusals.iter().cloned().map(|mut refusal| {
             // Plans use the standard form, but public item indices name the caller's input.
-            refusal.item = match refusal.item {
-                ItemRef::General(i) => ItemRef::General(
-                    original
-                        .general
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, g)| !decimal_carrier(g, original.decimal_places))
-                        .nth(i)
-                        .expect("normalized general tolerance belongs to input")
-                        .0,
-                ),
-                ItemRef::Attribute(i) if i >= original.attributes.len() => ItemRef::Note(
-                    original
-                        .notes
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, n)| note_texture(n).is_none())
-                        .nth(i - original.attributes.len())
-                        .expect("migrated attribute belongs to a note")
-                        .0,
-                ),
-                ItemRef::SurfaceTexture(i) if i >= original.surface_textures.len() => {
-                    ItemRef::Note(
-                        original
-                            .notes
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, n)| note_texture(n).is_some())
-                            .nth(i - original.surface_textures.len())
-                            .expect("migrated texture belongs to a note")
-                            .0,
-                    )
-                }
-                item => item,
-            };
+            if standard {
+                refusal.item = input_item(original, refusal.item);
+            }
             refusal
         }));
         plans.push(plan);
@@ -1429,13 +1437,39 @@ fn write_attempt(
     em.view_edits.extend(cleared);
     em.kept_rewrites.extend(removal_rewrites);
     let mut semantic_replacements = BTreeMap::new();
+    let mut emit_refusals = Vec::new();
     for plan in &plans {
-        plan.emit(
+        if let Err(err) = plan.emit(
             &mut em,
             &mut report,
             presentation_reader.as_ref(),
             &mut semantic_replacements,
-        )?;
+        ) {
+            match err {
+                WriteError::Refused(mut list) => {
+                    if standard {
+                        let original = &pmi
+                            .iter()
+                            .find(|(id, _)| *id == plan.id)
+                            .ok_or_else(|| {
+                                WriteError::Internal("a planned part is not in the input".into())
+                            })?
+                            .1;
+                        for refusal in &mut list {
+                            refusal.item = input_item(original, refusal.item);
+                        }
+                    }
+                    emit_refusals.extend(list);
+                }
+                other if emit_refusals.is_empty() => return Err(other),
+                _ => {}
+            }
+        }
+    }
+    if !emit_refusals.is_empty() {
+        emit_refusals.sort();
+        emit_refusals.dedup();
+        return Err(WriteError::Refused(emit_refusals));
     }
     for from in rebound
         .iter()
@@ -5221,6 +5255,14 @@ impl<'a> PartPlan<'a> {
             let mut graphics = Vec::new();
             // #416: each callout's text box lower-left, for its placeholder.
             let mut anchors: Vec<Option<[f64; 3]>> = Vec::new();
+            let mut missing_glyphs: Vec<Refusal> = Vec::new();
+            let source_item = |s: crate::presentation::notes::Source| match s {
+                crate::presentation::notes::Source::Material => ItemRef::Material,
+                crate::presentation::notes::Source::General(i) => ItemRef::General(i),
+                crate::presentation::notes::Source::Texture(i) => ItemRef::SurfaceTexture(i),
+                crate::presentation::notes::Source::Attribute(i) => ItemRef::Attribute(i),
+                crate::presentation::notes::Source::Note(i) => ItemRef::Note(i),
+            };
             for (index, (ks, kind, name, plane, lines)) in out.graphics.into_iter().enumerate() {
                 // In the layout's order (a notes block's rows note by note, as the preview
                 // has them); several notes may share one written property: once each.
@@ -5237,6 +5279,74 @@ impl<'a> PartPlan<'a> {
                 if !ks.is_empty() && ks.iter().all(|k| self.keeps_graphics(k, symbols)) {
                     continue;
                 }
+                if !lines.is_empty()
+                    && let Some(missing) = name
+                        .chars()
+                        .find(|&c| !crate::presentation::font().supports(c))
+                {
+                    if kind == "note" {
+                        for row in crate::presentation::notes::general_notes(self.pmi) {
+                            if !ks.contains(&Key::Property(row.source)) {
+                                continue;
+                            }
+                            if let Some(c) = row
+                                .text
+                                .chars()
+                                .find(|&c| !crate::presentation::font().supports(c))
+                            {
+                                missing_glyphs.push(Refusal {
+                                    part: self.id,
+                                    item: source_item(row.source),
+                                    why: format!(
+                                        "the letter \"{c}\" in the note \"{}\" can't be drawn",
+                                        row.text
+                                    ),
+                                });
+                            }
+                        }
+                    } else {
+                        for k in &ks {
+                            let item = match *k {
+                                Key::Dimension(i) => ItemRef::Dimension(i),
+                                Key::Tolerance(i) => ItemRef::Tolerance(i),
+                                Key::Thread(i) => ItemRef::Thread(i),
+                                Key::Knurl(i) => ItemRef::Knurl(i),
+                                Key::Target(i) => ItemRef::DatumTarget(i),
+                                Key::Property(s) => source_item(s),
+                                Key::Symbol(i) => {
+                                    if let Some((_, labels, _)) = symbols.get(i) {
+                                        for (d_idx, d) in self.pmi.datums.iter().enumerate() {
+                                            let label = d.label().as_str();
+                                            if !labels.iter().any(|l| l == label) {
+                                                continue;
+                                            }
+                                            if let Some(c) = label
+                                                .chars()
+                                                .find(|&c| !crate::presentation::font().supports(c))
+                                            {
+                                                missing_glyphs.push(Refusal {
+                                                    part: self.id,
+                                                    item: ItemRef::Datum(d_idx),
+                                                    why: format!(
+                                                        "the letter \"{c}\" in the datum \"{label}\" can't be drawn"
+                                                    ),
+                                                });
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
+                            };
+                            missing_glyphs.push(Refusal {
+                                part: self.id,
+                                item,
+                                why: format!(
+                                    "the letter \"{missing}\" in the {kind} \"{name}\" can't be drawn"
+                                ),
+                            });
+                        }
+                    }
+                }
                 graphics.push((rs, kind, name, plane, lines));
                 // #431: with a clear space requested, the text box lower-left (a datum's frame and
                 // a datum target's circle are laid out about their centres), so that the space
@@ -5248,6 +5358,11 @@ impl<'a> PartPlan<'a> {
                         .or_else(|| out.drawn.get(&index).map(|(_, p)| p.text_origin))
                         .filter(|o| o.iter().all(|x| x.is_finite())),
                 );
+            }
+            if !missing_glyphs.is_empty() {
+                missing_glyphs.sort();
+                missing_glyphs.dedup();
+                return Err(WriteError::Refused(missing_glyphs));
             }
             let mut surface_ink: BTreeMap<R, Vec<Vec<[f64; 3]>>> = BTreeMap::new();
             for (k, lines) in out.surface_ink {
@@ -5411,7 +5526,9 @@ impl<'a> PartPlan<'a> {
                 .chars()
                 .find(|&c| !crate::presentation::font().supports(c))
             {
-                return Err(WriteError::Internal(format!("missing PMI glyph {missing}")));
+                return Err(WriteError::Internal(format!(
+                    "the letter \"{missing}\" in \"{name}\" can't be drawn"
+                )));
             }
             let mut occurrences = Vec::new();
             for &definition in &definition {
