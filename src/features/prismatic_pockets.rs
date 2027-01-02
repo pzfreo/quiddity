@@ -109,7 +109,12 @@ fn others(axis: usize) -> [usize; 2] {
 
 /// The section swept along *axis* over `low..high`, drawn in by `SPAN_EPS` at each end
 /// (`_section_prism`); `None` for a run of at most twice that.
-fn section_prism(section: &[V2], axis: usize, low: f64, high: f64) -> Option<Probe<'static>> {
+pub(super) fn section_prism(
+    section: &[V2],
+    axis: usize,
+    low: f64,
+    high: f64,
+) -> Option<Probe<'static>> {
     if high - low <= 2.0 * SPAN_EPS {
         return None; // "pocket probe prism is too short"
     }

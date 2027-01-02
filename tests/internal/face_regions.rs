@@ -88,7 +88,6 @@ const IDS: &[&str] = &[
 ];
 /// Families that no fixture here gives.
 const UNSEEN: &[&str] = &[
-    "internal_bevels",
     "polygonal_oblique_through_steps",
     "face_grooves",
     "modelled_threads",
@@ -102,9 +101,6 @@ const UNSEEN: &[&str] = &[
 /// Families that no fixture here gives after its coplanar faces were joined.
 const UNSEEN_JOINED: &[&str] = &[
     "helical_springs",
-    "cylindrical_profiles",
-    "internal_bevels",
-    "paired_ramp_steps",
     "oblique_through_steps",
     "polygonal_oblique_through_steps",
     "circular_blind_steps",
@@ -113,7 +109,6 @@ const UNSEEN_JOINED: &[&str] = &[
     "tapers",
     "v_grooves",
     "round_bottom_blind_slots",
-    "rectangular_blind_slots",
     "double_d_bores",
     "edge_open_circular_pockets",
     "modelled_threads",

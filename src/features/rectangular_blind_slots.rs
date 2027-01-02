@@ -13,8 +13,8 @@ use super::evidence::{self, EvidenceError, Occurrence};
 use super::placed::{Grid, Placed};
 use super::planes::axis_aligned_axis;
 use super::regions::{
-    Region, common_convex_context, coplanar_region, empty_sweep, length_tolerance,
-    principal_rectangle, region_boundary, region_bounds, relation,
+    Region, Strip, common_convex_context, coplanar_region, cut_gap, empty_sweep, length_tolerance,
+    principal_rectangle, rectangle_but_for, region_boundary, region_bounds, relation,
 };
 use crate::kernel::brep::{Arc, Part};
 use crate::kernel::geom::{Surface, V3};
@@ -111,6 +111,82 @@ fn on_plane(part: &Part, region: &Region, plane: (usize, f64)) -> bool {
         .all(|&n| axis_aligned_axis(part, n) == Some(plane))
 }
 
+/// A side wall that round cuts along the depth part (#714): all its strips, the cuts' faces, and the
+/// gaps along the run. Empty where no cut parts it.
+#[derive(Default)]
+struct CutSide {
+    strips: Region,
+    cuts: Region,
+    gaps: Vec<(f64, f64)>,
+}
+
+/// The strips that go on from the *side* beside the cap, each beyond a round cut that it and the last
+/// one end on ([`cut_gap`]). Whether they reach the mouth, and that nothing stands in the gaps, the
+/// slot's own span and sweep tell.
+fn cut_side(
+    part: &Part,
+    side: &Region,
+    solid_nodes: &Region,
+    [run, width, depth]: [usize; 3],
+) -> CutSide {
+    let strip = |region: &Region| {
+        let b = region_bounds(part, region);
+        Strip {
+            plane: b.min[width],
+            across: (b.min[run], b.max[run]),
+            along: (b.min[depth], b.max[depth]),
+        }
+    };
+    let beside =
+        |region: &Region| -> Region { region.iter().flat_map(|&f| part.neighbours(f)).collect() };
+    let facing = |region: &Region| {
+        let first = region.first().and_then(|&f| super::graph::normal(part, f));
+        first.map(|n| n[width])
+    };
+    let mut out = CutSide::default();
+    let mut pending = vec![side.clone()];
+    while let Some(last) = pending.pop() {
+        for cut in beside(&last) {
+            let Surface::Cylinder { frame, radius } = &part.faces[cut].surface else {
+                continue;
+            };
+            if frame.z[depth].abs() < 1.0 - 1e-9 || part.frame_points_outward(cut) == Some(true) {
+                continue;
+            }
+            // The cut's other half, where the cylinder is drawn as two faces, is beside it.
+            let halves = part.neighbours(cut).into_iter().filter(|&f| {
+                matches!(&part.faces[f].surface, Surface::Cylinder { radius: r, .. } if (r - radius).abs() <= 1e-6)
+            });
+            let faces: Region = halves.chain([cut]).collect();
+            for next in beside(&faces) {
+                if !solid_nodes.contains(&next)
+                    || side.contains(&next)
+                    || out.strips.contains(&next)
+                    || axis_aligned_axis(part, next).is_none_or(|(axis, _)| axis != width)
+                {
+                    continue;
+                }
+                let region = solid_region(part, next, solid_nodes);
+                let same_way = facing(&region)
+                    .zip(facing(side))
+                    .is_some_and(|(a, b)| a * b > 0.0);
+                let place = [frame.origin[width], frame.origin[run]];
+                let gap = cut_gap(&strip(&last), &strip(&region), place, *radius);
+                if let Some(gap) = gap.filter(|_| same_way) {
+                    out.gaps.push(gap);
+                    out.cuts.extend(&faces);
+                    out.strips.extend(&region);
+                    pending.push(region);
+                }
+            }
+        }
+    }
+    if !out.gaps.is_empty() {
+        out.strips.extend(side);
+    }
+    out
+}
+
 fn recognise_one(ctx: &Context<'_>, solid: usize) -> Vec<Occurrence<RectangularBlindSlot>> {
     let part = ctx.part;
     let solid_nodes: Region = part.solids[solid].faces.iter().copied().collect();
@@ -184,7 +260,7 @@ fn recognise_one(ctx: &Context<'_>, solid: usize) -> Vec<Occurrence<RectangularB
         if run + width + depth != 3 || run == width || run == depth {
             continue;
         }
-        let sides: Vec<&Region> = planes
+        let mut sides: Vec<&Region> = planes
             .iter()
             .filter(|(_, p)| p.0 == width)
             .map(|(r, _)| *r)
@@ -193,10 +269,35 @@ fn recognise_one(ctx: &Context<'_>, solid: usize) -> Vec<Occurrence<RectangularB
             .iter()
             .find(|(_, p)| p.0 == depth)
             .expect("one region across the depth");
-        if sides.iter().any(|r| !principal_rectangle(part, r, width))
-            || !principal_rectangle(part, floor, depth)
-        {
+        if sides.iter().any(|r| !principal_rectangle(part, r, width)) {
             continue;
+        }
+        let cut: Vec<CutSide> = (sides.iter())
+            .map(|side| cut_side(part, side, &solid_nodes, [run, width, depth]))
+            .collect();
+        if cut.iter().all(|c| c.gaps.is_empty()) {
+            if !principal_rectangle(part, floor, depth) {
+                continue;
+            }
+        } else {
+            // Opposite each gap the other side stands: a cut through both is no slot's.
+            let meet = |a: &(f64, f64), b: &(f64, f64)| a.0 < b.1 && b.0 < a.1;
+            let through = (cut[0].gaps.iter()).any(|a| cut[1].gaps.iter().any(|b| meet(a, b)));
+            let cuts: Region = cut.iter().flat_map(|c| &c.cuts).copied().collect();
+            let strips = cut.iter().flat_map(|c| &c.strips);
+            if through
+                || !rectangle_but_for(part, floor, depth, &cuts)
+                || strips
+                    .map(|&f| solid_region(part, f, &solid_nodes))
+                    .any(|strip| !principal_rectangle(part, &strip, width))
+            {
+                continue;
+            }
+            for (side, cut) in sides.iter_mut().zip(&cut) {
+                if !cut.gaps.is_empty() {
+                    *side = &cut.strips;
+                }
+            }
         }
         let mut side_planes: Vec<f64> = planes
             .iter()

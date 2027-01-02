@@ -30,11 +30,15 @@ impl Reading {
 
 pub(super) fn analyse(scan: &Scan<'_, '_>) -> Analysis {
     let part = scan.ctx.part;
+    if scan.joined.get().is_none() {
+        scan.walls_by_axis();
+    }
+    let joined = scan.joined.get().map_or(&[][..], Vec::as_slice);
     let mut out = Vec::new();
     for opening in &scan.faces {
         let Some(depth) = opening.axis else { continue };
         for wire in inner_wires(part, opening.node) {
-            if let Some(p) = prove(scan, opening, depth, &wire) {
+            if let Some(p) = prove(scan, opening, depth, &wire, joined) {
                 out.push(p);
             }
         }
@@ -60,14 +64,31 @@ pub(super) fn analyse(scan: &Scan<'_, '_>) -> Analysis {
     analysis
 }
 
-fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> Option<Reading> {
+/// One cavity. A wall that round cuts part counts as one (*joined*, #714): its strips by their common
+/// box, and the cuts' faces as no part of the cavity.
+fn prove(
+    scan: &Scan<'_, '_>,
+    opening: &Face,
+    depth: usize,
+    wire: &[usize],
+    joined: &[Joined],
+) -> Option<Reading> {
     let part = scan.ctx.part;
     let g = &scan.graph;
-    let seed = wire_seed(part, opening.node, wire);
+    let mut seed = wire_seed(part, opening.node, wire);
+    let joined: Vec<&Joined> = (joined.iter())
+        .filter(|w| w.strips.is_subset(&seed))
+        .collect();
+    let cuts: BTreeSet<usize> = joined.iter().flat_map(|w| &w.cuts).copied().collect();
+    seed.retain(|f| !cuts.contains(f));
+    let of_cut = |e: usize| part.edge_faces()[e].iter().any(|f| cuts.contains(f));
+    let more: usize = joined.iter().map(|w| w.strips.len() - 1).sum();
+    let wall_of = |f: usize| joined.iter().find(|w| w.strips.contains(&f));
     let sign = if opening.normal[depth] > 0. { 1 } else { -1 };
     let mouth = center(&opening.bb, depth);
     let planar: BTreeSet<_> = seed.iter().copied().filter(|&f| g.is_planar(f)).collect();
-    if planar.len() != 4 || !matches!(seed.len(), 4 | 8) || wire.len() != seed.len() {
+    let edges = wire.iter().filter(|&&e| !of_cut(e)).count();
+    if planar.len() != 4 + more || !matches!(seed.len() - more, 4 | 8) || edges != seed.len() {
         return None;
     }
     // Reject holes and nonrectangular mouths before walking their whole region.
@@ -110,10 +131,13 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
         if !close(b.min[axis], at)
             || !close(b.max[axis], at)
             || !close(if sign > 0 { b.max[depth] } else { b.min[depth] }, mouth)
-            || !sides.insert((axis, low))
+            || (!sides.insert((axis, low)) && wall_of(f).is_none())
         {
             return None;
         }
+    }
+    if sides.len() != 4 {
+        return None;
     }
     // There must be exactly one intact planar floor, facing the opening. Every
     // other face below the mouth must be a proved floor transition or a mouth wall.
@@ -122,31 +146,47 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
         .copied()
         .filter(|&f| g.is_planar(f))
         .collect();
-    let [floor] = floors[..] else { return None };
-    let fb = part.face_bounds(floor);
-    let floor_at = center(&fb, depth);
-    let floor_normal = graph::normal(part, floor)?;
-    if floor_normal[depth] * f64::from(sign) < 1. - super::super::policy::AXIS_ZERO_COS
-        || !close(fb.min[depth], fb.max[depth])
-        || (mouth - floor_at) * f64::from(sign) <= COORD_FLOOR
-        || part.faces[floor].loops.len() != 1
-    {
+    // Only a cut can leave the floor in pieces.
+    let (&first, rest) = floors.split_first()?;
+    if !rest.is_empty() && cuts.is_empty() {
         return None;
+    }
+    let floor_at = center(&part.face_bounds(first), depth);
+    for &floor in &floors {
+        let fb = part.face_bounds(floor);
+        let floor_normal = graph::normal(part, floor)?;
+        if floor_normal[depth] * f64::from(sign) < 1. - super::super::policy::AXIS_ZERO_COS
+            || !close(fb.min[depth], fb.max[depth])
+            || !close(center(&fb, depth), floor_at)
+            || (mouth - floor_at) * f64::from(sign) <= COORD_FLOOR
+            || part.faces[floor].loops.len() != 1
+        {
+            return None;
+        }
     }
     let transitions: BTreeSet<_> = region
         .difference(&seed)
         .copied()
-        .filter(|&f| f != floor)
+        .filter(|f| !floors.contains(f))
         .collect();
     if transitions.is_empty() {
         return None;
     } // sharp floors retain the existing path
-    let floor_neighbours = g.neighbours(floor);
+    let floor_neighbours: BTreeSet<usize> = (floors.iter())
+        .flat_map(|&floor| g.neighbours(floor).to_vec())
+        .collect();
+    // How the floor, or the piece of it that is there, meets a face.
+    let floor_arc = |f: usize| {
+        let beside = floors
+            .iter()
+            .find(|&&floor| g.neighbours(floor).contains(&f));
+        beside.and_then(|&floor| g.arc(floor, f))
+    };
     let mut fillets = Vec::new();
     let mut unsupported = false;
     for &f in &transitions {
         let sphere = matches!(part.faces[f].surface, Surface::Sphere { .. });
-        if !sphere && (!floor_neighbours.contains(&f) || g.arc(floor, f) != Some(Arc::Smooth)) {
+        if !sphere && (!floor_neighbours.contains(&f) || floor_arc(f) != Some(Arc::Smooth)) {
             return None;
         }
         let walls: Vec<_> = g
@@ -155,7 +195,14 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
             .copied()
             .filter(|w| seed.contains(w) && g.arc(f, *w) == Some(Arc::Smooth))
             .collect();
-        let [wall] = walls[..] else { return None };
+        // One round can run on below the cut, along both strips of one wall.
+        let (&wall, rest) = walls.split_first()?;
+        if rest
+            .iter()
+            .any(|f| wall_of(wall).is_none_or(|w| !w.strips.contains(f)))
+        {
+            return None;
+        }
         if g.arc(wall, f) != Some(Arc::Smooth) {
             return None;
         }
@@ -186,9 +233,9 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
             };
             let mut contact = frame.origin;
             contact[depth] = floor_at;
-            if !graph::face_vertices(part, floor)
-                .iter()
-                .any(|&p| crate::kernel::geom::dist(p, contact) <= COORD_FLOOR)
+            if !(floors.iter())
+                .flat_map(|&floor| graph::face_vertices(part, floor))
+                .any(|p| crate::kernel::geom::dist(p, contact) <= COORD_FLOOR)
             {
                 return None;
             }
@@ -219,22 +266,27 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
     }
     // Every floor edge is paired with either a sharp mouth wall or one transition;
     // holes, islands, open ends and extra lower faces are deliberately refused.
-    let boundary = &part.faces[floor].loops[0];
-    if boundary.edges.len() != floor_neighbours.len() {
-        return None;
+    for &floor in &floors {
+        let edges = part.faces[floor].loops[0].edges.iter();
+        let beside = g.neighbours(floor);
+        if edges.filter(|&&(e, _)| !of_cut(e)).count()
+            != beside.iter().filter(|f| !cuts.contains(f)).count()
+        {
+            return None;
+        }
     }
     for &f in floor_neighbours.iter() {
-        if transitions.contains(&f) {
+        if transitions.contains(&f) || cuts.contains(&f) {
             continue;
         }
-        if !seed.contains(&f) || !g.is_planar(f) || g.arc(floor, f) != Some(Arc::Concave) {
+        if !seed.contains(&f) || !g.is_planar(f) || floor_arc(f) != Some(Arc::Concave) {
             return None;
         }
     }
     for &f in &region {
         if g.neighbours(f)
             .iter()
-            .any(|n| *n != opening.node && !region.contains(n))
+            .any(|n| *n != opening.node && !region.contains(n) && !cuts.contains(n))
         {
             return None;
         }
@@ -248,12 +300,27 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
     // A wall has exactly one bottom role, fully spanning its run. This excludes
     // partial-height shelves and split/ambiguous treatments.
     for &wall in &seed {
-        let treatments: Vec<_> = fillets.iter().filter(|f| f.wall_face == wall).collect();
+        // A cut can part the round of a wall that it leaves whole, too.
+        let strips = wall_of(wall).map_or(BTreeSet::from([wall]), |w| w.strips.clone());
+        let mut treatments: Vec<_> = (fillets.iter())
+            .filter(|f| strips.contains(&f.wall_face))
+            .collect();
+        if !cuts.is_empty() && (treatments.iter()).all(|f| close(f.radius, treatments[0].radius)) {
+            treatments.truncate(1);
+        }
         let bottom = match treatments.as_slice() {
             [] if floor_neighbours.contains(&wall) => floor_at,
             [f] => {
-                let b = part.face_bounds(f.face);
-                let w = part.face_bounds(wall);
+                let mut b = part.face_bounds(f.face);
+                let mut w = part.face_bounds(wall);
+                if !cuts.is_empty() {
+                    // Between the pieces the cut takes the round, and more of it than of the wall.
+                    if let Some(whole) = wall_of(wall) {
+                        w = whole.space;
+                    }
+                    (fillets.iter().filter(|f| strips.contains(&f.wall_face)))
+                        .for_each(|f| b.merge(&part.face_bounds(f.face)));
+                }
                 for a in 0..3 {
                     if a != depth {
                         // Cylinders run along one footprint axis; corner tori
@@ -285,11 +352,11 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
         .collect();
     let lo = width_walls
         .iter()
-        .map(|&f| g.span(f, long).0)
+        .map(|&f| wall_of(f).map_or(g.span(f, long).0, |w| w.space.min[long]))
         .fold(f64::NEG_INFINITY, f64::max);
     let hi = width_walls
         .iter()
-        .map(|&f| g.span(f, long).1)
+        .map(|&f| wall_of(f).map_or(g.span(f, long).1, |w| w.space.max[long]))
         .fold(f64::INFINITY, f64::min);
     let d_lo = seed
         .iter()
@@ -319,7 +386,7 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
         end_radius: None,
         corner_radius: None,
     };
-    if seed.len() == 8 {
+    if seed.len() - more == 8 {
         // Depth-axis r5 cylinders are vertical wall corners, not floor rounds.
         record = with_proved_corner_radius(record, &scan.cylinders);
         record.corner_radius?;
@@ -346,7 +413,7 @@ fn prove(scan: &Scan<'_, '_>, opening: &Face, depth: usize, wire: &[usize]) -> O
         record,
         planar,
         caps: vec![transitions],
-        floors: BTreeSet::from([floor]),
+        floors: floors.into_iter().collect(),
         constituent: region,
     })))
 }

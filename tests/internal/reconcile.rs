@@ -237,6 +237,20 @@ fn check_reconcile_scenarios() -> BTreeSet<String> {
             let sides = g[2].as_u64().map(|n| n as usize);
             PassageCompatibilityView::new(Some(axis), Some(section), sides, None, None, None, false)
         };
+        let face_set = |v: &Value| -> BTreeSet<usize> { faces(v).into_iter().collect() };
+        let cut_slices: Vec<(BTreeSet<usize>, BTreeSet<usize>)> =
+            s.get("cut_slices").map_or_else(Vec::new, |v| {
+                v.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|pair| {
+                        let [slice, whole] = pair.as_array().unwrap().as_slice() else {
+                            panic!("cut_slices entry must be a [slice, whole] pair");
+                        };
+                        (face_set(slice), face_set(whole))
+                    })
+                    .collect()
+            });
         let evidence = Evidence {
             pocket_floor_fillets: s.get("pocket_floor_fillets").map_or_else(
                 || vec![Vec::new(); defining["pockets"].len()],
@@ -244,6 +258,7 @@ fn check_reconcile_scenarios() -> BTreeSet<String> {
             ),
             // The scenarios have no divided walls.
             pocket_wall_rests: vec![Vec::new(); defining["pockets"].len()],
+            cut_slices,
             pocket_constituent: face_lists(s.get("pocket_constituent")),
             passage_compatibility: groupings.iter().map(|g| view(g).unwrap()).collect(),
             risers: face_lists(families.get("risers")),
