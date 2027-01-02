@@ -48,6 +48,21 @@ const LARGEST: f64 = 1e5;
 const SMALLEST: f64 = 1e-3;
 /// How far beside a face a point is asked, at most and at least (section 3).
 const BESIDE: (f64, f64) = (1e-3, 10. * COORD_FLOOR);
+/// Depths at which a cell is asked point by point, the smallest that will do first (C21). Up to the
+/// first a layer counts as lying on; what is told deeper is counted by itself.
+const DEPTHS: [f64; 4] = [1e-7, 2.2e-7, 5e-7, 1.9e-6];
+/// How much further than its strip an edge can lie from where its line is taken to end: an end may
+/// be off its curve, and an edge off a touch line (C10).
+const NEAR_EDGE: f64 = 3. * COORD_FLOOR;
+/// What one question may spend on looking for ways (C21), over all walls and boxes: about a
+/// surface held against a way. A cell asked that way costs far more than the others.
+const MAX_WAYS: usize = 45_000_000;
+/// Points one question may ask the other solid's side of, over all walls and boxes. Each costs far
+/// more than a way, and where the solids share a thin layer a cell can ask hundreds in vain.
+const MAX_ASKED: usize = 100_000;
+/// How wide, to either side, the strip may be in which a place and what lies under it can be on
+/// different sides of one surface (C21).
+const WIDEST: f64 = 2. * TOUCH;
 /// Cells one question may look at.
 const MAX_CELLS: usize = 60_000;
 /// What was left out may hide at most this share of the smaller solid, and this much in mm³.
@@ -1279,8 +1294,22 @@ struct Cut<'a> {
     settled_at: std::cell::RefCell<Vec<([f64; 2], Way)>>,
     /// Places looked at in search of one that can be told: they count as cells.
     looked: Cell<usize>,
+    /// How many places one search may look at.
+    search: Cell<usize>,
+    /// Whether cells are asked point by point as well (C21).
+    by_point: bool,
+    /// Whether a point was found that lies in both solids.
+    shared: Cell<bool>,
+    /// Points asked so far ([`MAX_ASKED`]).
+    asked_at: Cell<usize>,
+    /// What was spent on ways so far ([`MAX_WAYS`]).
+    ways: Cell<usize>,
+    /// Depth times area of what was told deeper than the least depth (C21).
+    deep: Cell<f64>,
     on: Shape,
     lines: Vec<Line>,
+    /// The wall's edges near, each with its line.
+    edges: Vec<(usize, usize)>,
     /// The other solid's surfaces, each with its line.
     others: Vec<(Shape, usize)>,
     body: &'a Body<'a>,
@@ -1309,6 +1338,7 @@ impl<'a> Cut<'a> {
         body: &'a Body<'a>,
         other: &'a Body<'a>,
         region: &Bounds,
+        by_point: bool,
     ) -> Option<Self> {
         let part = body.rays.part;
         let shape = near.shape;
@@ -1345,6 +1375,7 @@ impl<'a> Cut<'a> {
                 (n.shape, take(line))
             })
             .collect();
+        let mut edges = Vec::new();
         for e in part.face_edges(near.face) {
             if !body.reaches(e) {
                 continue;
@@ -1373,20 +1404,28 @@ impl<'a> Cut<'a> {
                 if by > BESIDE.1 {
                     return None;
                 }
-                take(Line {
+                let line = take(Line {
                     shape,
                     edge: Some(by),
                     smooth,
                     other: false,
                 });
+                edges.push((e, line));
             }
         }
         Some(Self {
             left_out: Cell::new(0.),
             looked: Cell::new(0),
+            search: Cell::new(0),
+            ways: Cell::new(0),
+            by_point,
+            shared: Cell::new(false),
+            asked_at: Cell::new(0),
+            deep: Cell::new(0.),
             settled_at: std::cell::RefCell::default(),
             on,
             lines,
+            edges,
             others,
             body,
             other,
@@ -1421,13 +1460,20 @@ impl<'a> Cut<'a> {
             1
         };
         let step = (u.1 - u.0) / parts as f64;
-        let mut todo: Vec<Patch> = (0..parts)
+        // Each cell with how far a search from it may go: a shorter way where one from the cell it is
+        // a half of found nothing.
+        let mut todo: Vec<(Patch, usize)> = (0..parts)
             .map(|k| [Range(u.0 + step * k as f64, u.0 + step * (k + 1) as f64), v])
+            .map(|cell| (cell, 400))
             .collect();
         let turn = self.on.turn();
-        while let Some(cell) = todo.pop() {
+        while let Some((cell, search)) = todo.pop() {
             *cells += 1 + self.looked.take();
-            if *cells > MAX_CELLS || !fits(self.left_out.get()) {
+            if *cells > MAX_CELLS
+                || self.by_point && self.ways.get() > MAX_WAYS
+                || self.by_point && self.asked_at.get() > MAX_ASKED
+                || !fits(self.left_out.get())
+            {
                 return false;
             }
             let p = self.on.position(cell)[0];
@@ -1437,12 +1483,38 @@ impl<'a> Cut<'a> {
             let region = &self.body.region;
             let known = (0..3)
                 .all(|k| p[k].0 >= region.min[k] + BESIDE.0 && p[k].1 <= region.max[k] - BESIDE.0);
-            let told = if known {
-                self.settled(cell)
-            } else {
-                // S2.
-                Err(Left::Divide)
+            // (What a try books that doesn't settle the cell doesn't count.)
+            let booked = self.left_out.get();
+            let ask = |search: usize| {
+                self.search.set(search);
+                let told = self.settled(cell);
+                if told.is_err() && self.by_point {
+                    self.left_out.set(booked);
+                }
+                told
             };
+            // The lines first, without a search; then point by point; then with a search.
+            let first = if self.by_point { 0 } else { search };
+            let mut told = if known { ask(first) } else { Err(Left::Divide) };
+            if known
+                && self.by_point
+                && let Err(Left::Divide | Left::Unknown) = told
+            {
+                match self.by_points(cell) {
+                    Some(true) => continue,
+                    Some(false) => return false,
+                    None => {}
+                }
+            }
+            let mut next = search;
+            if self.by_point
+                && let Err(Left::Unknown) = told
+            {
+                told = ask(search);
+                if let Err(Left::Unknown) = told {
+                    next = (search / 4).max(6);
+                }
+            }
             match told {
                 Ok(()) => {}
                 Err(Left::Refuse) => return false,
@@ -1451,6 +1523,9 @@ impl<'a> Cut<'a> {
                     let k = if known { self.across(cell) } else { None }
                         .unwrap_or(usize::from(size[1] > size[0]));
                     if size[k] <= TOUCH {
+                        if self.by_point && self.present_in(cell) {
+                            return false;
+                        }
                         self.leave_out_wide(size[0] * size[1], cell);
                         continue;
                     }
@@ -1459,7 +1534,7 @@ impl<'a> Cut<'a> {
                     let (mut a, mut b) = (cell, cell);
                     a[k].1 = at;
                     b[k].0 = at;
-                    todo.extend([a, b]);
+                    todo.extend([(a, next), (b, next)]);
                 }
             }
         }
@@ -1590,6 +1665,10 @@ impl<'a> Cut<'a> {
                 (2. * both / least_slope(&a, turn) <= TOUCH).then_some((at, both))
             });
             if let Some((at, both)) = wider {
+                // What lies between them is booked unasked (C21, step 6).
+                if self.by_point && self.present_between(&lines[at].0, &line, cell) {
+                    return Err(Left::Refuse);
+                }
                 lines[at].2 = both;
                 lines[at].0.smooth |= line.smooth;
             } else {
@@ -1704,6 +1783,9 @@ impl<'a> Cut<'a> {
                 };
                 if ((wide + unseen) * turn(k)).min(most) > TOUCH {
                     return Err(Left::Divide);
+                }
+                if self.by_point && self.present_along(k, s, Range::around(t, 0.5 * wide)) {
+                    return Err(Left::Refuse);
                 }
                 self.leave_out_wide(TOUCH * (size[0] + size[1]), cell);
                 continue;
@@ -1916,7 +1998,7 @@ impl<'a> Cut<'a> {
         // The widest place reached so far first.
         let mut reached = vec![(room(at), at, at)];
         let mut been: Vec<([f64; 2], f64)> = Vec::new();
-        for _ in 0..400 {
+        for _ in 0..self.search.get() {
             self.looked.set(self.looked.get() + 1);
             let Some(best) =
                 (0..reached.len()).max_by(|&a, &b| reached[a].0.total_cmp(&reached[b].0))
@@ -2090,15 +2172,793 @@ impl<'a> Cut<'a> {
             };
             if self.others.iter().all(free) {
                 // Where the other solid is absent, it doesn't matter whether the face reaches here.
-                return match (self.other.holds(q)?, on_face) {
+                return match (self.other_holds(q)?, on_face) {
                     (false, _) => Some(Ok(())),
-                    (true, Some(_)) => Some(Err(Left::Refuse)),
+                    (true, Some(_)) => {
+                        self.shared.set(true);
+                        Some(Err(Left::Refuse))
+                    }
                     (true, None) => None,
                 };
             }
             beside *= 0.4;
         }
         None
+    }
+}
+
+/// A surface's function over a cell to second order, per length on the wall: its value at the middle
+/// of the cell, both slopes and the second derivatives there, and the most the third ones can be.
+struct Local {
+    mid: f64,
+    d: [f64; 2],
+    second: [f64; 3],
+    third: f64,
+}
+
+impl Local {
+    /// *turn*: the length of a unit of the first parameter on the wall.
+    fn of(s: &Shape, on: &Shape, cell: Patch, turn: f64) -> Self {
+        let at = cell.map(|c| 0.5 * (c.0 + c.1));
+        let p = on.at(at);
+        // The function's gradient, and its second derivative along two directions.
+        let (g, r) = match *s {
+            Shape::Flat(f) => (f.z, f64::INFINITY),
+            Shape::Round(f, r) => {
+                let d = sub(p, f.origin);
+                (scale(sub(d, scale(f.z, dot(d, f.z))), 1. / r), r)
+            }
+        };
+        let bent = |a: V3, b: V3| match *s {
+            Shape::Flat(_) => 0.,
+            Shape::Round(f, r) => (dot(a, b) - dot(a, f.z) * dot(b, f.z)) / r,
+        };
+        // The wall's two directions there, and how the first one turns.
+        let (x, y, turning) = match *on {
+            Shape::Flat(w) => (w.x, w.y, [0.; 3]),
+            Shape::Round(w, big) => {
+                let (sin, cos) = at[0].sin_cos();
+                let out = add(scale(w.x, cos), scale(w.y, sin));
+                let round = sub(scale(w.y, cos), scale(w.x, sin));
+                (round, w.z, scale(out, -1. / big))
+            }
+        };
+        let size = [0, 1].map(|k| 0.5 * (cell[k].1 - cell[k].0));
+        let wide = (on.turn() * size[0]).hypot(size[1]);
+        // (No gradient in the cell is longer than this. A plane on a plane leaves nothing.)
+        let steep = norm(g) + wide / r;
+        let big = on.radius();
+        // Lengths are those on the wall itself, also for the wall moved into its solid.
+        let k = on.turn() / turn;
+        Self {
+            mid: s.off(p),
+            d: [k * dot(g, x), dot(g, y)],
+            second: [
+                k * k * (bent(x, x) + dot(g, turning)),
+                k * bent(x, y),
+                bent(y, y),
+            ],
+            third: 1.01 * (steep / big / big + 6. / (r * big)),
+        }
+    }
+}
+
+/// Whether no point of the cell has both `a >= 0` and `b >= 0` (A): a mix of the two with
+/// factors not below 0 is below 0 all over, by more than its round-off. Each comes with its side
+/// and with what is added to it. The second factor may change over the cell, in a straight line:
+/// so that what bends across the line the two share cancels, and not only what slopes.
+fn empty(cell: Patch, turn: f64, a: (&Local, f64, f64), b: (&Local, f64, f64)) -> bool {
+    let half = [
+        0.5 * turn * (cell[0].1 - cell[0].0),
+        0.5 * (cell[1].1 - cell[1].0),
+    ];
+    let wide = half[0].hypot(half[1]) * 1.01;
+    let steep = b.0.d[0].hypot(b.0.d[1]);
+    let even = a.0.d[0].hypot(a.0.d[1]) / steep.max(1e-9);
+    let size = |h: [f64; 3]| h[0].abs() + 2. * h[1].abs() + h[2].abs();
+    let left = |l: f64, by: [f64; 2]| {
+        let mix = |p: f64, q: f64| a.1 * p + l * b.1 * q;
+        let value = b.1 * b.0.mid + b.2;
+        // l + by . x is the factor.
+        let d = [0, 1].map(|k| mix(a.0.d[k], b.0.d[k]) + by[k] * value);
+        let g = b.0.d.map(|d| b.1 * d);
+        let h = [
+            mix(a.0.second[0], b.0.second[0]) + 2. * by[0] * g[0],
+            mix(a.0.second[1], b.0.second[1]) + by[0] * g[1] + by[1] * g[0],
+            mix(a.0.second[2], b.0.second[2]) + 2. * by[1] * g[1],
+        ];
+        let turned = by[0].hypot(by[1]);
+        let third =
+            (a.0.third + (l + turned * wide) * b.0.third) / 6. + 0.5 * turned * size(b.0.second);
+        let rest = d[0].abs() * half[0]
+            + d[1].abs() * half[1]
+            + 0.5 * (h[0].abs() * half[0] * half[0] + h[2].abs() * half[1] * half[1])
+            + h[1].abs() * half[0] * half[1]
+            + third * wide.powi(3);
+        // Surfaces within round-off count as one: twice SLACK more for each.
+        let slack = 3. * SLACK * (1. + l + turned * wide);
+        l >= turned * wide && a.1 * a.0.mid + a.2 + l * value + rest + slack < 0.
+    };
+    [even, 1.].into_iter().any(|l| {
+        if left(l, [0.; 2]) {
+            return true;
+        }
+        if steep < 1e-6 {
+            return false;
+        }
+        // What is left of the second derivatives across the line, taken away by the factor.
+        let e = b.0.d.map(|d| b.1 * d / steep);
+        let q = [0, 1, 2].map(|k| a.1 * a.0.second[k] + l * b.1 * b.0.second[k]);
+        let qe = [q[0] * e[0] + q[1] * e[1], q[1] * e[0] + q[2] * e[1]];
+        let eqe = qe[0] * e[0] + qe[1] * e[1];
+        left(l, [0, 1].map(|k| -(qe[k] - 0.5 * eqe * e[k]) / steep))
+    })
+}
+
+/// What two ways said (C21, B).
+enum Side {
+    Told(bool),
+    Unknown,
+    /// The two disagree: something taken for granted is false.
+    Disagree,
+}
+
+/// Directions to look for a way in: to the points of a 5 x 5 x 5 grid.
+fn directions() -> &'static [V3] {
+    static ALL: std::sync::OnceLock<Vec<V3>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        let at = |k: i32| f64::from(k - 2);
+        let mut all: Vec<V3> = Vec::new();
+        for k in 0..125 {
+            if let Some(v) = unit([at(k % 5), at(k / 5 % 5), at(k / 25)])
+                && all.iter().all(|w| dot(*w, v) < 0.9999)
+            {
+                all.push(v);
+            }
+        }
+        all
+    })
+}
+
+/// The distance between two segments.
+fn between(a: V3, b: V3, p: V3, q: V3) -> f64 {
+    let to = |x: V3, a: V3, b: V3| {
+        let d = sub(b, a);
+        let t = dot(sub(x, a), d) / dot(d, d).max(f64::MIN_POSITIVE);
+        geom::dist(x, add(a, scale(d, t.clamp(0., 1.))))
+    };
+    let ends = (to(a, p, q).min(to(b, p, q))).min(to(p, a, b).min(to(q, a, b)));
+    // Or in the middle of both, where they pass each other.
+    let (d, e, w) = (sub(b, a), sub(q, p), sub(p, a));
+    let (dd, de, ee) = (dot(d, d), dot(d, e), dot(e, e));
+    let det = dd * ee - de * de;
+    if det > 1e-12 * dd * ee {
+        let s = (dot(w, d) * ee - dot(w, e) * de) / det;
+        let t = (dot(w, d) * de - dot(w, e) * dd) / det;
+        if (0. ..=1.).contains(&s) && (0. ..=1.).contains(&t) {
+            return ends.min(geom::dist(add(a, scale(d, s)), add(p, scale(e, t))));
+        }
+    }
+    ends
+}
+
+/// Every choice of a side, 1 or -1, for *n* surfaces.
+fn sides(n: usize) -> impl Iterator<Item = Vec<f64>> {
+    (0..1usize << n).map(move |key| {
+        (0..n)
+            .map(|k| if key >> k & 1 == 1 { 1. } else { -1. })
+            .collect()
+    })
+}
+
+/// Point by point (C21 of the text): a cell is settled if under every point of the face in it, at
+/// one depth of at most T, the other solid is absent. Every surface of the other solid has a side
+/// there, or both; each combination of sides is shown to be empty, or free of the solid, or to lie
+/// under no part of the face. In which order the lines run is never asked.
+impl Cut<'_> {
+    /// The wall moved straight into its solid.
+    fn under(&self, t: f64) -> Shape {
+        match self.on {
+            Shape::Flat(f) => {
+                let n = scale(f.z, -self.near.sense * t);
+                Shape::Flat(Frame::new(add(f.origin, n), f.x, f.y, f.z))
+            }
+            Shape::Round(f, r) => Shape::Round(f, r - self.near.sense * t),
+        }
+    }
+
+    /// Whether a point lies inside the other solid, counted.
+    fn other_holds(&self, p: V3) -> Option<bool> {
+        self.asked_at.set(self.asked_at.get() + 1);
+        self.other.holds(p)
+    }
+
+    fn spend(&self, ways: usize) {
+        self.ways.set(self.ways.get() + ways);
+    }
+
+    /// Half the diagonal of a cell.
+    fn wide(&self, cell: Patch) -> f64 {
+        let [a, b] = cell.map(|c| 0.5 * (c.1 - c.0));
+        (self.on.turn() * a).hypot(b) * 1.01
+    }
+
+    /// The surfaces of the other solid, those within round-off once.
+    fn theirs(&self) -> impl Iterator<Item = &Shape> {
+        (self.others.iter().enumerate())
+            .filter(|(k, (_, i))| !self.others[..*k].iter().any(|o| o.1 == *i))
+            .map(|(_, (s, _))| s)
+    }
+
+    /// The wall's own edge lines, each with how far beside it the file's edge may run.
+    fn own(&self) -> impl Iterator<Item = (&Line, f64)> {
+        let by = |l: &Line| l.edge.map(|e| e.max(seam(LYING.0)));
+        self.lines.iter().filter_map(move |l| Some((l, by(l)?)))
+    }
+
+    fn local(&self, s: &Shape, on: &Shape, cell: Patch) -> Local {
+        Local::of(s, on, cell, self.on.turn())
+    }
+
+    fn empty(&self, cell: Patch, a: (&Local, f64, f64), b: (&Local, f64, f64)) -> bool {
+        empty(cell, self.on.turn(), a, b)
+    }
+
+    /// Whether a way under (or on) the wall is allowed (B): every surface keeps its side all over
+    /// the swept cell, or is left behind on it, and has it for certain at the end. *by*: how far
+    /// off it must stay.
+    fn along_wall(on: &Shape, cell: Patch, step: [f64; 2], surfaces: &[(Shape, f64, f64)]) -> bool {
+        const PARTS: usize = 6;
+        let moved = |a: f64, b: f64| {
+            [0, 1].map(|k| {
+                let (a, b) = (step[k] * a, step[k] * b);
+                Range(cell[k].0 + a.min(b), cell[k].1 + a.max(b))
+            })
+        };
+        let part = |j: usize| moved(j as f64 / PARTS as f64, (j + 1) as f64 / PARTS as f64);
+        let end = on.at([0, 1].map(|k| 0.5 * (cell[k].0 + cell[k].1) + step[k]));
+        surfaces.iter().all(|(s, side, by)| {
+            s.off(end) * side > *by && s.over(on, moved(1., 1.)).f.times(*side).0 > by + 2. * SLACK
+        }) && surfaces.iter().all(|(s, side, by)| {
+            (0..PARTS).all(|j| {
+                let o = s.over(on, part(j));
+                let grows = o.d[0].times(step[0]).plus(o.d[1].times(step[1]));
+                o.f.times(*side).0 > by + 2. * SLACK || grows.times(*side).0 > 0.
+            })
+        })
+    }
+
+    /// Steps along the wall to look for a way in, short ones first: all round, and along the lines
+    /// of the nearest surfaces, for a narrow piece between two.
+    fn steps(&self, on: &Shape, cell: Patch, surfaces: &[(Shape, f64, f64)]) -> Vec<[f64; 2]> {
+        let turn = self.on.turn();
+        let mut near: Vec<(f64, [f64; 2])> = (surfaces.iter())
+            .filter_map(|(s, ..)| {
+                let l = self.local(s, on, cell);
+                let steep = l.d[0].hypot(l.d[1]);
+                (steep > 1e-6).then(|| (l.mid.abs() / steep, [-l.d[1] / steep, l.d[0] / steep]))
+            })
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let round = (0..16).map(|k| {
+            let (s, c) = (TAU * (f64::from(k) + 0.13) / 16.).sin_cos();
+            [c, s]
+        });
+        let ways: Vec<[f64; 2]> = (near.iter().take(3))
+            .flat_map(|(_, d)| [*d, [-d[0], -d[1]]])
+            .chain(round)
+            .collect();
+        ([3e-5, 2e-4, 1e-3, 5e-3, 3e-2, 0.2].into_iter())
+            .flat_map(|far| ways.iter().map(move |w| [far * w[0] / turn, far * w[1]]))
+            .collect()
+    }
+
+    /// On which side of the other solid the points of a cell at a depth are that have these sides
+    /// to its surfaces (B). Two ways must say so.
+    fn side(
+        &self,
+        cell: Patch,
+        under: &Shape,
+        open: &[(Shape, f64)],
+        known: &[(Shape, f64)],
+    ) -> Side {
+        let at = cell.map(|c| 0.5 * (c.0 + c.1));
+        let q = under.at(at);
+        let wide = self.wide(cell);
+        let region = &self.other.region;
+        // Clear of every surface of the other solid, as a point asked has to be (section 3).
+        let told = |p: V3| {
+            let clear = self.theirs().all(|s| s.off(p).abs() > 1.1 * BESIDE.1);
+            (clear && region.contains(p, -COORD_FLOOR)).then(|| self.other_holds(p))?
+        };
+        let mut first: Option<(bool, V3)> = None;
+        let mut heard = |inside: bool, way: V3| match first {
+            None => {
+                first = Some((inside, way));
+                None
+            }
+            Some((said, _)) if said != inside => Some(Side::Disagree),
+            // Another way: not nearly the same direction, or not nearly as far.
+            Some((_, old)) => {
+                let (a, b) = (norm(old), norm(way));
+                let apart = dot(old, way) < 0.9 * a * b || a.max(b) > 3. * a.min(b);
+                apart.then_some(Side::Told(inside))
+            }
+        };
+        let inwards = self.on.normal(q).map(|n| scale(n, -self.near.sense));
+        // Straight, where every open surface is left behind on its side.
+        let slope = |s: &Shape, at: V3| match *s {
+            Shape::Flat(f) => f.z,
+            Shape::Round(f, r) => {
+                let d = sub(at, f.origin);
+                scale(sub(d, scale(f.z, dot(d, f.z))), 1. / r)
+            }
+        };
+        let leave: Vec<(V3, f64, f64, f64)> = (open.iter())
+            .map(|(s, side)| {
+                let most = s.over(under, cell).f.size();
+                (scale(slope(s, q), *side), s.radius(), most, 0.)
+            })
+            .collect();
+        let keep: Vec<(&Shape, V3, f64)> = (known.iter())
+            .map(|(s, side)| (s, scale(slope(s, q), *side), s.radius()))
+            .collect();
+        let m = |v: V3| {
+            let near = keep
+                .iter()
+                .filter(|k| k.0.off(q).abs() < 4. * wide + BESIDE.1);
+            let known = near.map(|k| dot(k.1, v)).fold(1., f64::min);
+            (leave.iter().map(|l| dot(l.0, v)).fold(1., f64::min), known)
+        };
+        let mut ways: Vec<((f64, f64), V3)> = directions().iter().map(|&v| (m(v), v)).collect();
+        // And straight between what leans against each other.
+        let sum = (leave.iter().map(|l| l.0))
+            .chain(
+                keep.iter()
+                    .filter(|k| k.0.off(q).abs() < 4. * wide + BESIDE.1)
+                    .map(|k| k.1),
+            )
+            .fold([0.; 3], add);
+        if let Some(v) = unit(sum) {
+            ways.push((m(v), v));
+        }
+        ways.extend(inwards.map(|n| (m(n), n)));
+        ways.retain(|w| w.0.0 > 0.05);
+        ways.sort_by(|a, b| (b.0.0.min(b.0.1)).total_cmp(&a.0.0.min(a.0.1)));
+        ways.truncate(24);
+        for far in [3e-5, 2e-4, 1e-3, 5e-3, 3e-2, 0.2] {
+            for &(_, v) in &ways {
+                self.spend(1);
+                let to = add(q, scale(v, far));
+                if !region.contains(to, -2. * wide - COORD_FLOOR) {
+                    continue;
+                }
+                let left = leave.iter().all(|(g, r, most, _)| {
+                    let m = dot(*g, v);
+                    (far + wide) / r <= 0.5 * m && 0.5 * m * far > most + 2. * SLACK
+                });
+                let kept = || {
+                    keep.iter().all(|(s, g, r)| {
+                        s.clear_of(q, to, wide * (1. + wide / (2. * r)) + 2. * SLACK)
+                            || dot(*g, v) >= (far + wide) / r
+                    })
+                };
+                if left
+                    && kept()
+                    && let Some(inside) = told(to)
+                    && let Some(side) = heard(inside, scale(v, far))
+                {
+                    return side;
+                }
+            }
+        }
+        // Under the wall, at the same depth; from there straight out, if it ends too near a surface
+        // to be told (each leg by the same rules).
+        let all: Vec<(Shape, f64, f64)> = (open.iter().chain(known))
+            .map(|&(s, side)| (s, side, 0.))
+            .collect();
+        let mut tried = 0;
+        for step in self.steps(under, cell, &all) {
+            self.spend(1);
+            let to = [0, 1].map(|k| at[k] + step[k]);
+            let end = under.at(to);
+            if tried >= 12 || !region.contains(end, -2. * wide - COORD_FLOOR) {
+                continue;
+            }
+            // First whether anything can be told from there at all.
+            let out = || {
+                let n = inwards?;
+                [3e-5, 2e-4, 1e-3, 5e-3].into_iter().find_map(|far| {
+                    let to = add(end, scale(n, far));
+                    // Clear of it all along, or straight away from it.
+                    let clear = |(s, side, _): &(Shape, f64, f64)| {
+                        let by = wide * (1. + wide / (2. * s.radius())) + 2. * SLACK;
+                        s.clear_of(end, to, by)
+                            || side * dot(slope(s, end), n) >= (far + wide) / s.radius() + 1e-9
+                    };
+                    (region.contains(to, -2. * wide - COORD_FLOOR) && all.iter().all(clear))
+                        .then(|| told(to))?
+                        .map(|inside| (inside, to))
+                })
+            };
+            if !all.iter().all(|(s, side, _)| s.off(end) * side > 0.) {
+                continue;
+            }
+            let Some((inside, place)) = told(end).map(|inside| (inside, end)).or_else(out) else {
+                continue;
+            };
+            tried += 1;
+            self.spend(8 * all.len());
+            if Self::along_wall(under, cell, step, &all)
+                && self.stays(cell, step, under)
+                && let Some(side) = heard(inside, sub(place, q))
+            {
+                return side;
+            }
+        }
+        Side::Unknown
+    }
+
+    /// Whether a swept cell stays in the region.
+    fn stays(&self, cell: Patch, step: [f64; 2], on: &Shape) -> bool {
+        let region = &self.body.region;
+        (0..8).all(|j| {
+            let (a, b) = (f64::from(j) / 8., f64::from(j + 1) / 8.);
+            let part = [0, 1].map(|k| {
+                let (a, b) = (step[k] * a, step[k] * b);
+                Range(cell[k].0 + a.min(b), cell[k].1 + a.max(b))
+            });
+            let p = on.position(part)[0];
+            (0..3).all(|k| p[k].0 >= region.min[k] && p[k].1 <= region.max[k])
+        })
+    }
+
+    /// Whether an edge of the wall on a line comes nearer than *by* to the segment from *p* to *q*.
+    /// The line itself runs on past its edges and bounds nothing there.
+    fn edge_near(&self, line: usize, p: V3, q: V3, by: f64) -> bool {
+        let rays = self.body.rays;
+        let long = geom::dist(p, q);
+        (self.edges.iter().filter(|e| e.1 == line)).any(|&(e, _)| {
+            let edge = &rays.part.edges[e];
+            // A curve lies this near its points' chords (C19).
+            let chord = match edge.curve {
+                Curve::Line { .. } => SLACK,
+                _ => 0.25 * rays.edge_tol,
+            };
+            let by = by + chord;
+            edge.samples.len() < 2
+                || (edge.samples.windows(2)).any(|w| {
+                    let half = 0.5 * geom::dist(w[0], w[1]);
+                    let mid = scale(add(w[0], w[1]), 0.5);
+                    geom::dist(mid, p) <= half + long + by && between(w[0], w[1], p, q) <= by
+                })
+        })
+    }
+
+    /// Whether no point of the cell with these sides to the wall's own lines is on the face (C): two
+    /// ways on the wall lead to places off it, past none of its edges. `Some(false)` where one leads
+    /// onto it. On each way a line is kept to its side, or no edge on it comes near the way.
+    /// (*lines*: in the order of [`Self::own`].)
+    fn off_face(&self, cell: Patch, lines: &[(Shape, f64, f64)]) -> Option<bool> {
+        let at = cell.map(|c| 0.5 * (c.0 + c.1));
+        let turn = self.on.turn();
+        let wide = self.wide(cell);
+        let from = self.on.at(at);
+        let own: Vec<usize> = (0..self.lines.len())
+            .filter(|&i| self.lines[i].edge.is_some())
+            .collect();
+        let mut first: Option<[f64; 2]> = None;
+        for step in self.steps(&self.on, cell, lines) {
+            self.spend(4 * lines.len());
+            let p = self.on.at([0, 1].map(|k| at[k] + step[k]));
+            // How far the way bends off the straight line between its ends.
+            let bow = match self.on {
+                Shape::Flat(_) => 0.,
+                Shape::Round(_, r) => 0.125 * r * step[0] * step[0],
+            };
+            let past = (lines.iter().zip(&own)).all(|(l, &i)| {
+                Self::along_wall(&self.on, cell, step, std::slice::from_ref(l))
+                    || !self.edge_near(i, from, p, bow + wide + l.2 + NEAR_EDGE)
+            });
+            if !past || !self.stays(cell, step, &self.on) {
+                continue;
+            }
+            match self.body.on_face(self.near.face, p) {
+                Some(true) => return Some(false),
+                Some(false) => match first {
+                    None => first = Some(step),
+                    Some(old) => {
+                        let dot = turn * turn * old[0] * step[0] + old[1] * step[1];
+                        let size = |s: [f64; 2]| (turn * s[0]).hypot(s[1]);
+                        let (a, b) = (size(old), size(step));
+                        if dot < 0.9 * a * b || a.max(b) > 3. * a.min(b) {
+                            return Some(true);
+                        }
+                    }
+                },
+                None => {}
+            }
+        }
+        None
+    }
+
+    /// Whether a cell is settled point by point. `Some(false)` ends the proof.
+    fn by_points(&self, cell: Patch) -> Option<bool> {
+        // Where the deepest doesn't do, a smaller one seldom does: such a cell is divided at once.
+        let kept = (self.left_out.get(), self.deep.get());
+        let deepest = self.at_depth(cell, DEPTHS[3])?;
+        if !deepest {
+            return Some(false);
+        }
+        let booked = (self.left_out.get(), self.deep.get());
+        self.left_out.set(kept.0);
+        self.deep.set(kept.1);
+        let told = DEPTHS[..3].iter().find_map(|&t| self.at_depth(cell, t));
+        if told.is_none() {
+            self.left_out.set(booked.0);
+            self.deep.set(booked.1);
+        }
+        told.or(Some(true))
+    }
+
+    fn at_depth(&self, cell: Patch, t: f64) -> Option<bool> {
+        let under = self.under(t);
+        let at = cell.map(|c| 0.5 * (c.0 + c.1));
+        let (mut open, mut known) = (Vec::new(), Vec::new());
+        for &s in self.theirs() {
+            let f = s.over(&under, cell).f;
+            // (Over holds SLACK already; two more for those within round-off of it.)
+            if f.0 > 2. * SLACK || f.1 < -2. * SLACK {
+                known.push((s, if f.0 > 0. { 1. } else { -1. }));
+            } else {
+                open.push((s, self.local(&s, &under, cell)));
+            }
+        }
+        if open.len() > 3 {
+            return None;
+        }
+        // The wall's own lines: with the strips (i), and those so near that one of (ii) can reach in.
+        let mut own: Vec<(&Line, f64)> = (self.own())
+            .filter(|(l, by)| {
+                let f = self.tight(l, cell).f;
+                let by = by.max(WIDEST);
+                f.0 <= by && f.1 >= -by
+            })
+            .filter(|(l, by)| {
+                let i = self.lines.iter().position(|o| std::ptr::eq(o, *l));
+                let here = self.on.at(at);
+                i.is_none_or(|i| self.edge_near(i, here, here, self.wide(cell) + by + NEAR_EDGE))
+            })
+            .collect();
+        if own.len() > 3 {
+            return None;
+        }
+        let mut widened = false;
+        for key in sides(open.len()) {
+            let pair = |i: usize, j: usize| {
+                let a = (&open[i].1, key[i], 0.);
+                self.empty(cell, a, (&open[j].1, key[j], 0.))
+            };
+            if (0..key.len()).any(|i| (0..i).any(|j| pair(i, j))) {
+                continue;
+            }
+            // (One of known side can empty it as well.)
+            let beside = known.iter().filter(|(s, side)| {
+                let near = (s.off(under.at(cell.map(|c| 0.5 * (c.0 + c.1)))) * side).abs();
+                near < 4. * self.wide(cell) + BESIDE.1
+            });
+            let mut beside = beside.map(|(s, side)| (self.local(s, &under, cell), *side));
+            if !open.is_empty()
+                && beside.any(|(l, side)| {
+                    (0..key.len())
+                        .any(|i| self.empty(cell, (&open[i].1, key[i], 0.), (&l, side, 0.)))
+                })
+            {
+                continue;
+            }
+            let sided: Vec<(Shape, f64)> = open.iter().zip(&key).map(|(o, &k)| (o.0, k)).collect();
+            match self.side(cell, &under, &sided, &known) {
+                Side::Disagree => return Some(false),
+                Side::Told(false) => continue,
+                Side::Told(true) | Side::Unknown => {}
+            }
+            // C. The strips (ii), where a line of the wall is a surface of the other solid as well.
+            if !widened {
+                widened = true;
+                for (line, by) in &mut own {
+                    *by = by.max(self.shared(line, cell, t, &under));
+                }
+            }
+            let locals: Vec<Local> = (own.iter())
+                .map(|(l, _)| self.local(&l.shape, &self.on, cell))
+                .collect();
+            for here in sides(own.len()) {
+                // With p in no strip: its own functions are further from 0 than the strips reach.
+                let apart = |i: usize| (&locals[i], here[i], -own[i].1);
+                let theirs = |i: usize| {
+                    (0..key.len()).any(|j| self.empty(cell, apart(i), (&open[j].1, key[j], 0.)))
+                };
+                let ours = |i: usize| (0..i).any(|j| self.empty(cell, apart(i), apart(j)));
+                if (0..here.len()).any(|i| theirs(i) || ours(i)) {
+                    continue;
+                }
+                let lines: Vec<(Shape, f64, f64)> = (self.own())
+                    .map(|(l, by)| {
+                        if let Some(i) = own.iter().position(|o| std::ptr::eq(o.0, l)) {
+                            return (l.shape, here[i], own[i].1);
+                        }
+                        // One that isn't booked here has a side only if all of the cell lies beyond
+                        // its strip: within it the edge itself can run anywhere. Without a side a
+                        // way counts only if no edge on the line comes near.
+                        let f = self.tight(l, cell).f;
+                        let side = f64::from(i8::from(f.0 > by) - i8::from(f.1 < -by));
+                        (l.shape, side, by)
+                    })
+                    .collect();
+                match self.off_face(cell, &lines) {
+                    Some(true) => {}
+                    // Present and on the face, if these sides occur at all: one place tells.
+                    Some(false) if self.present_at(at, true) => return Some(false),
+                    _ => return None,
+                }
+            }
+        }
+        self.settle(cell, t, &own)
+    }
+
+    /// Half the width, in the line's function, of the strip in which a point's side to a line and
+    /// the side of what lies under it to the other solid's surface there can differ (ii). 0 where
+    /// the two are different surfaces, or the strip would be wide.
+    fn shared(&self, line: &Line, cell: Patch, t: f64, under: &Shape) -> f64 {
+        let wide = self.wide(cell);
+        let here = self.local(&line.shape, &self.on, cell);
+        let apart = |s: &Shape, on: &Shape| {
+            let there = self.local(s, on, cell);
+            // Its frame can face the other way.
+            let way = (there.d[0] * here.d[0] + there.d[1] * here.d[1]).signum();
+            let sloped = (way * there.d[0] - here.d[0]).hypot(way * there.d[1] - here.d[1]);
+            let bent: f64 = (0..3)
+                .map(|k| (way * there.second[k] - here.second[k]).abs())
+                .sum();
+            let third = (there.third + here.third) / 6.;
+            (way * there.mid - here.mid).abs()
+                + sloped * wide
+                + bent * wide * wide
+                + third * wide.powi(3)
+                + 4. * SLACK
+        };
+        let steep = least_slope(&line.over(&self.on, cell), self.on.turn());
+        (self.theirs())
+            // Of one kind, or they are no nearly equal functions.
+            .filter(|s| matches!(s, Shape::Flat(_)) == matches!(line.shape, Shape::Flat(_)))
+            .filter(|s| t + apart(s, &self.on) <= TOUCH)
+            .map(|s| apart(s, under))
+            .filter(|by| by / steep <= WIDEST)
+            .fold(0., f64::max)
+    }
+
+    /// Books the strips of a cell that is settled at a depth.
+    fn settle(&self, cell: Patch, t: f64, own: &[(&Line, f64)]) -> Option<bool> {
+        let turn = self.on.turn();
+        let size = [turn * (cell[0].1 - cell[0].0), cell[1].1 - cell[1].0];
+        let mut strips = Vec::new();
+        for (line, by) in own {
+            let o = self.tight(line, cell);
+            if o.f.0 > *by || o.f.1 < -by {
+                continue;
+            }
+            let width = |k: usize| {
+                let least = o.d[k].0.abs().min(o.d[k].1.abs()) / if k == 0 { turn } else { 1. };
+                (o.d[k].sign() != 0.).then(|| 2. * by / least)
+            };
+            let areas = [0, 1].map(|k| width(k).map(|w| (w, w * size[1 - k])));
+            let best = (areas.into_iter().flatten()).min_by(|a, b| a.1.total_cmp(&b.1))?;
+            strips.push(best);
+        }
+        for (width, area) in strips {
+            let area = area.min(size[0] * size[1]);
+            if width > 2. * R3B {
+                self.leave_out_wide(area, cell);
+            } else {
+                self.leave_out(area);
+            }
+        }
+        if t > DEPTHS[0] {
+            self.deep.set(self.deep.get() + t * size[0] * size[1]);
+        }
+        Some(true)
+    }
+
+    /// Step 6: whether the other solid is shown to be under a place, and the place isn't shown to
+    /// be off the face. Such a place is never booked for the smallness of what it lies in. *sure*:
+    /// whether the place must be shown to be on the face.
+    fn present_at(&self, at: [f64; 2], sure: bool) -> bool {
+        let cell = at.map(|x| Range(x, x));
+        // Not in a strip: not where the edge is, that is, for its line runs on past it.
+        let here = self.on.at(at);
+        let edge = |l: &Line, by: f64| {
+            let i = self.lines.iter().position(|o| std::ptr::eq(o, l));
+            i.is_none_or(|i| self.edge_near(i, here, here, by + NEAR_EDGE))
+        };
+        let mut lines = Vec::new();
+        for (l, by) in self.own() {
+            let f = l.off(&self.on, at);
+            let within = f.abs() <= by + SLACK;
+            if within && edge(l, by) {
+                return false;
+            }
+            lines.push((l.shape, if within { 0. } else { f.signum() }, by));
+        }
+        let mut present = false;
+        for t in [DEPTHS[0], DEPTHS[3]] {
+            let under = self.under(t);
+            let q = under.at(at);
+            // In a strip of (ii) what lies under the place can be past an edge the place is not.
+            let beside = |l: &Line| l.off(&self.on, at).abs() <= self.shared(l, cell, t, &under);
+            if self.own().any(|(l, _)| beside(l) && edge(l, WIDEST)) {
+                continue;
+            }
+            let known: Vec<(Shape, f64)> = self.theirs().map(|s| (*s, s.off(q).signum())).collect();
+            if self.theirs().any(|s| s.off(q).abs() <= 3. * SLACK) {
+                continue;
+            }
+            match self.side(cell, &under, &[], &known) {
+                Side::Told(false) => return false,
+                Side::Told(true) => present = true,
+                Side::Disagree => return true,
+                Side::Unknown => {}
+            }
+        }
+        present && self.off_face(cell, &lines).map_or(!sure, |off| !off)
+    }
+
+    /// Step 6 along a stretch of a line across a cell: one place in every piece of it. It is cut by
+    /// the wall's own lines and the borders of their strips, where the place is, and by every surface
+    /// of the other solid at both depths asked, where what lies under it is. So each piece has one
+    /// answer at each depth.
+    fn present_along(&self, k: usize, s: f64, stretch: Range) -> bool {
+        let place = |t: f64| if k == 0 { [t, s] } else { [s, t] };
+        let mut cuts = vec![stretch.0, stretch.1];
+        for (l, by) in self.own() {
+            for by in [-by, 0., by] {
+                cuts.extend(root(stretch, &|t| l.off(&self.on, place(t)) - by));
+            }
+        }
+        for under in [DEPTHS[0], DEPTHS[3]].map(|t| self.under(t)) {
+            for s in self.theirs() {
+                cuts.extend(root(stretch, &|t| s.off(under.at(place(t)))));
+            }
+        }
+        cuts.sort_by(f64::total_cmp);
+        (cuts.windows(2)).any(|w| w[1] > w[0] && self.present_at(place(0.5 * (w[0] + w[1])), false))
+    }
+
+    /// Step 6 for a cell, along five lines across it each way.
+    fn present_in(&self, cell: Patch) -> bool {
+        const N: usize = 5;
+        (0..2).any(|k| {
+            (0..N).any(|g| {
+                let share = (g as f64 + 0.47) / N as f64;
+                let s = cell[1 - k].0 + share * (cell[1 - k].1 - cell[1 - k].0);
+                self.present_along(k, s, cell[k])
+            })
+        })
+    }
+
+    /// Step 6 between two lines that count as one (C6).
+    fn present_between(&self, a: &Line, b: &Line, cell: Patch) -> bool {
+        (0..2).any(|k| {
+            (0..3).any(|g| {
+                let share = (f64::from(g) + 0.47) / 3.;
+                let s = cell[1 - k].0 + share * (cell[1 - k].1 - cell[1 - k].0);
+                let place = |t: f64| if k == 0 { [t, s] } else { [s, t] };
+                let cross = |l: &Line| root(cell[k], &|t| l.off(&self.on, place(t)));
+                match (cross(a), cross(b)) {
+                    (Some(p), Some(q)) => self.present_along(k, s, Range(p.min(q), p.max(q))),
+                    _ => false,
+                }
+            })
+        })
     }
 }
 
@@ -2207,15 +3067,44 @@ pub(super) fn apart(solid: &Classifier<'_>, probe: &Probe<'_>) -> bool {
     // that takes many boxes, a thin one takes fewer.
     let wide = (0.02 * one.outer.diagonal().min(two.outer.diagonal())).max(4. * BESIDE.0);
     let cover = |pad: f64| cores([&one, &two], widened(&both, pad), pad);
-    let shown = |pad: f64, cores: Vec<Bounds>| apart_in([&one, &two], cores, pad, allowed);
     let (wide, thin) = (0.5 * wide, 2. * BESIDE.0);
-    let mut first = cover(wide);
-    if let Some(cores) = first.take_if(|c| c.len() == 1)
-        && shown(wide, cores)
-    {
-        return true;
+    // First by the order of the lines alone, then point by point as well (C21), which costs more
+    // and refuses some pairs the first proves. Not where a point was found in both solids.
+    for by_point in [false, true] {
+        // Over all boxes tried.
+        let mut spent = [0; 2];
+        let mut shown = |pad: f64, cores: Vec<Bounds>| {
+            apart_in([&one, &two], cores, pad, allowed, by_point, &mut spent)
+        };
+        let (mut first, mut shared) = (cover(wide), false);
+        let mut tries = Vec::new();
+        if let Some(cores) = first.take_if(|c| c.len() == 1) {
+            tries.push((wide, Some(cores)));
+        }
+        tries.push((thin, None));
+        if let Some(cores) = first {
+            tries.push((wide, Some(cores)));
+        }
+        for (pad, cores) in tries {
+            match cores.or_else(|| cover(pad)).map(|c| shown(pad, c)) {
+                Some(Shown::Apart) => return true,
+                Some(Shown::Shared) => shared = true,
+                Some(Shown::Nothing) | None => {}
+            }
+        }
+        if shared {
+            return false;
+        }
     }
-    cover(thin).is_some_and(|c| shown(thin, c)) || first.is_some_and(|c| shown(wide, c))
+    false
+}
+
+/// What the cores tell together.
+enum Shown {
+    Apart,
+    Nothing,
+    /// A point was found that lies in both.
+    Shared,
 }
 
 /// The cores (section 1): boxes that together hold all the two solids can share. One where either
@@ -2261,9 +3150,14 @@ fn halves(core: &Bounds, least: f64) -> Option<[Bounds; 2]> {
 #[derive(Default)]
 struct Booked {
     cells: usize,
+    ways: usize,
+    asked: usize,
+    shared: bool,
     area: f64,
     length: f64,
     corners: usize,
+    /// Of the layers told deeper than the least depth (C21), a volume.
+    deep: f64,
 }
 
 impl Booked {
@@ -2276,20 +3170,38 @@ impl Booked {
     }
 }
 
-fn apart_in(solids: [&Whole<'_>; 2], mut todo: Vec<Bounds>, pad: f64, allowed: f64) -> bool {
-    let (mut booked, mut looked) = (Booked::default(), 0);
+fn apart_in(
+    solids: [&Whole<'_>; 2],
+    mut todo: Vec<Bounds>,
+    pad: f64,
+    allowed: f64,
+    by_point: bool,
+    spent: &mut [usize; 2],
+) -> Shown {
+    let [ways, asked] = *spent;
+    let (mut booked, mut looked) = (
+        Booked {
+            ways,
+            asked,
+            ..Booked::default()
+        },
+        0,
+    );
     while let Some(core) = todo.pop() {
         looked += 1;
-        match apart_near(solids, &core, pad, allowed, &mut booked) {
+        let told = apart_near(solids, &core, pad, allowed, &mut booked, by_point);
+        *spent = [booked.ways, booked.asked];
+        match told {
             Told::Apart => {}
-            Told::Refuse => return false,
+            Told::Refuse if booked.shared => return Shown::Shared,
+            Told::Refuse => return Shown::Nothing,
             Told::Divide => match halves(&core, 0.1 * pad) {
                 Some(two) if looked <= MAX_BOXES => todo.extend(two),
-                _ => return false,
+                _ => return Shown::Nothing,
             },
         }
     }
-    true
+    Shown::Apart
 }
 
 /// What one core tells.
@@ -2306,6 +3218,7 @@ fn apart_near(
     pad: f64,
     allowed: f64,
     booked: &mut Booked,
+    by_point: bool,
 ) -> Told {
     let region = widened(core, pad);
     let [Some(a), Some(b)] = solids.map(|s| Body::of(s, &region)) else {
@@ -2327,13 +3240,19 @@ fn apart_near(
     booked.corners += a.corners + b.corners;
     let proved = [(&a, &b), (&b, &a)].into_iter().all(|(one, other)| {
         one.near.iter().all(|n| {
-            Cut::of(n, one, other, &region).is_some_and(|c| {
+            Cut::of(n, one, other, &region, by_point).is_some_and(|c| {
                 // What is booked only grows: once it is too much there is no proof.
                 let mut cells = booked.cells;
+                c.ways.set(booked.ways);
+                c.asked_at.set(booked.asked);
                 let proved = c.proved(core, &mut cells, &|here| booked.fits(here, allowed));
                 booked.cells = cells;
+                booked.ways = c.ways.get();
+                booked.asked = c.asked_at.get();
+                booked.shared |= c.shared.get();
                 booked.area += c.left_out.get();
-                proved
+                booked.deep += c.deep.get();
+                proved && booked.deep <= allowed
             })
         })
     });
@@ -2491,7 +3410,7 @@ mod tests {
         let body = Body::of(&whole, &region).unwrap();
         let round = |n: &&Near| matches!(n.shape, Shape::Round(..));
         let near = body.near.iter().find(round).unwrap();
-        let mut cut = Cut::of(near, &body, &body, &region).unwrap();
+        let mut cut = Cut::of(near, &body, &body, &region, true).unwrap();
         cut.lines.clear();
         let v = cut.on.place(region.centre())[1];
         let way = Way {
@@ -2795,7 +3714,7 @@ mod tests {
         let body = Body::of(&whole, &region).unwrap();
         let flat = |n: &&Near| matches!(n.shape, Shape::Flat(..));
         let near = body.near.iter().find(flat).unwrap();
-        let mut cut = Cut::of(near, &body, &body, &region).unwrap();
+        let mut cut = Cut::of(near, &body, &body, &region, true).unwrap();
         let Shape::Flat(wall) = cut.on else {
             panic!("flat")
         };
@@ -2824,6 +3743,47 @@ mod tests {
         }
     }
 
+    /// A tube's end cut to a bar with rounded edges: where the rounds run out, no cell settles by the
+    /// order of its lines, only point by point.
+    #[test]
+    fn a_tube_cut_to_a_rounded_bar_shares_nothing() {
+        let part = fixture("touching/tube_cut_to_a_rounded_bar.step.gz");
+        for (a, b) in [(0, 1), (1, 0)] {
+            let body = Classifier::for_solid(&part, a);
+            let probe = Probe::Solid(RayCaster::for_solid(&part, b));
+            assert!(apart(&body, &probe), "{a} {b}");
+            assert_eq!(common_volume(&body, &probe), Some(0.), "{a} {b}");
+        }
+        // One solid moved down by 0.02 mm: the bar leaves the tube, and the tube goes into the bar.
+        let down = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., -0.02]];
+        let low = part.transformed(&down).unwrap();
+        for tool in [0, 1] {
+            let body = Classifier::for_solid(&part, 1 - tool);
+            let probe = Probe::Solid(RayCaster::for_solid(&low, tool));
+            let apart_now = tool == 0;
+            assert_eq!(apart(&body, &probe), apart_now, "{tool}");
+            assert_eq!(
+                common_volume(&body, &probe) == Some(0.),
+                apart_now,
+                "{tool}"
+            );
+        }
+    }
+
+    /// A pin over a bar's round, its near side at the line where the round runs out of the top, and so
+    /// little in the bar that only a sliver is shared: no proof and no 0. It would be proved apart if a
+    /// way weren't held to its sides at its end, or came past an edge of the wall.
+    #[test]
+    fn a_pin_in_a_bar_beside_its_round_is_seen() {
+        let part = fixture("touching/pin_beside_a_round.step.gz");
+        for by in [3e-6, 1e-5] {
+            let low = moved(&part, [0., 0., -by]);
+            for (proved, volume) in asked((&part, 0), (&low, 1)) {
+                assert!(!proved && volume != Some(0.), "{by}: {volume:?}");
+            }
+        }
+    }
+
     /// Solids that only touch, but where that isn't shown: what is booked beside their edges may
     /// hide too much of so small a tee. A rod on a block, its side split into faces, is shown to.
     #[test]
@@ -2836,6 +3796,128 @@ mod tests {
             let [straight, turned] = shown;
             assert_eq!(proofs, [straight, straight, turned, turned], "{name}");
         }
+    }
+
+    /// Whether an edge comes near a way is told by its chords: never further than it is.
+    #[test]
+    fn an_edge_near_a_way_is_not_missed() {
+        // Two segments, against places along both.
+        let on = |a: V3, b: V3, t: f64| add(a, scale(sub(b, a), t));
+        let place = |k: u32| {
+            [1., 1.618, 2.414].map(|x: f64| ((f64::from(k) + 1.) * x * 0.7548).fract() - 0.5)
+        };
+        for k in 0..300 {
+            let [a, b, p, q] = [0, 1, 2, 3].map(|j| place(4 * k + j));
+            // (Every third pair nearly parallel, every fifth a single place.)
+            let q = if k % 3 == 0 {
+                add(p, scale(sub(b, a), 0.7))
+            } else {
+                q
+            };
+            let q = if k % 5 == 0 { p } else { q };
+            let steps = (0..=40).map(|i| f64::from(i) / 40.);
+            let least = (steps.clone())
+                .flat_map(|s| steps.clone().map(move |t| (s, t)))
+                .map(|(s, t)| geom::dist(on(a, b, s), on(p, q, t)))
+                .fold(f64::INFINITY, f64::min);
+            let told = between(a, b, p, q);
+            assert!(
+                told <= least + 1e-12 && told > least - 0.03,
+                "{k}: {told} {least}"
+            );
+        }
+        // The edges of walls, straight, round and splines, against the curves themselves.
+        let part = fixture("touching/tube_cut_to_a_rounded_bar.step.gz");
+        let solid = Classifier::for_solid(&part, 1);
+        let whole = Whole::of(&solid).unwrap();
+        let region = widened(&solid.rays().bounds(), 1.);
+        let body = Body::of(&whole, &region).unwrap();
+        let mut close = 0;
+        for near in &body.near {
+            let cut = Cut::of(near, &body, &body, &region, true).unwrap();
+            for &(e, line) in &cut.edges {
+                let (a, b) = part.edge_interval(e);
+                for k in 0..40 {
+                    let at = a + (b - a) * (f64::from(k) + 0.37) / 40.;
+                    let c = part.edges[e].curve.value(at);
+                    let far = [1e-5, 1e-3, 0.1][k as usize % 3];
+                    let p = add(c, scale(unit(place(k)).unwrap(), far));
+                    let q = add(p, scale(unit(place(k + 7)).unwrap(), 0.3 * far));
+                    assert!(cut.edge_near(line, p, q, far * 1.001), "{e} {at} {far}");
+                    close += 1;
+                }
+            }
+        }
+        assert!(close > 400, "{close}");
+    }
+
+    /// The factor of a mix may change over a cell, but never below 0 (C21, A): here it would, and the
+    /// two sides do occur together.
+    #[test]
+    fn a_mix_with_a_factor_below_zero_tells_nothing() {
+        let round = |origin: V3, z: V3, r: f64| {
+            let z = unit(z).unwrap();
+            let x = unit(cross(z, [0.3, -0.5, 0.8])).unwrap();
+            Shape::Round(Frame::new(origin, x, cross(z, x), z), r)
+        };
+        let wall = Shape::Flat(Frame::new(
+            [0.; 3],
+            [1., 0., 0.],
+            [0., 1., 0.],
+            [0., 0., 1.],
+        ));
+        let one = round([-2.6, -2.8, -2.3], [1., 1., 0.], 2.8);
+        let two = round([3.4, -4.9, 2.], [0., 0.5, 0.75_f64.sqrt()], 5.4);
+        let cell = [Range(-1.16, 1.16); 2];
+        let at = wall.at([-1.102, 1.102]);
+        assert!(one.off(at) > 0.05 && two.off(at) > 0.05);
+        let [a, b] = [one, two].map(|s| Local::of(&s, &wall, cell, 1.));
+        assert!(!empty(cell, 1., (&a, 1., 0.), (&b, 1., 0.)));
+    }
+
+    /// Two equal rounds that meet on a mitre, and its plane: just under the wall "past the plane"
+    /// and "still outside the other round" exclude each other. That is shown for cells far larger
+    /// than the depth, and never where a place has both.
+    #[test]
+    fn a_mitre_is_told_by_a_mix() {
+        let frame = |x, y, z| Frame::new([0.; 3], x, y, z);
+        let wall = Shape::Round(frame([1., 0., 0.], [0., 0., -1.], [0., 1., 0.]), 2.);
+        let deep = Shape::Round(
+            frame([1., 0., 0.], [0., 0., -1.], [0., 1., 0.]),
+            2. - 1.9e-6,
+        );
+        let other = Shape::Round(frame([0., 1., 0.], [0., 0., 1.], [1., 0., 0.]), 2.);
+        let mitre = Shape::plane([0.; 3], [1., -1., 0.]).unwrap();
+        let (mut told, mut both) = (0, 0);
+        for k in 0..400 {
+            let u = -1.5 + 3. * f64::from(k) / 399.;
+            let half = [1e-4, 1e-3, 5e-3, 0.02][k as usize % 4];
+            let v = 2. * u.cos() + [0., 0.5, -0.5, 1.5][k as usize / 4 % 4] * half;
+            let cell = [Range::around(u, 0.5 * half), Range::around(v, half)];
+            for (on, p, q) in [
+                (&deep, 1., 1.),
+                (&deep, 1., -1.),
+                (&wall, -1., -1.),
+                (&deep, -1., 1.),
+            ] {
+                let [a, b] = [&other, &mitre].map(|s| Local::of(s, on, cell, 2.));
+                let shown = empty(cell, 2., (&a, p, 0.), (&b, q, 0.));
+                let place = |i: i32, j: i32| {
+                    let at = |c: Range, i: i32| c.0 + (c.1 - c.0) * f64::from(i) / 20.;
+                    on.at([at(cell[0], i), at(cell[1], j)])
+                };
+                let occurs = (0..=20).any(|i| {
+                    (0..=20).any(|j| {
+                        let x = place(i, j);
+                        p * other.off(x) >= 0. && q * mitre.off(x) >= 0.
+                    })
+                });
+                assert!(!(shown && occurs), "{k} {p} {q}");
+                told += i32::from(shown && half > 1e-3);
+                both += i32::from(occurs);
+            }
+        }
+        assert!(told > 100 && both > 100, "{told} {both}");
     }
 
     /// Curved faces that meet at a point: the lens they share is far smaller than it is wide. A
