@@ -4,6 +4,12 @@ All notable changes to quiddity-rust and haecceity. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Alpha 1's gates and their evidence are
 in [docs/alpha1.md](docs/alpha1.md).
 
+## Unreleased
+
+### Changed
+
+- **haecceity writes PMI to a STEP file about six times faster (#1019).** The schema check after the write asked the same things of every record. It now works them out once for each entity type, and looks for the file's own rule violations only when the result has one. Files and reports are unchanged.
+
 ## 0.7.8-rc.1 (2027-01-01)
 
 **A release candidate, for users of 0.7.7 to try.** More notches, steps and touching parts are read right, and several wrong answers are gone that came without a warning. What is still wrong is listed below; the worst of it is not new.

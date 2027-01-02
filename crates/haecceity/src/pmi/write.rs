@@ -1601,14 +1601,19 @@ fn write_attempt(
         return Err(WriteError::Schema(bad));
     }
     report.preexisting_violations = old;
-    let before: BTreeSet<(u64, &'static str)> = express_rules::check_edition(doc, edition)
-        .into_iter()
-        .map(|v| (v.id, v.rule))
-        .collect();
-    let (new, kept): (Vec<RuleViolation>, Vec<RuleViolation>) =
-        express_rules::check_edition(&after, edition)
+    let broken = express_rules::check_edition(&after, edition);
+    // Only a violation in the result asks whether the file already had it.
+    let before: BTreeSet<(u64, &'static str)> = if broken.is_empty() {
+        BTreeSet::new()
+    } else {
+        express_rules::check_edition(doc, edition)
             .into_iter()
-            .partition(|v| !before.contains(&(v.id, v.rule)));
+            .map(|v| (v.id, v.rule))
+            .collect()
+    };
+    let (new, kept): (Vec<RuleViolation>, Vec<RuleViolation>) = broken
+        .into_iter()
+        .partition(|v| !before.contains(&(v.id, v.rule)));
     // Resolve an allowlist registered at emission sites, never by population/type alone.
     // Only additions have NewIds: kept/replaced records cannot enter this exemption.
     let allowed: BTreeSet<_> = practice_exemptions
