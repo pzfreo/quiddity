@@ -957,7 +957,12 @@ impl<'c, 'a> Scan<'c, 'a> {
             .filter(|(sign, ..)| open_sign.is_none_or(|open| open == *sign))
             .all(|(sign, end, beyond)| {
                 let want = -f64::from(sign);
-                let (ledges, faces) = end_cap_cover(&self.faces, &foot, depth_axis, end, want);
+                // A flat floor below a chamfer or a round is near this end, but no ledge at it.
+                let level: Vec<Face> = (self.faces.iter())
+                    .filter(|f| (center(&f.bb, depth_axis) - end).abs() <= WALL_SLACK)
+                    .cloned()
+                    .collect();
+                let (ledges, faces) = end_cap_cover(&level, &foot, depth_axis, end, want);
                 if !faces.is_empty() {
                     let cuts = self.cylinders.iter().filter(|c| c.concave);
                     let taken = self.taken_from_cap(cuts, &faces, &foot, (depth_axis, end));
@@ -2094,6 +2099,8 @@ mod cut_wall_tests {
         // This slot, between the walls that no hole cuts, is read without the cut wall, too.
         check("round_floor_square", &[("slot", [10., 10., 7.])], true);
         check("chamfered_floor", &[], true);
+        // So narrow that the chamfers take most of the floor: no slot that is open below.
+        check("narrow_chamfered_floor", &[], true);
         check("divided_across_the_cut", &[("pocket", [5., 16., 8.])], true);
     }
 

@@ -172,6 +172,9 @@ PARTS = {
     "chamfered_floor": less(
         floor_edges(BRepFilletAPI_MakeChamfer, plate(box(12, 8, 14, 20, 24, 40)), 1, 14), hole(20, 15, 4)
     ),
+    "narrow_chamfered_floor": less(
+        floor_edges(BRepFilletAPI_MakeChamfer, plate(box(10, 7, 23, 10.6, 10, 40)), 0.25, 23), hole(10.9, 8.5, 1)
+    ),
     "blind_slot": less(plate(box(12, -1, 12, 20, 20, 40)), hole(20, 10, 4)),
     "pocket_beside_a_groove": less(
         plate(box(20, 14, 6, 29, 26, 40), box(16, -1, 14, 20, 31, 40)), hole(24.5, 26, 3)
