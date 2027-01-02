@@ -106,7 +106,7 @@ fn project(
             for (letter, positions) in [(r.axis, &r.positions), (r.other_axis, &r.other_positions)]
             {
                 if let Some(k) = ['x', 'y'].iter().position(|&a| a == letter) {
-                    out.extend(positions.iter().map(|p| (k, **p, faces.clone())));
+                    out.extend(positions.iter().map(|p| (k, *p.raw(), faces.clone())));
                 }
             }
         }
@@ -452,7 +452,8 @@ pub(super) fn recognise(
             let run = ['x', 'y', 'z'].iter().position(|&a| a == s.axis)?;
             let across: Vec<_> = (0..3).filter(|&k| k != run).collect();
             let section = s.section.map(|p| {
-                let mut at = *s.at;
+                let mut at = *s.at.raw();
+                let p = p.raw();
                 at[across[0]] = p[0];
                 at[across[1]] = p[1];
                 at
@@ -610,12 +611,18 @@ pub(super) fn recognise(
     for p in &mut shoulders {
         p.support.faces.sort_unstable();
         p.support.faces.dedup();
-        // The riser's position is published to 0.001 mm; its plane has the exact one.
-        let plane = planes.iter().find(|s| {
-            s.axis == p.axis
-                && (s.support.at[s.axis] - p.support.at[p.axis]).abs() < 1e-4
-                && s.support.faces.iter().any(|f| p.support.faces.contains(f))
-        });
+        let plane = planes
+            .iter()
+            .filter(|s| {
+                s.axis == p.axis
+                    && (s.support.at[s.axis] - p.support.at[p.axis]).abs() < 1e-4
+                    && s.support.faces.iter().any(|f| p.support.faces.contains(f))
+            })
+            .min_by(|a, b| {
+                let d = |s: &Plane| (s.support.at[s.axis] - p.support.at[p.axis]).abs();
+                d(a).total_cmp(&d(b))
+                    .then(a.support.feature.cmp(&b.support.feature))
+            });
         p.support.plane = plane.is_some();
         if let Some(plane) = plane {
             p.support.at[p.axis] = plane.support.at[p.axis];
@@ -629,8 +636,6 @@ pub(super) fn recognise(
         // A bounded shoulder station on no plane (a ramp's end) is where its riser meets the
         // faces it bounds: add the neighbouring faces that end exactly at that station, so each
         // station has its own physical faces to anchor (CTC-04's ramp 393 at x 60 and 130).
-        // The riser evidence publishes its positions to 0.001 mm; the station becomes the exact
-        // bound those faces end at.
         if !p.support.plane {
             let at = p.support.at[p.axis];
             let meeting: Vec<(usize, f64)> = p
