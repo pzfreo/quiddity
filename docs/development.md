@@ -24,6 +24,21 @@ output to improve metrics, loosen a tolerance, or regenerate expectations merely
 failure pass. Investigate against the functional tests and rules, then review an intentional
 behavior change and its decompressed snapshot diff.
 
+## Quick local tests
+
+While editing, run the quick tests on an incremental build:
+
+```sh
+python3 tools/quick_test.py                 # leaves out tests recorded at over a second
+python3 tools/quick_test.py --affected      # also the slow tests for the Rust files changed since origin/main
+python3 tools/quick_test.py -- name_of_test # arguments after -- go to cargo nextest run
+```
+
+It needs `cargo-nextest`. It builds with the `fast` profile (`Cargo.toml`): the release
+optimisation, compiled incrementally. The times come from `.config/test-times.json`, and a test
+with no recorded time runs. This is for the edit loop; the full checks below, or CI, still decide
+whether a change passes.
+
 ## Regression snapshots
 
 Commit source and input changes before generating, so provenance identifies a reproducible
