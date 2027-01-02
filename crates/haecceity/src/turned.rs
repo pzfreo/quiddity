@@ -474,7 +474,8 @@ impl Part {
             }
         };
         // Where a piece left out may have been: in the stretches of the samples placed before and after it,
-        // and between those. With none on one side it may have been anywhere.
+        // and between those (or anywhere on a closed profile if they differ). With none on one side it may
+        // have been anywhere.
         let gaps: Vec<Option<[f64; 2]>> = (left_out.iter())
             .map(|&(e, i)| {
                 let at = |k: usize| placed.get(&(e, k)).copied();
@@ -487,7 +488,7 @@ impl Part {
             gaps.iter().any(|gap| {
                 gap.is_none_or(|ends| {
                     let [a, b] = ends.map(|p| between(p, necks));
-                    a != b && (round.is_finite() || (a.min(b)..=a.max(b)).contains(&stretch))
+                    (a != b && round.is_finite()) || (a.min(b)..=a.max(b)).contains(&stretch)
                 })
             })
         };
@@ -727,7 +728,8 @@ fn around(edges: &[(P, P)]) -> (P, P) {
 /// Whether a surface closed in one parameter is turned round one straight axis, a stretched one
 /// included: the middles of its rings lie on a line square to the widest of them, to within [`BEND`] of
 /// that one's width. *at* gives the surface at a share of the turn and a place on the profile.
-/// A wire or pipe swept along a curve is closed as well, and has no such axis.
+/// A wire or pipe swept along a curve is closed as well, and has no such axis, or a narrow place in it
+/// would be taken for a neck of a turned face.
 fn one_axis(breaks: &[f64], at: &dyn Fn(f64, f64) -> V3) -> bool {
     let middle = |p: f64| geom::scale(geom::add(at(0.0, p), at(0.5, p)), 0.5);
     let wide = |p: f64| geom::dist(at(0.0, p), at(0.5, p));
@@ -768,8 +770,8 @@ fn least(
         *last = p1;
     }
     let wide: Vec<f64> = at.iter().map(|&p| ring(p)).collect();
-    // From place *k* on, one way: whether the profile widens before it gets as narrow again. At an end
-    // there is nothing to widen.
+    // From place *k* on, one way: whether the profile widens before it gets as narrow again, lest a
+    // waist in a slim part be taken for a place of the axis. At an end there is nothing to widen.
     let last = at.len() - 1;
     let widens = |k: usize, low: f64, up: bool| {
         let mut j = k;

@@ -1662,7 +1662,11 @@ fn a_slim_part_and_a_bridged_window_stay_whole() {
 /// as an edge there. And a whole shell of 0.05 mm with a seam wound round it: samples found in the wrong
 /// place beside its neck are many enough to pass for the file's own noise, were that not held to what
 /// counts as touching. One of 0.2 mm in three decimals, whose samples all lie further off the surface than
-/// a fixed limit would allow.
+/// a fixed limit would allow. A bent horn whose seam is cut short at its neck: a section swept along a bend
+/// is not turned round one axis. A slim needle whose seam stops at its waist: a waist in a part slim all
+/// along is no place of the axis. A lobe with half its seam off the surface: a stretch with a piece of the
+/// seam left out isn't told. And one whose left-out piece has both neighbours in the same stretch, which
+/// isn't told either.
 #[test]
 fn a_face_holds_its_own_lobes_and_no_others() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -1703,6 +1707,36 @@ fn a_face_holds_its_own_lobes_and_no_others() {
                 ([0.1269, 0.2486, -0.2732], off),
                 ([-0.0817, 0.2197, -0.5374], off),
             ],
+        ),
+        (
+            "horn_of_two_lobes_cut_at_its_neck.step",
+            vec![
+                ([1.82422, -2.52424, 6.14943], within),
+                ([1.32684, -2.33391, 6.02123], within),
+                ([1.69792, -2.16329, 5.51691], within),
+                ([1.13077, 0.58958, 2.33003], off),
+            ],
+        ),
+        (
+            "needle_with_a_waist_cut_there.step",
+            vec![
+                ([-4.10018, 1.53068, -2.66668], within),
+                ([-5.30204, 1.97889, -3.44428], within),
+                ([-6.50172, 2.42613, -4.22578], within),
+                ([-0.10544, -0.00431, -0.08055], off),
+            ],
+        ),
+        (
+            "lobe_with_half_its_seam_off_the_surface.step",
+            vec![
+                ([0.80294, 1.88513, 2.52281], within),
+                ([0.58809, 1.93890, 2.60589], within),
+                ([0.84207, 1.60941, 2.49369], within),
+            ],
+        ),
+        (
+            "lobe_with_a_hidden_piece_of_seam.step",
+            vec![([0.96413, 1.93588, 2.77385], within)],
         ),
     ] {
         let part = haecceity::read_step_file(&dir.join(name)).unwrap();
