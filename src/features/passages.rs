@@ -571,7 +571,7 @@ pub fn legacy_roster(ctx: &Context<'_>) -> Vec<(Passage, Vec<usize>)> {
             at[others[1]] = middle[1];
             let passage = Passage {
                 axis: ["x", "y", "z"][ring.axis].into(),
-                sides: ring.nodes.len(),
+                sides: ring.section.len(),
                 length: py::round_to(ring.high - ring.low, 3),
                 at: at.map(|c| py::round_to(c, 3)),
                 section: ring
