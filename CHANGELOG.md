@@ -6,11 +6,54 @@ in [docs/alpha1.md](docs/alpha1.md).
 
 ## Unreleased
 
+- **haecceity: a turned face could be read as the other part of its surface (For #983).** Where a turned profile runs from its axis back to it, as in a cone with a rounded tip whose arc isn't centred exactly, a face on one part of it could be read as the other part. `Classifier::classify` then called points inside the solid `Out`, and `FaceProbe::distance`, `Part::bounds`, `solid_bounds` and `face_bounds` were wrong with it, without a warning.
+  - **Now** such a face is read from its seam, the edge it uses twice: the face lies on both sides of it. A hole, flat or peg on the axis stays open however small it is: what counts as a point on the axis is measured by how exactly the file's edges lie on the surface, not by a fixed length.
+  - **What you may notice:** boxes, distances and inside or outside of such parts are right where they were wrong. A stretched ball among our test files had a box 0.12 mm high and has 4.03 now.
+  - **How much:** 12,533 made-up turned faces were compared with closed forms: full turns, tips, lobes, and holes, pegs and flats beside the axis from ordinary to a thousandth of a millimetre. 6,699 were right before and all still are. Of the 5,834 wrong ones 5,172 are right now.
+  - **Not cured:** the other 662 are read as before. In most of them nothing in the file tells which part is meant, or no edge reaches the narrow place the question is about, such as 61 tips on a full circle that is turned through its own axis.
+  - **Not covered:** faces without a seam, such as half a turn, are read as before and can still be wrong (#992, #956). So is `Part::domain`, and with it the outline of such a face in drawings.
+  - **Turned faces that are drilled across can still be read wrong:** 22 of 720 files made with Open CASCADE, all with a hole drilled beside the axis. They were wrong before too.
+  - **Single points beside the axis:** within a few hundredths of a millimetre of a narrow neck or a small rim they can still come out wrong or `Unknown`.
+  - **Worse than before, in hand-made files only:** a face that goes all the way round without a seam, cut by an edge that ends free within 0.002 mm of a narrow place on its axis, can lose the part beyond it, where it was right before (217 files, necks up to 0.03 mm). We know of no program that writes this.
+  - **A face of two lobes whose seam is cut short at a neck of up to about 0.003 mm** is held only as far as the seam goes. Before, such a face held nothing. In files with few decimals it can't be told from a face of one lobe.
+  - **Volumes and areas** are worked out as before. But in files with senses written the wrong way round, five had a wrong volume, by 5 to 49%, and get none now, because the check of senses at import no longer turns faces on a wrong reading. Three of them lose a face's area that was right, as do two rounded copies.
+  - **Time:** files with many such faces take up to 20% longer to read and ask (60 files with small rims), 7% over 102 ordinary turned faces. Parts without such a face take as long as before.
+
 - **haecceity: a mesh is closed in more cases (For #983).** Where a triangle came out facing against the surface, `Part::mesh` left it out, and that left a hole with three open sides, even with every face meshed. It happened round the pole of a ball or cone written as a spline, and with long thin triangles in flat and spline faces.
   - **Now** such a triangle inside a face shares its corners out with its neighbour instead. Only where both new triangles face the surface's way, keep to the chordal deflection asked for, and lie on no side that is there already.
   - **How much:** of our 1,780 readable test files, meshed to a thousandth of the part's diagonal, 51 had a hole from such a triangle, now 36. Three times finer it is 44 and 36, ten times coarser 52 and 40, fifty times coarser 52 and 32. At none of the four has a file more open sides or more refused faces than before. All other meshes are the same to the last bit.
-  - **A mesh can still have a hole.** Not cured are such triangles on a face's boundary, and groups of them where the neighbour is folded as well. To know, pass the whole result of `Part::mesh` to `mesh::open_edges`: the mesh is closed if every face is meshed and the counts are all zero. `FaceMesh::folded_dropped` counts the triangles left out. Both are in the documentation of `Part::mesh` now.
+  - **A mesh can still have a hole.** Not cured are such triangles on a face's boundary, groups of them where the neighbour is folded as well, and those where the swap would fold again or leave the deflection. To know, pass the whole result of `Part::mesh` to `mesh::open_edges`: the mesh is closed if every face is meshed and the counts are all zero. `FaceMesh::folded_dropped` counts the triangles left out. Both are in the documentation of `Part::mesh` now.
   - A face that was refused because too much of it came out folded is given now only if it is closed, and refused as before if folds are left.
+
+## 0.7.8-rc.1 (2027-01-01)
+
+**A release candidate, for users of 0.7.7 to try.** More notches, steps and touching parts are read right, and several wrong answers are gone that came without a warning. What is still wrong is listed below; the worst of it is not new.
+
+- **What you must do.** Nothing for most. Manifests written by 0.7.7 must be made again, as after every release. Make saved results again for parts where one flat STEP face holds several separate areas, or where a step's wall is divided into faces.
+- **If a Python program of yours turns warnings into errors:** it now also stops at a part where one flat face holds several separate areas, or where a flat face's outlines cross or touch.
+- **What you gain.**
+  - A part where one flat STEP face holds several separate areas is read as if they were separate faces. Before, one such face could cost it all its features.
+  - Short square notches cut in from an edge are found, and steps and ramps whose wall is divided into faces. Such a ramp has its two dimensions again.
+  - Depths of holes and counterbores are given unrounded too, in the new key `exact_depth`.
+  - Balls without a full seam, such as a bead with a bore or a ball with a flat, are read on the right side: points, shared volumes, boxes and drawings. Points beside the tip of a cone or the pole of a ball are, too.
+  - More pairs of solids that only touch get their shared volume of 0, such as a nut on a rod, and more with round walls that dip into flat ones get a volume.
+  - `Part::bounds` no longer stops the program on threads with very short spline edges.
+  - New in Rust, only on request: features from a triangle mesh.
+- **What reads differently.**
+  - **Two openings in line with a floor or skin between them** are two slots now, where the floor is thicker than 0.001 mm. Up to 1% of material used to count as nothing, so there can be two short slots for one long one.
+  - **A short notch** is in `edge_open_prismatic_recesses` and `section_recesses`, and some of the `step_levels` it gave before are gone.
+  - **Sizes from a mesh are estimates:** status `estimated_from_mesh`, never `verified`.
+  - Later numbers of `risers`, and the names in the dimension plan that list a wall's faces, can move for a part with a divided wall.
+- **What is still wrong, without a warning.** All of it is so in 0.7.7 too.
+  - **Thin closed outlines:** if a file writes the edge of a thin blade or foil as one closed spline and cuts it into several edges, a volume can come out up to three times too large, with the solid called valid. It begins where the two sides are nearer together than about 1/300 of the outline's length, at a sharp end already at 1/30. No edge in our 6,322 readable test files is affected (For #858).
+  - **Turned parts that come to a point on their axis,** written as splines, such as rounded tips and lenses: points inside can read as outside, and boxes and distances can be wrong (#983, #956).
+  - **A pocket or slot with a hole that cuts into its wall** can be missing, or be given as two thin false ones (#714). So can one whose corner a hole takes away.
+  - **Spline faces that close on themselves:** a hole in one can count as material, and a piece of a ring can get an area several times too large (#858).
+  - **Meshes:** about 1 part in 40 gets a small hole in its mesh, even with every face meshed. Ask `mesh::open_edges` over the whole part.
+  - **A hole that just touches a wall:** if the file writes the flat faces beside it as one face, the part can have no features. Here a warning names the face, but its reason is wrong (#986).
+- **What is still missing.** Many solids that touch at rounded edges or at cones, balls and tori still get no shared volume. No answer means not known, never zero.
+- **Compared with 0.7.7** on 7,216 test files: 85 read differently, all made-up parts and each for a reason listed below. Nothing 0.7.7 had right was lost there, apart from the `step_levels` of short notches named above.
+- **Time.** As 0.7.7 on five large parts: reading, recognition, face measurements, datums and plan together take between 0.1% fewer and 0.3% more instructions. A small part can take longer: a stepped shaft takes 8.6 billion instead of 5.0, about 0.4 seconds more, because a volume that can't be measured is tried a second way.
 
 - **One flat STEP face that bounds separate regions is recognised as those regions (For #986).** STEP asks that a face be connected, but some systems write faces that share a plane as one, such as the rim of an open box and the rim of a post standing in it. One such face made the whole solid count as faulty: features were lost, or found but `unproved`, also far away from it.
   - **Now:** recognition, evidence, fingerprints and the dimension plan work on a copy of the part in which each region is a face of its own. An open box with a drilled post gets its hole, pocket and step levels, as it does when the two rims are two faces.
@@ -91,18 +134,6 @@ in [docs/alpha1.md](docs/alpha1.md).
 - **Two openings in line are one slot only if nothing is left between them (For #998).** Where something crosses a slot, its two arms are read as one slot. That was also done where up to 1% of the gap was material, such as a floor 0.129 mm thick under a 6 mm deep pocket between two openings: one slot of 20 mm was given for two of 8 mm. Near 1% the last digits decided, so the same part could give one slot or two after it was moved. And a floor or skin of up to 0.1 mm wasn't seen at all.
   - **What you get:** two slots, if the floor or skin between them is thicker than 0.001 mm, wherever the part lies. Nearer than that a floor can't be told from the rounding of a file with few decimals, which mustn't split a slot that is one. Where rounding leaves no answer at all so close to the floor, it is asked 0.1 mm off it, as before, and a floor up to that thick stays unseen there.
   - **Not covered:** two openings with rounded ends can still get the full-length slot as well, beside the two short ones, as before. And a rib of up to 0.1 mm along a side wall of the gap (at most a quarter of the slot's width) still isn't seen, because a slot's width is rounded and its walls may lean a little.
-- **haecceity: a turned face could be read as the other part of its surface (For #983).** Where a turned profile runs from its axis back to it, as in a cone with a rounded tip whose arc isn't centred exactly, a face on one part of it could be read as the other part. `Classifier::classify` then called points inside the solid `Out`, and `FaceProbe::distance`, `Part::bounds`, `solid_bounds` and `face_bounds` were wrong with it, without a warning.
-  - **Now** such a face is read from its seam, the edge it uses twice: the face lies on both sides of it. A hole, flat or peg on the axis stays open however small it is: what counts as a point on the axis is measured by how exactly the file's edges lie on the surface, not by a fixed length.
-  - **What you may notice:** boxes, distances and inside or outside of such parts are right where they were wrong. A stretched ball among our test files had a box 0.12 mm high and has 4.03 now.
-  - **How much:** 12,533 made-up turned faces were compared with closed forms: full turns, tips, lobes, and holes, pegs and flats beside the axis from ordinary to a thousandth of a millimetre. 6,699 were right before and all still are. Of the 5,834 wrong ones 5,172 are right now.
-  - **Not cured:** the other 662 are read as before. In most of them nothing in the file tells which part is meant, or no edge reaches the narrow place the question is about, such as 61 tips on a full circle that is turned through its own axis.
-  - **Not covered:** faces without a seam, such as half a turn, are read as before and can still be wrong (#992, #956). So is `Part::domain`, and with it the outline of such a face in drawings.
-  - **Turned faces that are drilled across can still be read wrong:** 22 of 720 files made with Open CASCADE, all with a hole drilled beside the axis. They were wrong before too.
-  - **Single points beside the axis:** within a few hundredths of a millimetre of a narrow neck or a small rim they can still come out wrong or `Unknown`.
-  - **Worse than before, in hand-made files only:** a face that goes all the way round without a seam, cut by an edge that ends free within 0.002 mm of a narrow place on its axis, can lose the part beyond it, where it was right before (217 files, necks up to 0.03 mm). We know of no program that writes this.
-  - **A face of two lobes whose seam is cut short at a neck of up to about 0.003 mm** is held only as far as the seam goes. Before, such a face held nothing. In files with few decimals it can't be told from a face of one lobe.
-  - **Volumes and areas** are worked out as before. But in files with senses written the wrong way round, five had a wrong volume, by 5 to 49%, and get none now, because the check of senses at import no longer turns faces on a wrong reading. Three of them lose a face's area that was right, as do two rounded copies.
-  - **Time:** files with many such faces take up to 20% longer to read and ask (60 files with small rims), 7% over 102 ordinary turned faces. Parts without such a face take as long as before.
 
 - **New in Rust: features from a triangle mesh (For #985).** An STL, or a STEP file written from one, has a flat face for every triangle, so no holes were found. `quiddity::mesh` turns a clean mesh into planes, cylinders and cones, and recognises that: `recognise_stl_bytes`, `recognise_triangles`, and `recognise_faceted_part` for a part with mesh solids. See [docs/meshes.md](docs/meshes.md).
   - **Only on request.** `recognise`, the evidence, the plan, the command line and Python read every file as before.

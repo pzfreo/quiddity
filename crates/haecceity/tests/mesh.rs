@@ -503,23 +503,63 @@ fn a_fold_inside_a_face_is_closed_over() {
 }
 
 /// A swap never makes a side that is there already: two triangles on the same three corners would lie
-/// back to back. This disc turned about a line through its own rim has hundreds of folds (#983).
+/// back to back (#983). The disc turned about a line through its own rim has hundreds of folds; on the
+/// squeezed turned profile at 0.02 of the diagonal and 3.0 rad, dropping the condition leaves four
+/// triangles on the same three corners as another.
 #[test]
 fn no_two_triangles_share_their_three_corners() {
-    let file = "tests/fixtures/coin-turned-about-a-line-through-its-rim.step.gz";
-    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
-    let part = read_step_file(&file).unwrap();
-    for (f, mesh) in part.mesh(deflection(&part), ANGULAR).iter().enumerate() {
-        let triangles = &mesh.as_ref().unwrap().triangles;
-        let corners: BTreeSet<[usize; 3]> = (triangles.iter())
-            .map(|t| {
-                let mut t = *t;
-                t.sort_unstable();
-                t
-            })
-            .collect();
-        assert_eq!(corners.len(), triangles.len(), "face {f}");
+    // (Two faces of the profile have no mesh, for a reason of their own, with or without swaps.)
+    for (file, share, angular, refused) in [
+        (
+            "tests/fixtures/coin-turned-about-a-line-through-its-rim.step.gz",
+            DEFLECTION,
+            ANGULAR,
+            vec![],
+        ),
+        (
+            "tests/fixtures/mesh_folds/turned_profile_squeezed.step.gz",
+            0.02,
+            3.0,
+            vec!["its boundary crosses itself in parameter space"; 2],
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+        let part = read_step_file(&path).unwrap();
+        let d = share * part.bounds().diagonal();
+        let meshes = part.mesh(d, angular);
+        let reasons = meshes.iter().filter_map(|m| m.as_ref().err());
+        let reasons: Vec<&str> = reasons.map(|r| &*r.reason).collect();
+        assert_eq!(reasons, refused, "{file}");
+        for (f, mesh) in meshes.iter().flatten().enumerate() {
+            let triangles = &mesh.triangles;
+            let corners: BTreeSet<[usize; 3]> = (triangles.iter())
+                .map(|t| {
+                    let mut t = *t;
+                    t.sort_unstable();
+                    t
+                })
+                .collect();
+            assert_eq!(corners.len(), triangles.len(), "{file} face {f}");
+        }
     }
+}
+
+/// Closing some of a face's folds does not make one with holes out of a face that was refused: where
+/// folds are left after the swaps, the face is still judged by what was folded before them (#983).
+/// Without that rule, this squeezed torus at 0.04 of the diagonal and 3.0 rad would be given with
+/// 2 folds and 6 open sides.
+#[test]
+fn a_face_with_folds_left_is_refused_as_before() {
+    let file = "tests/fixtures/mesh_folds/torus_squeezed.step.gz";
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+    let part = read_step_file(&path).unwrap();
+    let meshes = part.mesh(0.04 * part.bounds().diagonal(), 3.0);
+    assert_eq!(meshes.len(), 1);
+    let refusal = meshes[0].as_ref().unwrap_err();
+    assert_eq!(
+        refusal.reason,
+        "its mesh folds back over a material share of it"
+    );
 }
 
 /// A single-loop B-spline cap whose loop runs once round u (#633): `bs-1_flip`'s cap below its

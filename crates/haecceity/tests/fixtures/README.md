@@ -797,3 +797,9 @@ window with a piece of the neck's ring for an edge.
 `upper_lobe_of_two.step` and `upper_two_of_four_lobes.step` are turned faces of some of their profile's
 lobes, with their seam, and `seam_wound_round_a_tiny_shell.step.gz` is a whole one of 0.05 mm whose seam winds round it,
 `seam_wound_in_three_decimals.step.gz` another of 0.2 mm.
+
+`mesh_folds/`: two synthetic bodies made with Open CASCADE for #983, squeezed differently along x, y and z (so that
+their faces are splines) and turned out of the axes. Meshed coarsely, 3 rad between normals, both have triangles that
+fold over. `turned_profile_squeezed` is a curved profile turned about z, `torus_squeezed` a torus. In the first a swap
+without regard to sides that are there already makes doubled triangles at 0.02 of the diagonal. The second has folds
+left after the swaps at 0.04 and stays refused.
