@@ -475,18 +475,9 @@ pub(super) fn recognise(
             .into_iter()
             .filter(|(k, p, _)| !sites.iter().any(|(sk, s)| k == sk && near(*p, *s)))
             .collect();
-        let kept: Vec<_> = active_plates
-            .iter()
-            .copied()
-            .filter(|p| {
-                !lowered.iter().flat_map(|s| s.legs()).any(|(k, a, b)| {
-                    k == p.axis && (a - p.lo).abs() < 1e-6 && (b - p.hi).abs() < 1e-6
-                })
-            })
-            .collect();
         let (promoted, still): (Vec<_>, Vec<_>) = rest
             .into_iter()
-            .partition(|s| !owners(s, lo, hi, &remaining, &shoulders, &kept));
+            .partition(|s| !owners(s, lo, hi, &remaining, &shoulders, &active_plates));
         rest = still;
         if promoted.is_empty() {
             zs = remaining;

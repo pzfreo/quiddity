@@ -2805,15 +2805,29 @@ fn steps_cut_from_below_are_steps_at_every_size() {
         );
     }
 
-    let r90 = planned("two_steps_90.step.gz");
-    let r91 = planned("two_steps_91.step.gz");
-    assert_eq!(z_ids(&r90), z_ids(&r91));
-    for (name, rs) in [("two_steps_90", &r90), ("two_steps_91", &r91)] {
-        let step = rs
-            .iter()
-            .find(|r| r.id == "dim:plane:5/to/step:8/2")
-            .unwrap_or_else(|| panic!("{name}: {rs:?}"));
-        assert!((step.nominal - 16.).abs() < 1e-6, "{name}: {step:?}");
+    for (a, b, id, nominal) in [
+        (
+            "two_steps_90.step.gz",
+            "two_steps_91.step.gz",
+            "dim:plane:5/to/step:8/2",
+            16.,
+        ),
+        (
+            "bent_plate_66.step.gz",
+            "bent_plate_67.step.gz",
+            "dim:plane:4/to/step:6/2",
+            16.,
+        ),
+    ] {
+        let (ra, rb) = (planned(a), planned(b));
+        assert_eq!(z_ids(&ra), z_ids(&rb), "{a} vs {b}");
+        for (name, rs) in [(a, &ra), (b, &rb)] {
+            let step = rs
+                .iter()
+                .find(|r| r.id == id)
+                .unwrap_or_else(|| panic!("{name}: {rs:?}"));
+            assert!((step.nominal - nominal).abs() < 1e-6, "{name}: {step:?}");
+        }
     }
 }
 #[cfg(feature = "presentation")]
