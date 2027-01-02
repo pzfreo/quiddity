@@ -7,7 +7,7 @@ in [docs/alpha1.md](docs/alpha1.md).
 ## Unreleased
 
 - **The name of a step's wall no longer depends on the last digits of a size (For #714).** In the dimension plan the place of a wall is matched to its plane. The place was rounded to 0.001 mm first, and if that moved it by more than 0.0001 mm the plane was missed. The wall then took in the faces beside it, as the end of a ramp does. So the same wall could be named by one face in one revision and by three in the next.
-  - **What you must do:** names of step walls in the plan, also those in `deferred`, can change once. @@ of the 947 test files and @@ of the 882 fixtures have one that does.
+  - **What you must do:** if you name step walls by the faces in the plan's input (`steps.shoulders`, `support.faces`), such names can change once. Of our 947 test files five have one that does, of the 882 fixtures one. Against 0.7.7 it is the same six. No dimension and no requirement's id changes there.
   - Sections of steps that run right through were compared after the same rounding. They aren't now.
 
 ## 0.7.8-rc.1 (2027-01-01)
