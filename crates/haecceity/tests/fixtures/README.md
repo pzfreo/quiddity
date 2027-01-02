@@ -797,6 +797,10 @@ window with a piece of the neck's ring for an edge.
 `upper_lobe_of_two.step` and `upper_two_of_four_lobes.step` are turned faces of some of their profile's
 lobes, with their seam, and `seam_wound_round_a_tiny_shell.step.gz` is a whole one of 0.05 mm whose seam winds round it,
 `seam_wound_in_three_decimals.step.gz` another of 0.2 mm.
+`horn_of_two_lobes_cut_at_its_neck.step` is a bent horn, `needle_with_a_waist_cut_there.step` a needle of radius 0.03 mm with a
+waist of 0.004; the seam of each is cut short at the narrow place. In `lobe_with_half_its_seam_off_the_surface.step` and
+`lobe_with_a_hidden_piece_of_seam.step` the seam is in two edges, and one of them lies off the surface. All four are solids made
+with Open CASCADE whose seam was edited by hand.
 
 `mesh_folds/`: two synthetic bodies made with Open CASCADE for #983, squeezed differently along x, y and z (so that
 their faces are splines) and turned out of the axes. Meshed coarsely, 3 rad between normals, both have triangles that
