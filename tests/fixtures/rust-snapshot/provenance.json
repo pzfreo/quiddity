@@ -390,12 +390,13 @@
     "tests/fixtures/countersink_split_by_slot.step": "7e29906d0a4c9ec3089790a3fe11f062ce3b75aa564a6d341258c2eb48056b12",
     "tests/fixtures/countersink_two_face.step.gz": "0e6528f6256e1e0f74a81fcaa1e603db3f9a6ba1189a20c6a61bd75023a78a91",
     "tests/fixtures/diff_end_recesses.step": "e9796ea08fede27244c14d42e14482781e3e0d2c126f91a62b85151d89f98c29",
-    "tests/fixtures/divided_risers/README.md": "d61d26693a19bda579527db8d6f37f916cb4a8243e5f79c3fd993bab80eb0957",
+    "tests/fixtures/divided_risers/README.md": "adf539e48e5d2aeda4841838800bcc7b71e0a0e47ac9359a1977b439162bdf03",
     "tests/fixtures/divided_risers/pocket_flush_with_the_wall.step.gz": "c06afaed07c2d44c17c39fb3254311e717a136d7431fe53a968c9d9767d3b140",
     "tests/fixtures/divided_risers/ramp_beside_a_wall.step.gz": "b8d59f26497e16e41f41a7c10ea54a90d82e5c4c48f3bcfc2644dbec36f86d77",
     "tests/fixtures/divided_risers/ramp_grid.step.gz": "7921b79dbf7666ed750c533fbe8fb3b8ae2cfa5394feb050e0da070266fa3883",
     "tests/fixtures/divided_risers/slot_between.step.gz": "d5b50f24fc4662b537640d4297eab98cf5aeebd3b656df17e60301e009c31285",
     "tests/fixtures/divided_risers/two_floors.step.gz": "88248988bd6baf1357d176924096ca9e78e64c28209485d18a8b272267dc99e8",
+    "tests/fixtures/divided_risers/two_steps.step.gz": "2db0eab4ffa5b895e24db48817dcf33dbdf3878425adf1215c51ae64a0edbd01",
     "tests/fixtures/divided_risers/wall_across.step.gz": "1748995131044f4ac9d84dc4d2b7797ecef869633bdaea822c630f2692fbf407",
     "tests/fixtures/divided_risers/wall_along.step.gz": "c0d18585dd0423afb32883621df55b48623c4746ec28991f524b21f2fe2ec629",
     "tests/fixtures/divided_risers/wall_of_three_faces.step.gz": "018e4f6b4ba22f93decadf6fde8acb0eb486d6e4fd86278eae55c5bb416d2fe6",
@@ -1047,5 +1048,5 @@
     "planner_parity.json.gz": "301a45c7e58c65b5040c85da00af1f5d90dd0bebd8e61c9843a1eb9f50cb431a",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "5724a53b12040a5e681e80f2145159776e1b3c8c"
+  "source_commit": "8a717e4cd5bd9f6580bc6e226f119b944e6174e1"
 }
