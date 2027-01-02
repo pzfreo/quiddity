@@ -389,13 +389,14 @@
     "tests/fixtures/correspondence/symmetric_tie.old.step.gz": "651acb88485dd90f2fb3b8a980a3687042c2d4cab9bdf5cf659a3fa943e8f88e",
     "tests/fixtures/countersink_split_by_slot.step": "7e29906d0a4c9ec3089790a3fe11f062ce3b75aa564a6d341258c2eb48056b12",
     "tests/fixtures/countersink_two_face.step.gz": "0e6528f6256e1e0f74a81fcaa1e603db3f9a6ba1189a20c6a61bd75023a78a91",
-    "tests/fixtures/cut_walls/README.md": "42cf07e27aad1cee4b72809b376093001f70aa05ccb947cd6ad48c703e0da34a",
+    "tests/fixtures/cut_walls/README.md": "ea1fd649db26b12220772abb57cdc90bcba876610494f1d7e211913f6cb2458b",
     "tests/fixtures/cut_walls/blind_slot.step.gz": "19c811bea6a6a2d7a53c3d647ebc52c82f82c125d268cd52c657be11e54c98d3",
     "tests/fixtures/cut_walls/chamfered_floor.step.gz": "6930a35c3f6c60d60e5c2b99c86e887805c6ef62372b07964bbf967184be4d07",
     "tests/fixtures/cut_walls/channel.step.gz": "396b29bb5e3a93aa3589597ce934290196a0f631c66e7a0abb0844d38adc48ff",
     "tests/fixtures/cut_walls/divided_across_the_cut.step.gz": "17cd6ec324037624d0c66217f0038452ff2438f278f841a71eaabcb319d79157",
     "tests/fixtures/cut_walls/hexagonal_pocket.step.gz": "13fb8d420b602dafb84f0087d279812031eb7e99efe339138ddc6a01b1aa6c66",
     "tests/fixtures/cut_walls/land_left_between.step.gz": "6b9ed14160cf7d10f08f17e6476d95f8bf246bdcc53790e27b068e5f54653d9c",
+    "tests/fixtures/cut_walls/narrow_chamfered_floor.step.gz": "f3f32efdc9182ca3f0574ae89ed03d83e6c0e470d0a91ee29e6f01b48affc914",
     "tests/fixtures/cut_walls/opening_with_a_wall_mostly_gone.step.gz": "919aacc07a80bbf7950da3db6aff3e0283a6ba4efa79eac85526fbb8a94dd183",
     "tests/fixtures/cut_walls/pocket.step.gz": "92ef5176d7211c67664c06e2ba32ca02ee1c9aeccf1a9515918f423367401476",
     "tests/fixtures/cut_walls/pocket_barely_cut.step.gz": "db9cd4b6e29b33d6967ae0215625b464bf23059051f4e76880bfa2ec976772a3",
@@ -1075,5 +1076,5 @@
     "planner_parity.json.gz": "891c9990eb7343a298b2d77e762c2f389d2a30e19ae4374e9361f8b25d62c2a6",
     "pmi.json.gz": "ca2db5a080cf3dede9162cd0d948578b28e5fa1757f739aa853536727a10132b"
   },
-  "source_commit": "136b78abaad6f49b3b2589169a77da31d7d71642"
+  "source_commit": "890d58baee48072def9489be734ca810e3242974"
 }
