@@ -52,6 +52,7 @@ def lower(y0, y1):
 
 
 PARTS = {
+    "two_steps": cut(box(-1, -1, 27, 14, 31, 61), box(28, -1, 43, 41, 31, 61)),
     "wall_across": cut(box(24, -1, 24, 41, 13, 61), box(24, 13, 24, 41, 31, 61)),
     "wall_along": cut(box(24, -1, 27, 41, 31, 61), box(24, -1, 24, 41, 31, 27)),
     "ramp_grid": cut(upper(-1, 13), upper(13, 31), lower(-1, 13), lower(13, 31)),
