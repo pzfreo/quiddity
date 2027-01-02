@@ -40,8 +40,8 @@
 //! `placed_datum_target_feature.WR3`; other invalid tolerance tables or inconsistent decimal
 //! defaults; hole definitions; groups of unstated kind;
 //! unspecified/unsupported affected planes; invalid
-//! thread/knurl parameter sets; density units without scale or dimensions M L^-3; and
-//! values that are not Part 21 REALs.
+//! thread/knurl parameter sets; density units without scale or dimensions M L^-3;
+//! values that are not Part 21 REALs; and drawn text with a letter the font cannot draw.
 //!
 //! Tolerance relations (§6.9.9), tables (§4.1), density (material practice §4.2), relationship
 //! targets (edition 4 SELECT, shared feature endpoints) and explicitly typed affected planes
@@ -1437,6 +1437,7 @@ fn write_attempt(
     em.view_edits.extend(cleared);
     em.kept_rewrites.extend(removal_rewrites);
     let mut semantic_replacements = BTreeMap::new();
+    let mut emit_refusals = Vec::new();
     for plan in &plans {
         if let Err(err) = plan.emit(
             &mut em,
@@ -1444,24 +1445,31 @@ fn write_attempt(
             presentation_reader.as_ref(),
             &mut semantic_replacements,
         ) {
-            return Err(match err {
-                WriteError::Refused(mut list) if standard => {
-                    let original = &pmi
-                        .iter()
-                        .find(|(id, _)| *id == plan.id)
-                        .ok_or_else(|| {
-                            WriteError::Internal("a planned part is not in the input".into())
-                        })?
-                        .1;
-                    for refusal in &mut list {
-                        refusal.item = input_item(original, refusal.item);
+            match err {
+                WriteError::Refused(mut list) => {
+                    if standard {
+                        let original = &pmi
+                            .iter()
+                            .find(|(id, _)| *id == plan.id)
+                            .ok_or_else(|| {
+                                WriteError::Internal("a planned part is not in the input".into())
+                            })?
+                            .1;
+                        for refusal in &mut list {
+                            refusal.item = input_item(original, refusal.item);
+                        }
                     }
-                    list.sort();
-                    WriteError::Refused(list)
+                    emit_refusals.extend(list);
                 }
-                other => other,
-            });
+                other if emit_refusals.is_empty() => return Err(other),
+                _ => {}
+            }
         }
+    }
+    if !emit_refusals.is_empty() {
+        emit_refusals.sort();
+        emit_refusals.dedup();
+        return Err(WriteError::Refused(emit_refusals));
     }
     for from in rebound
         .iter()
@@ -5299,31 +5307,43 @@ impl<'a> PartPlan<'a> {
                     } else {
                         for k in &ks {
                             let item = match *k {
-                                Key::Dimension(i) => Some(ItemRef::Dimension(i)),
-                                Key::Tolerance(i) => Some(ItemRef::Tolerance(i)),
-                                Key::Thread(i) => Some(ItemRef::Thread(i)),
-                                Key::Knurl(i) => Some(ItemRef::Knurl(i)),
-                                Key::Target(i) => Some(ItemRef::DatumTarget(i)),
-                                Key::Property(s) => Some(source_item(s)),
-                                Key::Symbol(i) => symbols.get(i).and_then(|(_, labels, _)| {
-                                    self.pmi
-                                        .datums
-                                        .iter()
-                                        .position(|d| {
-                                            labels.iter().any(|l| l == d.label().as_str())
-                                        })
-                                        .map(ItemRef::Datum)
-                                }),
+                                Key::Dimension(i) => ItemRef::Dimension(i),
+                                Key::Tolerance(i) => ItemRef::Tolerance(i),
+                                Key::Thread(i) => ItemRef::Thread(i),
+                                Key::Knurl(i) => ItemRef::Knurl(i),
+                                Key::Target(i) => ItemRef::DatumTarget(i),
+                                Key::Property(s) => source_item(s),
+                                Key::Symbol(i) => {
+                                    if let Some((_, labels, _)) = symbols.get(i) {
+                                        for (d_idx, d) in self.pmi.datums.iter().enumerate() {
+                                            let label = d.label().as_str();
+                                            if !labels.iter().any(|l| l == label) {
+                                                continue;
+                                            }
+                                            if let Some(c) = label
+                                                .chars()
+                                                .find(|&c| !crate::presentation::font().supports(c))
+                                            {
+                                                missing_glyphs.push(Refusal {
+                                                    part: self.id,
+                                                    item: ItemRef::Datum(d_idx),
+                                                    why: format!(
+                                                        "the letter \"{c}\" in the datum \"{label}\" can't be drawn"
+                                                    ),
+                                                });
+                                            }
+                                        }
+                                    }
+                                    continue;
+                                }
                             };
-                            if let Some(item) = item {
-                                missing_glyphs.push(Refusal {
-                                    part: self.id,
-                                    item,
-                                    why: format!(
-                                        "the letter \"{missing}\" in the {kind} \"{name}\" can't be drawn"
-                                    ),
-                                });
-                            }
+                            missing_glyphs.push(Refusal {
+                                part: self.id,
+                                item,
+                                why: format!(
+                                    "the letter \"{missing}\" in the {kind} \"{name}\" can't be drawn"
+                                ),
+                            });
                         }
                     }
                 }
